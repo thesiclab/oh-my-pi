@@ -13,6 +13,10 @@ root=$(CDPATH= cd -- "$(dirname -- "$self")" && pwd -P)
 
 # Start from the checkout, not a project that may declare Bun preloads.
 export OMP_LAUNCH_CWD=$PWD
+# Bun must use the shipped config, not a bunfig or dotenv file from the project.
+# Source workers and /restart re-enter Bun directly. Do not let that re-enable
+# project startup files. /dev/null needs no quoting inside BUN_OPTIONS.
+export BUN_OPTIONS="${BUN_OPTIONS:+$BUN_OPTIONS }--config=/dev/null --no-env-file"
 cd "$root"
 agent=$root/packages/coding-agent
-exec bun --preload "$agent/scripts/omp.ts" --preload "$agent/src/trailcam/preload.ts" "$agent/src/cli.ts" "$@"
+exec bun --config="$root/bunfig.toml" --no-env-file --preload "$agent/scripts/omp.ts" --preload "$agent/src/trailcam/preload.ts" "$agent/src/trailcam-entry.ts" "$@"

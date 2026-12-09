@@ -9,7 +9,8 @@ export const UPDATE_MESSAGE = "Self-update is disabled; update with: npm i -g tr
 export const isTrailcamEntry =
 	process.env.PI_BUNDLED === "true" ||
 	process.env.PI_COMPILED === "true" ||
-	Bun.main === path.resolve(import.meta.dir, "../cli.ts");
+	Bun.main === path.resolve(import.meta.dir, "../cli.ts") ||
+	Bun.main === path.resolve(import.meta.dir, "../trailcam-entry.ts");
 
 if (isTrailcamEntry) {
 	process.env.PI_CONFIG_DIR ??= TRAILCAM_HOME;
