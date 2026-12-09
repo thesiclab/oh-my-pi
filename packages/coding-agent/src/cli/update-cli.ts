@@ -10,7 +10,6 @@ import * as path from "node:path";
 import { applyBinaryPatch } from "@oh-my-pi/pi-natives";
 import {
 	$which,
-	APP_NAME,
 	compareVersions,
 	formatBytes,
 	getProjectDir,
@@ -57,6 +56,8 @@ import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
 
 export { isSourceCheckout };
 
+// This updater installs upstream OMP, not the Trailcam release.
+const APP_NAME = "omp";
 const PACKAGE = "@oh-my-pi/pi-coding-agent";
 const HOMEBREW_FORMULA = "can1357/tap/omp";
 const MISE_TOOL = "github:can1357/oh-my-pi";

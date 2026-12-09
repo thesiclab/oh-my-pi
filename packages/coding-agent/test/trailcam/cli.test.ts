@@ -69,14 +69,32 @@ test.skipIf(process.platform === "win32")("self-update installs only Trailcam an
 	});
 });
 
-test("update --check queries Trailcam metadata without invoking npm", async () => {
+async function registryPreload(version?: string): Promise<string> {
 	const preload = path.join(home, "registry.ts");
 	await Bun.write(preload, `
 globalThis.fetch = async url => {
-	if (url !== "https://registry.npmjs.org/trailcam/latest") throw new Error("Wrong registry URL");
-	return Response.json({ version: "9999.0.0" });
+	const version = ${JSON.stringify(version)};
+	if (!version || url !== "https://registry.npmjs.org/trailcam/latest") {
+		console.error("Unexpected registry request");
+		throw new Error("Unexpected registry request");
+	}
+	return Response.json({ version });
 };
 `);
+	return preload;
+}
+
+test("update --check queries Trailcam metadata without invoking npm", async () => {
+	const preload = await registryPreload("9999.0.0");
 	const result = await run(["update", "--check"], { PATH: home }, ["--preload", preload]);
 	expect(result).toEqual({ status: 0, stdout: "Trailcam 9999.0.0 is out: run trailcam update\n", stderr: "" });
+});
+
+test("update -l runs the plugin upgrade, not the Trailcam release check or installer", async () => {
+	const preload = await registryPreload();
+	const result = await run(["update", "-l"], { PATH: home }, ["--preload", preload]);
+
+	expect(result).toMatchObject({ status: 0, stderr: "" });
+	expect(result.stdout).toContain("marketplace plugins");
+	expect(result.stdout).not.toContain("[dry-run]");
 });

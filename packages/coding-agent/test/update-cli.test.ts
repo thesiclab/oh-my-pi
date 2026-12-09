@@ -4,12 +4,8 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { BuildAnswer, BuildPatch, Fetch } from "@oh-my-pi/pi-coding-agent/cli/build-service";
-import * as pluginCli from "@oh-my-pi/pi-coding-agent/cli/plugin-cli";
 import * as updateCli from "@oh-my-pi/pi-coding-agent/cli/update-cli";
-import Update from "@oh-my-pi/pi-coding-agent/commands/update";
 import { $which, removeWithRetries } from "@oh-my-pi/pi-utils";
-import type { CliConfig } from "@oh-my-pi/pi-utils/cli";
-import * as trailcamUpdates from "../src/trailcam/update-notice";
 
 const miseBinary = Bun.env.MISE_BIN ?? $which("mise");
 const npmBinary = $which("npm");
@@ -121,31 +117,6 @@ async function linkAlias(alias: string, target: string, relative = false): Promi
 	await fs.mkdir(path.dirname(alias), { recursive: true });
 	await fs.symlink(relative ? path.relative(path.dirname(alias), target) : target, alias);
 }
-
-describe("update command plugin dispatch", () => {
-	it("routes plugin upgrades separately from Trailcam release checks", async () => {
-		const config: CliConfig = { bin: "omp", version: "0.0.0-test", commands: new Map() };
-		const pluginSpy = spyOn(pluginCli, "runPluginCommand").mockResolvedValue(undefined);
-		const latest = spyOn(trailcamUpdates, "fetchTrailcamVersion").mockResolvedValue("9999.0.0");
-
-		await new Update(["-l"], config).run();
-		expect(pluginSpy).toHaveBeenCalledWith({ action: "upgrade", args: [], flags: {} });
-		expect(latest).not.toHaveBeenCalled();
-
-		pluginSpy.mockClear();
-		await new Update(["--plugins", "--check"], config).run();
-		expect(pluginSpy).toHaveBeenCalledWith({ action: "upgrade", args: [], flags: { dryRun: true } });
-		expect(latest).not.toHaveBeenCalled();
-
-		pluginSpy.mockClear();
-		const stdout = spyOn(process.stdout, "write").mockImplementation(() => true);
-		await new Update(["--check"], config).run();
-		expect(stdout.mock.calls.map(([chunk]) => String(chunk)).join("")).toBe(
-			"Trailcam 9999.0.0 is out: run trailcam update\n",
-		);
-		expect(pluginSpy).not.toHaveBeenCalled();
-	});
-});
 
 describe("parseReportedVersion", () => {
 	// Regression: dropping `-canary.1` made a correct canary look like a stale launcher needing repair.

@@ -10,6 +10,10 @@
 
 - `trailcam update` installs the latest Trailcam release from npm; `trailcam update --check` checks without installing ([#16](https://github.com/thesiclab/trailcam/issues/16)).
 
+### Fixed
+
+- The upstream OMP updater looks for OMP launchers and release assets, not Trailcam’s.
+
 ## [19.4.10] - 2026-12-09
 
 ### Breaking Changes
