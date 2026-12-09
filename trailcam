@@ -1,0 +1,18 @@
+#!/bin/sh
+set -e
+
+self=$0
+while [ -L "$self" ]; do
+	link=$(readlink "$self")
+	case $link in
+		/*) self=$link ;;
+		*) self=$(dirname "$self")/$link ;;
+	esac
+done
+root=$(CDPATH= cd -- "$(dirname -- "$self")" && pwd -P)
+
+# Start from the checkout, not a project that may declare Bun preloads.
+export OMP_LAUNCH_CWD=$PWD
+cd "$root"
+agent=$root/packages/coding-agent
+exec bun --preload "$agent/scripts/omp.ts" --preload "$agent/src/trailcam/preload.ts" "$agent/src/cli.ts" "$@"
