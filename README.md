@@ -1,3 +1,5 @@
+> **Fork.** This is the [thesiclab](https://github.com/thesiclab) fork of [Oh My Pi](https://github.com/can1357/oh-my-pi), MIT licensed. Not affiliated with the upstream authors. See [NOTICE.md](NOTICE.md).
+
 <p align="center">
   <img src="https://github.com/can1357/oh-my-pi/blob/main/assets/hero.png?raw=true" alt="omp">
 </p>
