@@ -1676,7 +1676,7 @@ export const cfgMarketplaceAutoUpdate = register({
 	id: "marketplace.autoUpdate",
 	type: "enum",
 	values: ["off", "notify", "auto"] as const,
-	default: "notify",
+	default: "off",
 	ui: {
 		tab: "interaction",
 		group: "Startup & Updates",

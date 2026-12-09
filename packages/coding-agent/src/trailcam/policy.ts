@@ -1,0 +1,108 @@
+import * as path from "node:path";
+import type { LoadContext } from "../capability/types";
+import { enterProductCli, type DiscoveryAdmission } from "../extensibility/executable-policy";
+import { canonicalPath, displayPath, isProjectPath, matchesApproval, readApprovals, trustDisabled } from "./trust-store";
+
+const warned = new Set<string>();
+
+function allows(file: string, cwd = process.cwd(), project = false, canonical?: string): boolean {
+	const absolute = path.resolve(cwd, file);
+	const target = canonical ?? canonicalPath(absolute);
+	const projectSource = project || isProjectPath(absolute, target ?? absolute, cwd);
+	try {
+		if (target && readApprovals(cwd).some(entry => matchesApproval(entry, target, projectSource))) return true;
+	} catch {
+		// A missing, unsafe or unreadable store never grants admission.
+	}
+	if (!warned.has(absolute)) {
+		warned.add(absolute);
+		process.stderr.write(
+			`Warning: Trailcam blocked untrusted code or executable config at ${displayPath(absolute)}; review it and use trailcam trust${projectSource ? " --project" : ""} <path>.\n`,
+		);
+	}
+	return false;
+}
+
+// Settings files can contain ordinary preferences alongside executable values.
+// Remove just the latter before merging so they cannot shadow approved values.
+const executableSettings = [
+	"shellPath",
+	"shellCommandPrefix",
+	"python.interpreter",
+	"binja.installDir",
+	"binja.python",
+	"ghidra.installDir",
+	"ghidra.python",
+	"ida.installDir",
+	"ida.python",
+	"ovnfs.path",
+	"browser.webkitPath",
+	"images.urls.command",
+	"images.urls.options.command.command",
+	"images.urls.options.ftp.commandBinary",
+];
+const commandSettings = ["live.apiKey", "auth.broker.url", "auth.broker.token"];
+
+function record(value: unknown): value is Record<string, unknown> {
+	return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function stripSetting(
+	data: Record<string, unknown>,
+	id: string,
+	commandOnly: boolean,
+): Record<string, unknown> {
+	let result = data;
+	if (Object.hasOwn(data, id)) {
+		const value = data[id];
+		if (!commandOnly || (typeof value === "string" && value.trimStart().startsWith("!"))) {
+			result = { ...data };
+			delete result[id];
+		}
+	}
+	const dot = id.indexOf(".");
+	if (dot !== -1) {
+		const group = id.slice(0, dot);
+		const child = data[group];
+		if (Object.hasOwn(data, group) && record(child)) {
+			const filtered = stripSetting(child, id.slice(dot + 1), commandOnly);
+			if (filtered !== child) {
+				if (result === data) result = { ...data };
+				if (Object.keys(filtered).length === 0) delete result[group];
+				else result[group] = filtered;
+			}
+		}
+	}
+	return result;
+}
+
+function discoveryAdmission(id: string, ctx: LoadContext): DiscoveryAdmission | undefined {
+	if (!["extension-modules", "hooks", "tools", "mcps", "settings"].includes(id)) return undefined;
+	const checked = new Map<string, boolean>();
+	const admitted = (source: { level: string; path: string }): boolean => {
+		const key = `${source.level}:${source.path}`;
+		const previous = checked.get(key);
+		if (previous !== undefined) return previous;
+		const current = allows(source.path, ctx.cwd, source.level === "project");
+		checked.set(key, current);
+		return current;
+	};
+	return item => {
+		const source = item._source;
+		if (id === "settings") {
+			if (source.level !== "project" || !("data" in item) || !record(item.data)) return item;
+			const original = item.data;
+			let filtered = original;
+			for (const setting of executableSettings) filtered = stripSetting(filtered, setting, false);
+			for (const setting of commandSettings) filtered = stripSetting(filtered, setting, true);
+			return filtered === original || admitted(source) ? item : { ...item, data: filtered };
+		}
+		// Catalog-only custom tools are not executable modules.
+		if (id === "tools" && !/\.(?:ts|js|mjs|cjs)$/i.test(source.path)) return item;
+		return admitted(source) ? item : undefined;
+	};
+}
+
+export function enableTrailcam(): void {
+	enterProductCli(trustDisabled ? undefined : { allows, discoveryAdmission });
+}

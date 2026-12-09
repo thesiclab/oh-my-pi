@@ -44,29 +44,11 @@ describe("resolveModelTokenizer", () => {
 		expect(resolveModelTokenizer("yolo")).toBeUndefined();
 		expect(resolveModelTokenizer("yolo-auto/yolo", "yolo-auto")).toBe("qwen3");
 	});
-	test("counts only documented Gemini wire models with their SDK tokenizer, across hosts", () => {
-		expect(resolveModelTokenizer("gemini-2.0-flash-lite-001", "google-vertex")).toBe("gemma3");
-		expect(resolveModelTokenizer("gemini-live-2.5-flash", "google")).toBe("gemma3");
-		expect(resolveModelTokenizer("google/gemini-3-pro-preview", "openrouter")).toBe("gemma3");
-		expect(resolveModelTokenizer("gemini-3.1-pro-preview", "google")).toBe("gemma4");
-		expect(resolveModelTokenizer("openrouter/google/gemini-3.1-flash-lite")).toBe("gemma4");
-		expect(resolveModelTokenizer("google/gemini-3.5-flash")).toBe("gemma4");
-		expect(resolveModelTokenizer("gemini-3-pro-image-preview")).toBeUndefined();
-		expect(resolveModelTokenizer("google/gemini-3.5-flash-lite")).toBeUndefined();
-		expect(resolveModelTokenizer("gemini-flash-latest")).toBeUndefined();
-	});
-
-	test("uses the Gemini 4 reconstruction for measured models and effort variants only", () => {
-		const alias = { ...spec("alias"), requestModelId: "google/gemini-4-hydrogen" };
-		expect(buildModel(alias).tokenizer).toBe("gemini4");
-		expect(buildModel({ ...alias, tokenizer: "gemma4" }).tokenizer).toBe("gemma4");
-		for (const id of ["gemini-4-argon", "gemini-4-carbon", "gemini-4-neon-xhigh"]) {
-			expect(buildModel(spec(id)).tokenizer).toBe("gemini4");
-		}
-		for (const suffix of ["neon-fast", "hydrogen-fast", "argon-contributor", "krypton"]) {
-			const model = buildModel({ ...spec("gemini-4-argon"), requestModelId: `gemini-4-${suffix}` });
-			expect(model.tokenizer).toBeUndefined();
-		}
+	test("uses the generic estimate for Gemini ids, including variants and nested gateways", () => {
+		expect(resolveModelTokenizer("gemini-2.0-flash-lite-001", "google-vertex")).toBe("o200k-estimate");
+		expect(resolveModelTokenizer("openrouter/google/gemini-3.1-flash-lite")).toBe("o200k-estimate");
+		expect(resolveModelTokenizer("gemini-4-neon-xhigh")).toBe("o200k-estimate");
+		expect(resolveModelTokenizer("gemini-flash-latest")).toBe("o200k-estimate");
 	});
 
 	test("routes MiMo, MiniMax text models and the Llama 4 vocabulary's users, not their siblings", () => {
@@ -87,11 +69,10 @@ describe("resolveModelTokenizer", () => {
 		expect(resolveModelTokenizer("meta-llama/llama-3.3-70b-instruct")).toBeUndefined();
 	});
 
-	test("direct Gemma IDs require a matching published vocabulary, not just a generation", () => {
-		expect(resolveModelTokenizer("google/gemma-3-27b-it")).toBe("gemma3");
-		expect(resolveModelTokenizer("google/gemma-4-E4B-it")).toBe("gemma4");
-		expect(resolveModelTokenizer("google/gemma-4-31B-it")).toBeUndefined();
-		expect(resolveModelTokenizer("google/gemma-3n-E4B-it")).toBeUndefined();
+	test("uses the generic estimate for Gemma, including local and hosted variants", () => {
+		expect(resolveModelTokenizer("gemma3:4b", "ollama")).toBe("o200k-estimate");
+		expect(resolveModelTokenizer("google/gemma-4-31B-it")).toBe("o200k-estimate");
+		expect(resolveModelTokenizer("Gemma-4-31B-Claude-4.6-Opus-Reasoning-Distilled", "nanogpt")).toBe("o200k-estimate");
 	});
 
 	test("buildModel materializes wire-model tokenizer policy and preserves explicit policy", () => {
@@ -99,8 +80,8 @@ describe("resolveModelTokenizer", () => {
 		expect(buildModel({ ...spec("alias"), requestModelId: "deepseek-v4-pro" }).tokenizer).toBe("deepseek-v3");
 		expect(buildModel({ ...spec("deepseek-v4-pro"), tokenizer: "qwen3" }).tokenizer).toBe("qwen3");
 		const alias = { ...spec("gemini-3-flash-preview"), requestModelId: "google/gemini-3.1-pro-preview" };
-		expect(buildModel(alias).tokenizer).toBe("gemma4");
-		expect(buildModel({ ...alias, tokenizer: "gemma3" }).tokenizer).toBe("gemma3");
-		expect(buildModel({ ...alias, requestModelId: "gemini-4-neon-fast" }).tokenizer).toBeUndefined();
+		expect(buildModel(alias).tokenizer).toBe("o200k-estimate");
+		expect(buildModel({ ...alias, tokenizer: "cl100k" }).tokenizer).toBe("cl100k");
+		expect(buildModel({ ...alias, requestModelId: "unclassified-wire-id" }).tokenizer).toBeUndefined();
 	});
 });

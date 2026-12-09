@@ -113,6 +113,7 @@ export const loginHelp = {
 export const imagesHelp = {
 	description: "Inspect, diagnose, probe, and purge image publication backends",
 } satisfies CommandMetadata;
+export const importOmpHelp = { description: "Preview and import settings from ~/.omp" } satisfies CommandMetadata;
 
 export const installHelp = {
 	description: "Install or link an extension package (alias of `plugin install`/`plugin link`)",
@@ -229,7 +230,9 @@ export const ttsrHelp = {
 	description: "Inspect and test Time-Traveling Stream Rules (TTSR)",
 } satisfies CommandMetadata;
 
-export const updateHelp = { description: "Check for and install updates" } satisfies CommandMetadata;
+export const updateHelp = {
+	description: "Check for or install Trailcam updates from npm, or update installed plugins",
+} satisfies CommandMetadata;
 
 export const usageHelp = {
 	description: "Show provider usage limits for every authenticated account",

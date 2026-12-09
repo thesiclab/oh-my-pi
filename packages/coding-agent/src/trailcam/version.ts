@@ -1,19 +1,19 @@
-import { version } from "../../../../trailcam.version.json" with { type: "json" };
 import { version as upstreamPackageVersion } from "../../package.json" with { type: "json" };
+import { version as trailcamVersion } from "../../../../trailcam.version.json" with { type: "json" };
 
-export const TRAILCAM_VERSION = version;
+export const TRAILCAM_VERSION = trailcamVersion;
 
-const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+const SEMVER = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 
 export function isSemver(value: unknown): value is string {
 	if (typeof value !== "string") return false;
 	const match = SEMVER.exec(value);
-	return match?.[0] === value && !match[4]?.split(".").some(part => /^0\d+$/.test(part));
+	return match?.[0] === value && !match[1]?.split(".").some(part => /^0\d+$/.test(part));
 }
 
-function recordedUpstreamTag(): unknown {
+function upstreamTag(): unknown {
 	try {
-		// Optional in source checkouts; Bun inlines the marker when building the release.
+		// Bun inlines the marker into the release bundle.
 		const marker: { tag?: unknown } = require("../../../../.trailcam/upstream.json");
 		return marker.tag;
 	} catch {
@@ -21,7 +21,7 @@ function recordedUpstreamTag(): unknown {
 	}
 }
 
-export function formatTrailcamVersion(tag: unknown = recordedUpstreamTag()): string {
+export function formatTrailcamVersion(tag: unknown = upstreamTag()): string {
 	const recorded = typeof tag === "string" ? tag.replace(/^v/, "") : undefined;
 	return `trailcam ${TRAILCAM_VERSION} (oh-my-pi ${isSemver(recorded) ? recorded : upstreamPackageVersion})`;
 }

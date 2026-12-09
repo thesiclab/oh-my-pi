@@ -2,12 +2,12 @@ import { afterEach, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import { checkTrailcamUpdate, fetchTrailcamVersion } from "../../../packages/coding-agent/src/trailcam/update-notice";
 import { version as installed } from "../../../trailcam.version.json" with { type: "json" };
-import { checkTrailcamUpdate } from "../../../packages/coding-agent/src/trailcam/update-notice";
 
-const oneDay = 86_400_000;
-const nextVersion = `${Number(installed.split(".")[0]) + 1}.0.0`;
-const notice = `Trailcam ${nextVersion} is out: run trailcam update`;
+const day = 86_400_000;
+const newer = `${Number(installed.split(".")[0]) + 1}.0.0`;
+const notice = `Trailcam ${newer} is out: run trailcam update`;
 const dirs: string[] = [];
 
 afterEach(async () => {
@@ -15,7 +15,7 @@ afterEach(async () => {
 });
 
 async function fixture() {
-	const configDir = await fs.mkdtemp(path.join(os.tmpdir(), "trailcam-test-"));
+	const configDir = await fs.mkdtemp(path.join(os.tmpdir(), "trailcam-update-"));
 	dirs.push(configDir);
 	let locked = false;
 	return {
@@ -24,7 +24,7 @@ async function fixture() {
 		enabled: true,
 		env: {},
 		startupComplete: () => false,
-		tryLock: () => {
+		tryLock() {
 			if (locked) return null;
 			locked = true;
 			return {
@@ -40,99 +40,99 @@ async function fixture() {
 }
 
 test.each([
-	["non-interactive launch", { interactive: false }],
-	["config opt-out", { enabled: false }],
-	["env opt-out", { env: { TRAILCAM_NO_UPDATE_CHECK: "1" } }],
+	["non-terminal launch", { interactive: false }],
+	["setting disabled", { enabled: false }],
+	["environment opt-out", { env: { TRAILCAM_NO_UPDATE_CHECK: "1" } }],
 	["CI", { env: { CI: "" } }],
-] as const)("%s neither contacts npm nor records an attempt", async (_label, override) => {
-	const opts = await fixture();
+] as const)("%s does not request metadata or write update state", async (_label, options) => {
+	const state = await fixture();
 	let requests = 0;
 	const request = async () => {
 		requests++;
-		return Response.json({ version: nextVersion });
+		return Response.json({ version: newer });
 	};
-	expect(await checkTrailcamUpdate({ ...opts, ...override, request })).toBeUndefined();
+	expect(await checkTrailcamUpdate({ ...state, ...options, request })).toBeUndefined();
 	expect(requests).toBe(0);
-	expect(await fs.readdir(opts.configDir)).toEqual([]);
+	expect(await fs.readdir(state.configDir)).toEqual([]);
+});
+
+test("requests only the public latest endpoint and disallows credentials and redirects", async () => {
+	await fetchTrailcamVersion(async (url, init) => {
+		expect(url).toBe("https://registry.npmjs.org/trailcam/latest");
+		expect(init).toMatchObject({ credentials: "omit", redirect: "error" });
+		expect(init.method ?? "GET").toBe("GET");
+		expect(init.headers).toBeUndefined();
+		return Response.json({ version: newer });
+	});
 });
 
 test.each([
-	["newer", nextVersion, notice],
-	["older", "0.0.0", undefined],
-	["equal precedence", `${installed}+build`, undefined],
-	["prerelease of the installed version", `${installed}-rc.1`, undefined],
-	["invalid registry version", "999.0.0\nuntrusted text", undefined],
-] as const)("%s version has the expected notice", async (_label, version, expected) => {
-	const opts = await fixture();
-	const request = async (url: string, init: RequestInit) => {
-		expect(url).toBe("https://registry.npmjs.org/trailcam/latest");
-		expect(init.redirect).toBe("error");
-		return Response.json({ version });
-	};
-	expect(await checkTrailcamUpdate({ ...opts, request })).toBe(expected);
+	[newer, notice],
+	["0.0.0", undefined],
+	[`${installed}+build`, undefined],
+	[`${installed}-rc.1`, undefined],
+	["999.0.0\nuntrusted text", undefined],
+] as const)("registry version %j yields the expected startup notice", async (version, expected) => {
+	const options = await fixture();
+	expect(await checkTrailcamUpdate({ ...options, request: async () => Response.json({ version }) })).toBe(expected);
 });
 
-test("offline failure is silent and still starts the 24-hour interval", async () => {
-	const opts = await fixture();
-	let now = 10 * oneDay;
+test("an offline failure reserves the next 24 hours without showing a notice", async () => {
+	const options = await fixture();
+	let now = 10 * day;
 	let requests = 0;
-	const check = () =>
+	const launch = () =>
 		checkTrailcamUpdate({
-			...opts,
+			...options,
 			now: () => now,
 			request: async () => {
 				requests++;
-				throw new TypeError("offline");
+				throw new Error("offline");
 			},
 		});
-	expect(await check()).toBeUndefined();
-	now += oneDay - 1;
-	expect(await check()).toBeUndefined();
+	expect(await launch()).toBeUndefined();
+	now += day - 1;
+	expect(await launch()).toBeUndefined();
 	expect(requests).toBe(1);
 	now++;
-	expect(await check()).toBeUndefined();
+	expect(await launch()).toBeUndefined();
 	expect(requests).toBe(2);
 });
 
-test("aborts a stalled registry response and remains silent", async () => {
-	const opts = await fixture();
-	let reason: unknown;
-	const result = await checkTrailcamUpdate({
-		...opts,
-		request: async (_url, init) => {
-			const signal = init.signal;
-			if (!signal) throw new Error("Registry request has no timeout signal");
-			const pending = Promise.withResolvers<Response>();
-			signal.addEventListener("abort", () => {
-				reason = signal.reason;
-				pending.reject(reason);
-			});
-			return pending.promise;
-		},
-	});
-	expect(result).toBeUndefined();
-	expect(reason).toMatchObject({ name: "TimeoutError" });
+test("a stalled registry request times out", async () => {
+	await expect(
+		fetchTrailcamVersion(async (_url, { signal }) => {
+			const response = Promise.withResolvers<Response>();
+			if (!signal) throw new Error("No request deadline");
+			signal.addEventListener("abort", () => response.reject(signal.reason), { once: true });
+			return response.promise;
+		}),
+	).rejects.toMatchObject({ name: "TimeoutError" });
 }, 4_000);
 
-test("a late result is delivered once on the next launch, without another request", async () => {
-	const opts = await fixture();
+test("a late release is delivered once at the next launch without another request", async () => {
+	const options = await fixture();
 	const requested = Promise.withResolvers<void>();
-	const pending = Promise.withResolvers<Response>();
-	let ready = false;
+	const response = Promise.withResolvers<Response>();
+	let startupComplete = false;
 	let requests = 0;
-	const request = () => {
-		requests++;
-		requested.resolve();
-		return pending.promise;
-	};
-	const check = (startupComplete: () => boolean) => checkTrailcamUpdate({ ...opts, startupComplete, request });
-	const initial = check(() => ready);
+	const launch = () =>
+		checkTrailcamUpdate({
+			...options,
+			startupComplete: () => startupComplete,
+			request: () => {
+				requests++;
+				requested.resolve();
+				return response.promise;
+			},
+		});
+	const first = launch();
 	await requested.promise;
-	ready = true;
-	expect(await check(() => false)).toBeUndefined(); // A concurrent launch cannot claim the interval.
-	pending.resolve(Response.json({ version: nextVersion }));
-	expect(await initial).toBeUndefined();
-	expect(await check(() => true)).toBe(notice);
-	expect(await check(() => true)).toBeUndefined();
+	startupComplete = true;
+	expect(await launch()).toBeUndefined();
+	response.resolve(Response.json({ version: newer }));
+	expect(await first).toBeUndefined();
+	expect(await launch()).toBe(notice);
+	expect(await launch()).toBeUndefined();
 	expect(requests).toBe(1);
 });

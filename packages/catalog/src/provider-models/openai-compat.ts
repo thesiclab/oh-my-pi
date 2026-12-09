@@ -176,11 +176,13 @@ export function fetchWellKnownModels(fetchImpl?: FetchImpl, signal?: AbortSignal
 }
 
 function fetchRevalidatedWellKnownModels(fetchImpl?: FetchImpl, signal?: AbortSignal): Promise<unknown> {
+	const url = (process.env.PI_MODELS_CATALOG_URL ?? MODELS_DEV_URL).trim();
+	if (!url) return Promise.resolve(undefined);
 	const session = getCatalogSession(fetchImpl);
 	if (!session.inflight) {
 		session.inflight = withOpenAICompatibleDiscoveryTimeout(
 			DEFAULT_OPENAI_COMPATIBLE_DISCOVERY_TIMEOUT_MS,
-			transportSignal => fetchCatalogPayload(fetchImpl ?? discoveryFetch(), session, transportSignal),
+			transportSignal => fetchCatalogPayload(url, fetchImpl ?? discoveryFetch(), session, transportSignal),
 		).finally(() => {
 			session.inflight = null;
 		});
@@ -196,6 +198,7 @@ function fetchRevalidatedWellKnownModelsWithTimeout(
 }
 
 async function fetchCatalogPayload(
+	url: string,
 	fetchImpl: FetchImpl,
 	session: CatalogSession,
 	signal?: AbortSignal,
@@ -205,7 +208,7 @@ async function fetchCatalogPayload(
 		"User-Agent": USER_AGENT,
 	};
 	if (session.hasPayload && session.etag) headers["If-None-Match"] = session.etag;
-	const response = await fetchImpl(MODELS_DEV_URL, { method: "GET", headers, signal });
+	const response = await fetchImpl(url, { method: "GET", headers, signal });
 	if (response.status === 304 && session.hasPayload) return session.payload;
 	if (!response.ok) throw new Error(`models catalog fetch failed: ${response.status}`);
 	const bytes = new Uint8Array(await response.arrayBuffer());
@@ -1711,7 +1714,7 @@ function loadModelsDevModels(
 	signal?: AbortSignal,
 ): Promise<ModelSpec<Api>[]> {
 	return fetchWellKnownModels(fetchImpl, signal)
-		.then(payload => mapModelsDevToModels(payload as Record<string, unknown>, descriptors))
+		.then(payload => (isRecord(payload) ? mapModelsDevToModels(payload, descriptors) : []))
 		.catch(() => []);
 }
 

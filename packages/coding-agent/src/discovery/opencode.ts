@@ -21,6 +21,7 @@ import { type Skill, skillCapability } from "../capability/skill";
 import { type SlashCommand, slashCommandCapability } from "../capability/slash-command";
 import type { LoadContext, LoadResult } from "../capability/types";
 import { settings } from "../config/settings";
+import { executablePolicy } from "../extensibility/executable-policy";
 import { slashCommandFrontmatterDisplay } from "../extensibility/inventory/inspector-model";
 import { cfgCommandsEnableOpencodeProject } from "../extensibility/settings";
 import { createSourceMeta, getProjectPath, loadFilesFromDir, scanSkillsFromDir } from "./helpers";
@@ -34,13 +35,17 @@ const CONFIG_FILENAMES = ["opencode.json", "opencode.jsonc"] as const;
 // JSON Config Loading
 // =============================================================================
 
-async function loadJsonConfig(configPath: string): Promise<Record<string, unknown> | null> {
+async function loadJsonConfig(configPath: string, cwd: string): Promise<Record<string, unknown> | null> {
 	const content = await readFile(configPath);
 	if (!content) return null;
+	// Every contributing layer must be approved, not just the final override.
+	if (executablePolicy?.allows(configPath, cwd, true) === false) return null;
 
 	let parsed: unknown;
 	try {
-		parsed = JSONC.parse(await substituteConfigVars(content, configPath));
+		const expanded = await substituteConfigVars(content, configPath, cwd);
+		if (expanded === null) return null;
+		parsed = JSONC.parse(expanded);
 	} catch {
 		logger.warn("Failed to parse OpenCode config", { path: configPath });
 		return null;
@@ -67,7 +72,7 @@ async function loadJsonConfig(configPath: string): Promise<Record<string, unknow
  * OpenCode. A missing file expands to an empty string (OpenCode's `missing:
  * "empty"` mode) rather than aborting discovery.
  */
-async function substituteConfigVars(text: string, configPath: string): Promise<string> {
+async function substituteConfigVars(text: string, configPath: string, cwd: string): Promise<string | null> {
 	const envExpanded = text.replace(/\{env:([^}]+)\}/g, (_, name: string) => Bun.env[name] ?? "");
 
 	const fileMatches = [...envExpanded.matchAll(/\{file:[^}]+\}/g)];
@@ -92,6 +97,7 @@ async function substituteConfigVars(text: string, configPath: string): Promise<s
 		let filePath = token.slice("{file:".length, -1);
 		if (filePath.startsWith("~/")) filePath = path.join(os.homedir(), filePath.slice(2));
 		const resolved = path.isAbsolute(filePath) ? filePath : path.resolve(configDir, filePath);
+		if (executablePolicy?.allows(resolved, cwd, true) === false) return null;
 
 		const fileContent = await readFile(resolved);
 		if (fileContent === null) {
@@ -208,7 +214,7 @@ async function loadMCPServers(ctx: LoadContext): Promise<LoadResult<MCPServer>> 
 	const sourceByName = new Map<string, string>();
 
 	for (const configPath of getConfigPaths(ctx)) {
-		const config = await loadJsonConfig(configPath);
+		const config = await loadJsonConfig(configPath, ctx.cwd);
 		if (!config || !isRecord(config.mcp)) continue;
 
 		// OpenCode v2 nests servers under mcp.servers; older configs use mcp directly.

@@ -2708,15 +2708,6 @@ export declare enum Encoding {
   MiniMax = 'MiniMax',
   /** Llama 4 and Meta's Muse Spark, Wonder, Ember and Glimmer. */
   Llama4 = 'Llama4',
-  /** Gemma 3 `SentencePiece` (supported Gemini 2.x and 3.0 models). */
-  Gemma3 = 'Gemma3',
-  /** Gemma 4 E4B (supported Gemini 3.1 and 3.5 models, not Gemini 4). */
-  Gemma4 = 'Gemma4',
-  /**
-   * Gemini 4 Argon / Hydrogen / Carbon / Neon, approximate: reconstructed
-   * from billed counts, not Google's tokenizer.
-   */
-  Gemini4 = 'Gemini4',
   /** `TypeSafe` Jev 1.13 judgment `state` (request frame excluded). */
   Jev = 'Jev',
 }

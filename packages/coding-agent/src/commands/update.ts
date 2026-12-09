@@ -1,12 +1,11 @@
-/**
- * Check for and install updates.
- */
-
-import { $which } from "@oh-my-pi/pi-utils";
+import type * as Proxy from "@oh-my-pi/pi-ai/utils/proxy";
+import type * as SqliteLocks from "@oh-my-pi/pi-natives/sqlite-locks";
 import { Command, Flags } from "@oh-my-pi/pi-utils/cli";
+import { $which } from "@oh-my-pi/pi-utils/which";
 import { updateHelp as commandHelp } from "../cli/command-help";
-import * as pluginCli from "../cli/plugin-cli";
+import type * as PluginCli from "../cli/plugin-cli";
 import { fetchTrailcamVersion, TRAILCAM_REGISTRY, trailcamUpdateMessage } from "../trailcam/update-notice";
+import type * as ThemeService from "../ui/theme/service";
 
 export default class Update extends Command {
 	static description = commandHelp.description;
@@ -16,35 +15,38 @@ export default class Update extends Command {
 		plugins: Flags.boolean({ char: "l", description: "Update installed plugins", default: false }),
 	};
 
-	static examples = ["trailcam update", "trailcam update --check"];
+	static examples = ["trailcam update", "trailcam update --check", "trailcam update --plugins --check"];
 
 	async run(): Promise<void> {
 		const { flags } = await this.parse(Update);
 		if (flags.plugins) {
-			await pluginCli.runPluginCommand({ action: "upgrade", args: [], flags: flags.check ? { dryRun: true } : {} });
-		} else {
-			try {
-				if (flags.check) {
-					const version = await fetchTrailcamVersion();
-					process.stdout.write(`${trailcamUpdateMessage(version) ?? "No newer Trailcam release."}\n`);
-				} else {
-					const npm = $which("npm");
-					if (!npm) throw new Error("npm not found in PATH");
-					const args = [npm, "install", "--global", "trailcam@latest", "--registry", TRAILCAM_REGISTRY];
-					if (flags.force) args.push("--force");
-					const child = Bun.spawn({
-						cmd: args,
-						env: process.env,
-						stdin: "inherit",
-						stdout: "inherit",
-						stderr: "inherit",
-					});
-					process.exitCode = await child.exited;
-				}
-			} catch (err) {
-				process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
-				process.exit(1);
+			const { installSqliteLockShim }: typeof SqliteLocks = require("@oh-my-pi/pi-natives/sqlite-locks");
+			installSqliteLockShim();
+			const { installGlobalProxyFetch }: typeof Proxy = require("@oh-my-pi/pi-ai/utils/proxy");
+			installGlobalProxyFetch();
+			const { initTheme }: typeof ThemeService = require("../ui/theme/service");
+			initTheme();
+			const { runPluginCommand }: typeof PluginCli = require("../cli/plugin-cli");
+			await runPluginCommand({ action: "upgrade", args: [], flags: flags.check ? { dryRun: true } : {} });
+			return;
+		}
+
+		try {
+			if (flags.check) {
+				const latest = await fetchTrailcamVersion();
+				process.stdout.write(`${trailcamUpdateMessage(latest) ?? "No newer Trailcam release."}\n`);
+				return;
 			}
+
+			const npm = $which("npm");
+			if (!npm) throw new Error("npm not found in PATH; install npm to update Trailcam.");
+			const args = [npm, "install", "--global", "trailcam@latest", "--registry", TRAILCAM_REGISTRY];
+			if (flags.force) args.push("--force");
+			const child = Bun.spawn(args, { stdin: "inherit", stdout: "inherit", stderr: "inherit" });
+			process.exitCode = await child.exited;
+		} catch (error) {
+			process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+			process.exitCode = 1;
 		}
 	}
 }

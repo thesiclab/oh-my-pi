@@ -247,9 +247,6 @@ export const Encoding = {
 	Qwen2: "Qwen2",
 	MiniMax: "MiniMax",
 	Llama4: "Llama4",
-	Gemma3: "Gemma3",
-	Gemma4: "Gemma4",
-	Gemini4: "Gemini4",
 	Jev: "Jev",
 };
 export const FileType = {

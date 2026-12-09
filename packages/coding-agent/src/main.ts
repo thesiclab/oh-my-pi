@@ -41,6 +41,7 @@ import { buildInitialMessage } from "./cli/initial-message";
 import { KeybindingsManager } from "./config/keybindings/keybindings";
 import { formatKeyHint } from "./ui/keys/hints";
 import type { SessionPickerOptions } from "./modes/view-model/apps/session-picker";
+import { isTrailcamEntry } from "./trailcam/environment";
 import { applyStartupCwd } from "./cli/startup-cwd";
 import { findConfigFile } from "./config";
 import { cfgNoJudge, cfgNoSpotlight, cfgOffline } from "./config/auxiliary-model-policy";
@@ -719,12 +720,7 @@ async function runInteractiveMode(
 			force: forceSetupWizard,
 		};
 		const setupScenes = setupWizard
-			? await setupWizard.selectSetupScenes(
-					storedSetupVersion,
-					setupWizard.ALL_SCENES.filter(scene => scene.id !== "auto-update"),
-					mode,
-					setupOptions,
-				)
+			? await setupWizard.selectSetupScenes(storedSetupVersion, setupWizard.ALL_SCENES, mode, setupOptions)
 			: [];
 		// Every newer scene declined to run here: record the version as seen, or every launch
 		// would load the wizard only to skip it again.
@@ -2599,7 +2595,7 @@ export async function runRootCommand(
 		} else if (isInteractive) {
 			let startupComplete = false;
 			const updateNotice = checkTrailcamUpdate({
-				interactive: process.stdin.isTTY === true && process.stdout.isTTY === true,
+				interactive: isTrailcamEntry && process.stdin.isTTY === true && process.stdout.isTTY === true,
 				enabled: cfgStartupCheckUpdate.get(settingsInstance),
 				startupComplete: () => startupComplete,
 				tryLock: tryAcquireFileLock,

@@ -1,4 +1,4 @@
-> **Fork.** This is the [thesiclab](https://github.com/thesiclab) fork of [Oh My Pi](https://github.com/can1357/oh-my-pi), MIT licensed. Not affiliated with the upstream authors. See [NOTICE.md](NOTICE.md).
+> **Trailcam CLI** is the [thesiclab](https://github.com/thesiclab) fork, built on [Oh My Pi](https://github.com/can1357/oh-my-pi) (MIT), which is based on [Pi](https://github.com/badlogic/pi-mono). Not affiliated with the upstream authors. See [NOTICE.md](NOTICE.md).
 
 <p align="center">
   <img src="https://github.com/can1357/oh-my-pi/blob/main/assets/hero.png?raw=true" alt="omp">

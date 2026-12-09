@@ -23,6 +23,7 @@ import type {
 	SourceMeta,
 } from "./types";
 
+import { executablePolicy } from "../extensibility/executable-policy";
 import { cfgDisabledExtensions } from "../extensibility/settings";
 import { cfgDisabledProviders } from "../config/model-settings";
 
@@ -188,6 +189,9 @@ async function loadImpl<T>(
 	const disabledExtensionIds = new Set<string>(
 		options.disabledExtensions ?? (settings ? cfgDisabledExtensions.get(settings) : undefined) ?? [],
 	);
+	const admit = executablePolicy?.discoveryAdmission(capability.id, ctx);
+	// Never authorize cached config bytes using a fingerprint of a newer file.
+	if (admit) clearFsCache();
 
 	const results = await Promise.all(
 		providers.map(async provider => {
@@ -221,7 +225,7 @@ async function loadImpl<T>(
 
 		let contributedItemCount = 0;
 		for (const item of result.items) {
-			const itemWithSource = item as T & { _source: SourceMeta };
+			let itemWithSource = item as T & { _source: SourceMeta };
 			if (!itemWithSource._source) {
 				allWarnings.push(`[${provider.displayName}] Item missing _source metadata, skipping`);
 				continue;
@@ -233,6 +237,12 @@ async function loadImpl<T>(
 				(options.includeDisabled === true && options.isSourceDisabled?.(itemWithSource._source) === true);
 			if (isDisabled && !options.includeDisabled) {
 				continue;
+			}
+
+			if (admit) {
+				const admitted = admit(itemWithSource);
+				if (!admitted) continue;
+				itemWithSource = admitted;
 			}
 
 			if (options.filter && !options.filter(itemWithSource)) {

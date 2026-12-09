@@ -1,0 +1,35 @@
+# Trailcam extension trust
+
+Invoke the installed `trailcam` command or add the trusted checkout directory to `PATH` and use its `trailcam` launcher. Both enter the Trailcam trust policy and disable project Bun config and dotenv autoload; Bun subprocesses inherit those restrictions. The upstream `omp` CLI and SDK retain their own discovery behavior. Do not run a raw TypeScript or bundled JS entry with Bun's default project config resolution.
+
+```sh
+trailcam trust .omp/extensions/report.ts
+trailcam trust .omp/extensions/package
+trailcam trust .mcp.json
+trailcam trust --project /absolute/path/shared-with-this-project
+trailcam trust --list
+trailcam trust --remove .omp/extensions/report.ts
+```
+
+Review the canonical path and SHA-256 before confirming. Trailcam reads `~/.trailcam/trusted-extensions.json` from the launch user's home, independently of agent settings, profiles, and `PI_CONFIG_DIR`. The store must not be in the project or symlinked into it. Missing, invalid or unreadable stores grant nothing. Approvals from inside a project include project sources; `--project` explicitly grants that scope for an external path. Review and approve again after edits. `TRAILCAM_EXTENSION_TRUST=off` in the launch environment restores upstream discovery; do not set it when inspecting an untrusted project.
+
+- **File:** lowercase SHA-256 of its raw bytes, keyed by absolute canonical path. File approval does not cover dependencies or neighboring files.
+- **Directory:** SHA-256 of `trailcam-directory-v1\n`, then, depth-first in UTF-16 filename order, one JSON array and newline per entry. A directory contributes `["dir", relativePath]`; a regular file contributes `["file", relativePath, fileSHA256]`. Relative paths use `/`. Hidden files and empty directories count. Internal symlinks and special files are rejected. The approval stores `directory: true` so a file hash cannot authorize a directory. Approve a whole reviewed package when its entry loads other code.
+- **Executable config:** approve the source file containing the definition. For OpenCode MCP, approve each contributing layer and each `{file:…}` input. Each change requires review, including edits from configuration commands. A discovery-blocked item cannot claim a deduplication key and hide an approved definition from another provider.
+
+## Filesystem entry points
+
+Paths are relative to `packages/coding-agent/src`.
+
+| Surface | Path and admission point |
+| --- | --- |
+| Native/legacy extension discovery | `discovery/builtin.ts` and `discovery/omp-extension-roots.ts` collect `.omp`/`.pi`, home, and configured paths. `capability/index.ts` applies source admission before deduplication; `extensibility/extensions/loader.ts` imports through the legacy graph loader and `extensibility/module-path.ts`. Explicit paths (`--extension`, `--trusted-extension`) are not hash bypasses. |
+| Plugins | `extensibility/plugins/loader.ts` and `discovery/{claude-plugins,agent-plugins,omp-plugins}.ts` resolve npm/link installs, marketplaces and explicit plugin roots. Source checks cover discovered executable items and module entry checks cover direct imports. Reading a manifest or listing a plugin is not execution. |
+| Hooks, custom tools and custom commands | `.omp`/`.pi`, plugin and explicit paths go through capability discovery or the shared module import guard in `extensibility/{hooks,custom-tools,custom-commands}`. Static bundled commands and inline factories do not use a filesystem entry and need no approval. |
+| MCP | `discovery/{builtin,mcp-json,claude,codex,opencode,omp-plugins,claude-plugins,agent-plugins}.ts` feeds the `mcps` capability. Admission checks the defining config for both stdio and remote servers. OpenCode checks each layer before merging. `mcp/oauth-reauth.ts` also checks direct file fallback in auth/test lookup. |
+| Project settings | The `settings` capability omits known executable values (shell/interpreter/debugger paths, custom image upload commands and command-backed auth values) from unapproved project layers without changing the file or dropping ordinary preferences. |
+| Trust administration | `trailcam-entry.ts` dispatches `trust` before loading the upstream CLI; `trailcam/trust-store.ts` owns hashing and atomic allowlist updates. |
+
+## Boundary
+
+This is entry-point admission, not isolation. Approved code can import dependencies, run subprocesses or use the agent's privileges. Review dependencies, manifest data, command arguments, URLs, and environment references. Restart after changing an approval: already-evaluated factories and live MCP connections are not revoked. Do not run against a checkout another user can write concurrently: hashing and native imports/spawns are not atomic. Explicit shell/eval commands and instructions read as text are not covered. See [DEVIATION.md](../../DEVIATION.md) for additional upstream paths not mediated here.

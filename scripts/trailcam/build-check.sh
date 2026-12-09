@@ -33,7 +33,7 @@ else
   bun run ci:test:ts:native
 fi
 
-# A release can stage its package while the verified Bun is still on PATH.
+# Release packaging reuses the verified Bun on this PATH.
 if (( $# )); then
   "$@"
 fi

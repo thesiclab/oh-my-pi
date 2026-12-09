@@ -1,17 +1,17 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import { TRAILCAM_HOME } from "./environment";
 import { isSemver, TRAILCAM_VERSION } from "./version";
 
 export const TRAILCAM_REGISTRY = "https://registry.npmjs.org";
-const REGISTRY_URL = `${TRAILCAM_REGISTRY}/trailcam/latest`;
-const CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
-const REQUEST_TIMEOUT_MS = 1500;
+const CHECK_INTERVAL_MS = 86_400_000;
+const REQUEST_TIMEOUT_MS = 1_500;
 
 type RegistryRequest = (url: string, init: RequestInit) => Promise<Response>;
 
 export async function fetchTrailcamVersion(request: RegistryRequest = fetch): Promise<string> {
-	const response = await request(REGISTRY_URL, {
+	const response = await request(`${TRAILCAM_REGISTRY}/trailcam/latest`, {
 		credentials: "omit",
 		redirect: "error",
 		signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
@@ -45,14 +45,14 @@ interface CheckState {
 	pending?: string;
 }
 
-/** Return an early or previously queued notice; persist late responses for the next launch. */
+/** Deliver an early or queued notice; persist late results for the next launch. */
 export async function checkTrailcamUpdate({
 	interactive,
 	enabled,
 	startupComplete,
 	tryLock,
 	writeState,
-	configDir = path.join(os.homedir(), ".trailcam"),
+	configDir = path.join(os.homedir(), TRAILCAM_HOME),
 	env = process.env,
 	now = Date.now,
 	request = fetch,
@@ -65,18 +65,17 @@ export async function checkTrailcamUpdate({
 		const lock = tryLock(statePath);
 		if (!lock) return;
 		try {
-			const file = Bun.file(statePath);
 			let state: CheckState;
 			try {
-				state = (await file.json()) ?? {};
+				state = (await Bun.file(statePath).json()) ?? {};
 			} catch (error) {
 				if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) return;
 				state = {};
 			}
-			const lastAttempt = state.lastAttempt;
-			if (isSemver(state.pending)) {
+			const { lastAttempt, pending } = state;
+			if (isSemver(pending)) {
 				await writeState(statePath, JSON.stringify({ lastAttempt }));
-				const notice = trailcamUpdateMessage(state.pending);
+				const notice = trailcamUpdateMessage(pending);
 				if (notice) return notice;
 			}
 			const attemptedAt = now();
@@ -87,7 +86,8 @@ export async function checkTrailcamUpdate({
 			) {
 				return;
 			}
-			// Claim the interval before contacting npm, including failed and timed-out attempts.
+
+			// Record attempts before fetching so an outage or another launch cannot bypass the interval.
 			await writeState(statePath, JSON.stringify({ lastAttempt: attemptedAt }));
 			const version = await fetchTrailcamVersion(request);
 			const notice = trailcamUpdateMessage(version);
@@ -97,6 +97,6 @@ export async function checkTrailcamUpdate({
 			lock.release();
 		}
 	} catch {
-		// A busy, unwritable, or offline system must not affect the session.
+		// The notice must not interrupt a session on an offline or unwritable system.
 	}
 }

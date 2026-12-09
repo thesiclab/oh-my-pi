@@ -15,28 +15,22 @@
 //! | `Qwen2` | Qwen 2 / 2.5 / 3.0, Xiaomi `MiMo` (151k vocab) | byte-level BPE + NFC, cl100k split with single digits |
 //! | `MiniMax` | `MiniMax` Text-01 / M1 / M2.x / M3.x | byte-level BPE + NFC, o200k split |
 //! | `Llama4` | Llama 4, Meta Muse Spark / Wonder / Ember / Glimmer | byte-level BPE, o200k split |
-//! | `Gemma3` / `Gemma4` | select Gemini models | Google's local text vocabularies (Gemma 3 / Gemma 4 E4B) |
-//! | `Gemini4` | Gemini 4 Argon / Hydrogen / Carbon / Neon | `SentencePiece` reconstructed from billed counts (count-only, approximate) |
 //! | `Jev` | `TypeSafe` Jev 1.13 | measured whole-word vocab + restricted o200k BPE (count-only) |
 //!
 //! Counts plain content without applying a chat template or adding BOS/EOS.
 //! Literal special-token spellings follow the selected tokenizer's text rules.
 //!
 //! Input is any [`xutf::Text`]: `&str` (UTF-8), `&[u16]` (UTF-16, e.g. a JS
-//! string over napi) or `&[u32]` (UTF-32). The Gemma engines consume UTF-8;
-//! the byte-BPE scanners [`decode`] codepoints straight off the original code
-//! units. Valid text yields flavor-invariant ids/counts; lone surrogates
-//! decode as U+FFFD (matching a lossy JS crossing).
+//! string over napi) or `&[u32]` (UTF-32). The byte-BPE scanners [`decode`]
+//! codepoints straight off the original code units. Valid text yields
+//! flavor-invariant ids/counts; lone surrogates decode as U+FFFD (matching
+//! a lossy JS crossing).
 
 mod bpe;
 mod claude;
-mod gemini4;
-mod gemma3;
-mod gemma4;
 pub(crate) mod jev;
 mod pretoken;
 mod scan;
-mod spm;
 mod tables;
 use std::{borrow::Cow, iter, slice};
 
@@ -76,13 +70,6 @@ pub enum Encoding {
 	/// Llama 4 and Meta's Muse Spark, Wonder, Ember and Glimmer
 	/// (200,000-token vocabulary).
 	Llama4,
-	/// Gemma 3 `SentencePiece` tokenizer used by Google's local Gemini SDK.
-	Gemma3,
-	/// Gemma 4 E4B tokenizer used by Google's local Gemini SDK.
-	Gemma4,
-	/// Gemini 4 Argon / Hydrogen / Carbon / Neon, reconstructed from billed
-	/// prompt counts; approximate.
-	Gemini4,
 	/// `TypeSafe` Jev 1.13 `state` input tokens (measured reconstruction).
 	Jev,
 }
@@ -97,9 +84,6 @@ impl Encoding {
 			Self::ClaudeV47 => claude::content_token_count(units, claude::Family::V47),
 			Self::ClaudeV5 => claude::content_token_count(units, claude::Family::V5),
 			Self::ClaudeV5Sonnet => claude::content_token_count(units, claude::Family::V5Sonnet),
-			Self::Gemma3 => gemma3::count(&lossy(units)),
-			Self::Gemma4 => gemma4::count(&lossy(units)),
-			Self::Gemini4 => gemini4::count(&lossy(units)),
 			Self::Jev => jev::content_token_count(units),
 			_ => tables::bpe_for(self).count(units),
 		}
@@ -115,10 +99,7 @@ impl Encoding {
 			| Self::ClaudeV47
 			| Self::ClaudeV5
 			| Self::ClaudeV5Sonnet
-			| Self::Gemini4
 			| Self::Jev => None,
-			Self::Gemma3 => Some(gemma3::encode(&lossy(units))),
-			Self::Gemma4 => Some(gemma4::encode(&lossy(units))),
 			_ => Some(tables::bpe_for(self).encode(units)),
 		}
 	}

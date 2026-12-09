@@ -29,9 +29,6 @@ for (const encoding of [
 	Encoding.Qwen2,
 	Encoding.MiniMax,
 	Encoding.Llama4,
-	Encoding.Gemma3,
-	Encoding.Gemma4,
-	Encoding.Gemini4,
 	Encoding.Jev,
 ]) {
 	for (const name in CASES) {

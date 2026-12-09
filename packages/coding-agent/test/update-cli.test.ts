@@ -123,13 +123,18 @@ async function linkAlias(alias: string, target: string, relative = false): Promi
 }
 
 describe("update command plugin dispatch", () => {
-	it("routes -l to plugin upgrade and --check to the Trailcam registry without installing", async () => {
+	it("routes plugin upgrades separately from Trailcam release checks", async () => {
 		const config: CliConfig = { bin: "omp", version: "0.0.0-test", commands: new Map() };
 		const pluginSpy = spyOn(pluginCli, "runPluginCommand").mockResolvedValue(undefined);
 		const latest = spyOn(trailcamUpdates, "fetchTrailcamVersion").mockResolvedValue("9999.0.0");
 
 		await new Update(["-l"], config).run();
 		expect(pluginSpy).toHaveBeenCalledWith({ action: "upgrade", args: [], flags: {} });
+		expect(latest).not.toHaveBeenCalled();
+
+		pluginSpy.mockClear();
+		await new Update(["--plugins", "--check"], config).run();
+		expect(pluginSpy).toHaveBeenCalledWith({ action: "upgrade", args: [], flags: { dryRun: true } });
 		expect(latest).not.toHaveBeenCalled();
 
 		pluginSpy.mockClear();

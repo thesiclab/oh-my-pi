@@ -1,5 +1,6 @@
 import * as fs from "node:fs";
 import { stripWindowsExtendedLengthPathPrefix } from "@oh-my-pi/pi-utils";
+import { executablePolicy } from "./executable-policy";
 
 /**
  * Bun cannot import or require a module from a path that contains `?`: it
@@ -43,4 +44,7 @@ export async function assertBunCanImport(modulePath: string): Promise<void> {
 		return;
 	}
 	if (holdsQuestionMark(realPath)) throw new UnloadableModulePathError(modulePath, realPath);
+	if (executablePolicy && !executablePolicy.allows(modulePath, undefined, false, realPath)) {
+		throw new Error("Module denied by the executable admission policy");
+	}
 }

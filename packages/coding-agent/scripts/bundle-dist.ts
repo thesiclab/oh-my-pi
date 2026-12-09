@@ -3,6 +3,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { isEnoent } from "@oh-my-pi/pi-utils";
+import { BUNDLE_RUNTIME_DEPENDENCIES } from "./bundle-externals";
 import { embeddedRelayExtensionFiles } from "./embed-relay-extension";
 import { buildDocsIndexPayload } from "./generate-docs-index";
 import { createJsonParsePlugin } from "./json-parse-plugin";
@@ -15,7 +16,6 @@ const shebang = "#!/usr/bin/env bun\n";
 const obsoleteHtmlExportAssetPattern =
 	/^(?:template-[^.]+\.(?:css|html|js)|tool-views\.generated-[^.]+\.js|(?:marked|highlight)\.min-[^.]+\.js)$/;
 
-// These native model runtimes are installed on demand, not with the CLI.
 const ON_DEMAND_EXTERNAL = ["@huggingface/transformers", "fastembed", "onnxruntime-node"];
 
 /**
@@ -32,15 +32,6 @@ const inlineNativeNoticesPlugin: Bun.BunPlugin = {
 	},
 };
 
-// Heavy, lazily-used third-party leaf deps. Each is a declared `dependency`, so the
-// published package resolves it from node_modules at runtime; bundling only embeds a
-// redundant copy that bloats dist/cli.js. NEVER add a patched dependency here — the
-// bundle is where a root `patchedDependencies` patch is baked in, so an externalized
-// import would load the unpatched npm package in users' installs (currently
-// @ark/schema is patched, so it — and arktype, which pulls @ark/schema — stay
-// bundled).
-export const BUNDLE_RUNTIME_DEPENDENCIES = ["@oh-my-pi/pi-natives", "puppeteer-core", "@babel/parser"] as const;
-
 async function runCommand(command: string[]): Promise<void> {
 	const proc = Bun.spawn(command, {
 		cwd: packageDir,
@@ -51,11 +42,11 @@ async function runCommand(command: string[]): Promise<void> {
 	if (exitCode !== 0) throw new Error(`Command failed with exit code ${exitCode}: ${command.join(" ")}`);
 }
 
-async function ensureShebang(cliPath: string): Promise<void> {
+async function ensureShebang(cliPath: string, expected: string): Promise<void> {
 	const text = await Bun.file(cliPath).text();
-	if (text.startsWith(shebang)) return;
+	if (text.startsWith(expected)) return;
 	const withoutExisting = text.startsWith("#!") ? text.slice(text.indexOf("\n") + 1) : text;
-	await Bun.write(cliPath, shebang + withoutExisting);
+	await Bun.write(cliPath, expected + withoutExisting);
 }
 
 function formatBytes(bytes: number): string {
@@ -90,7 +81,7 @@ async function cleanBundleOutputs(outDir: string): Promise<void> {
 }
 
 /** Builds the npm CLI bundle into `outDir`; release scripts use the package `dist` directory by default. */
-export async function bundleDist(outDir: string = defaultOutDir): Promise<void> {
+export async function bundleDist(outDir: string = defaultOutDir, trailcam = false): Promise<void> {
 	const cliPath = path.join(outDir, "cli.js");
 	const start = Bun.nanoseconds();
 	await cleanBundleOutputs(outDir);
@@ -108,7 +99,8 @@ export async function bundleDist(outDir: string = defaultOutDir): Promise<void> 
 		// 128KiB per-argv-string cap, so it can never be passed as a CLI
 		// `--define` (posix_spawn fails with E2BIG).
 		const output = await Bun.build({
-			entrypoints: [path.join(packageDir, "src/cli.ts")],
+			entrypoints: [path.join(packageDir, trailcam ? "src/trailcam-entry.ts" : "src/cli.ts")],
+			naming: { entry: "cli.js" },
 			outdir: outDir,
 			target: "bun",
 			// Also refreshes `src/.../extension.generated.json`, which SDK consumers of `src` read.
@@ -130,7 +122,8 @@ export async function bundleDist(outDir: string = defaultOutDir): Promise<void> 
 		if (!output.success) {
 			throw new Error(`CLI bundle failed:\n${output.logs.map(log => log.message).join("\n")}`);
 		}
-		await ensureShebang(cliPath);
+		// The installed Trailcam binary must not load Bun startup files from the working directory.
+		await ensureShebang(cliPath, trailcam ? "#!/usr/bin/env -S bun --config=/dev/null --no-env-file\n" : shebang);
 		await Bun.write(path.join(outDir, "docs-index.generated.txt"), docsPayload.payload);
 	} finally {
 		await runCommand(["bun", "--cwd=../stats", "run", "gen:stats:reset"]);
@@ -142,4 +135,7 @@ export async function bundleDist(outDir: string = defaultOutDir): Promise<void> 
 	);
 }
 
-if (import.meta.main) await bundleDist();
+if (import.meta.main) {
+	const trailcam = process.argv[2] === "--trailcam";
+	await bundleDist(trailcam ? path.join(defaultOutDir, "trailcam") : defaultOutDir, trailcam);
+}

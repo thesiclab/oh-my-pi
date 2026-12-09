@@ -20,13 +20,19 @@ import { isEnoent, isEnotdir } from "./fs-error";
 import { isBunTestRuntime } from "./test-runtime";
 
 /** App name (e.g. "omp") */
-export const APP_NAME: string = "omp";
+export const APP_NAME: string = "trailcam";
 
-/** Public homepage that inference gateways (OpenRouter, Vercel AI Gateway) credit omp traffic to. */
-export const APP_URL: string = "https://omp.sh/";
+/** Public homepage used for inference gateway attribution. */
+export const APP_URL: string = "https://github.com/thesiclab/trailcam";
 
 /** Config directory name (e.g. ".omp") */
 export const CONFIG_DIR_NAME: string = ".omp";
+const DISK_NAME = CONFIG_DIR_NAME.slice(1);
+
+/** XDG namespace, which the Trailcam launcher overrides to avoid sharing OMP state. */
+export function getXdgAppName(): string {
+	return process.env.PI_XDG_APP_NAME || DISK_NAME;
+}
 
 /** Ordered main settings filenames: canonical write target first, legacy-compatible YAML fallback second. */
 export const MAIN_CONFIG_FILENAMES = ["config.yml", "config.yaml"] as const;
@@ -34,8 +40,8 @@ export const MAIN_CONFIG_FILENAMES = ["config.yml", "config.yaml"] as const;
 /** Version (e.g. "1.0.0") */
 export const VERSION: string = version;
 
-/** Default User-Agent header string (e.g. "omp/17.2.12") */
-export const USER_AGENT = `omp/${VERSION}`;
+/** Default User-Agent header string. */
+export const USER_AGENT = `${APP_NAME}/${VERSION}`;
 
 /** Minimum Bun version */
 export const MIN_BUN_VERSION: string = engines.bun.replace(/[^0-9.]/g, "");
@@ -443,7 +449,7 @@ class DirResolver {
 				const value = process.env[envVar];
 				if (!value) return undefined;
 				try {
-					const appRoot = path.join(value, APP_NAME);
+					const appRoot = path.join(value, getXdgAppName());
 					if (profile) {
 						const profilePath = path.join(appRoot, "profiles", profile);
 						if (fs.existsSync(profilePath)) return profilePath;
@@ -468,7 +474,7 @@ class DirResolver {
 			const value = process.env[envVar];
 			if (!value) return undefined;
 			try {
-				const appRoot = path.join(value, APP_NAME);
+				const appRoot = path.join(value, getXdgAppName());
 				return fs.existsSync(appRoot) ? appRoot : undefined;
 			} catch {}
 			return undefined;
@@ -828,7 +834,7 @@ export function localDay(date: Date): string {
 
 /** Get this process's dated log path (~/.omp/logs/omp.YYYY-MM-DD.PID.log, local-day named like the rotating sink). */
 export function getLogPath(date = new Date(), pid = process.pid): string {
-	return path.join(getLogsDir(), `${APP_NAME}.${localDay(date)}.${pid}.log`);
+	return path.join(getLogsDir(), `${DISK_NAME}.${localDay(date)}.${pid}.log`);
 }
 
 /**
@@ -1275,7 +1281,7 @@ export function getCrashLogPath(agentDir?: string): string {
 
 /** Get the debug log path (~/.omp/agent/omp-debug.log). */
 export function getDebugLogPath(agentDir?: string): string {
-	return dirs.agentSubdir(agentDir, `${APP_NAME}-debug.log`, "state");
+	return dirs.agentSubdir(agentDir, `${DISK_NAME}-debug.log`, "state");
 }
 
 /**
