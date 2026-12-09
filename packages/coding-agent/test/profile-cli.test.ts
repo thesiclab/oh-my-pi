@@ -5,17 +5,16 @@ import * as url from "node:url";
 import { removeWithRetries, TempDir } from "@oh-my-pi/pi-utils";
 import {
 	__resetProfileSnapshotForTests,
-	APP_NAME,
 	getActiveProfile,
 	getAgentDbPath,
 	getAgentDir,
 	setAgentDir,
 	setProfile,
-	VERSION,
 } from "@oh-my-pi/pi-utils/dirs";
 import { Snowflake } from "@oh-my-pi/pi-utils/snowflake";
 import { runCli } from "../src/cli";
 import * as profileAliasCli from "../src/cli/profile-alias";
+import { formatTrailcamVersion } from "../src/trailcam/version";
 
 const repoRoot = path.resolve(import.meta.dir, "..", "..", "..");
 const cliEntry = path.join(repoRoot, "packages", "coding-agent", "src", "cli.ts");
@@ -98,7 +97,7 @@ describe("global --profile flag", () => {
 		}
 		await runCli(argv);
 		expect(process.exitCode).toBe(0);
-		expect(write.mock.calls.map(([chunk]) => String(chunk)).join("")).toContain(`${APP_NAME}/${VERSION}`);
+		expect(write.mock.calls.map(([chunk]) => String(chunk)).join("")).toBe(`${formatTrailcamVersion()}\n`);
 		expect(getActiveProfile()).toBe("work");
 		const agent = path.join(os.homedir(), configDir, "profiles", "work", "agent");
 		expect(getAgentDir()).toBe(agent);
@@ -162,7 +161,7 @@ describe("global --profile flag", () => {
 		);
 		const output = outSpy.mock.calls.map(call => String(call[0] ?? "")).join("\n");
 		expect(output).toContain("Created omp-work");
-		expect(output).not.toContain(`${APP_NAME}/${VERSION}`);
+		expect(output).not.toContain(formatTrailcamVersion());
 	});
 
 	it("rejects missing profile values without dispatching", async () => {

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Trailcam reports its own release version and can show an opt-out daily npm update notice on interactive startup.
+
 ## [19.4.10] - 2026-12-09
 
 ### Breaking Changes

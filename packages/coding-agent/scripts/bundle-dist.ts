@@ -15,8 +15,8 @@ const shebang = "#!/usr/bin/env bun\n";
 const obsoleteHtmlExportAssetPattern =
 	/^(?:template-[^.]+\.(?:css|html|js)|tool-views\.generated-[^.]+\.js|(?:marked|highlight)\.min-[^.]+\.js)$/;
 
-// Native/platform dependencies and on-demand model runtimes stay outside the bundle.
-const ALWAYS_EXTERNAL = ["@oh-my-pi/pi-natives", "@huggingface/transformers", "fastembed", "onnxruntime-node"];
+// These native model runtimes are installed on demand, not with the CLI.
+const ON_DEMAND_EXTERNAL = ["@huggingface/transformers", "fastembed", "onnxruntime-node"];
 
 /**
  * Embeds `@oh-my-pi/pi-natives/THIRD-PARTY-NOTICES.txt` even though the natives package is external. An external
@@ -39,7 +39,7 @@ const inlineNativeNoticesPlugin: Bun.BunPlugin = {
 // import would load the unpatched npm package in users' installs (currently
 // @ark/schema is patched, so it — and arktype, which pulls @ark/schema — stay
 // bundled).
-const RUNTIME_EXTERNAL = ["puppeteer-core", "@babel/parser"];
+export const BUNDLE_RUNTIME_DEPENDENCIES = ["@oh-my-pi/pi-natives", "puppeteer-core", "@babel/parser"] as const;
 
 async function runCommand(command: string[]): Promise<void> {
 	const proc = Bun.spawn(command, {
@@ -114,7 +114,7 @@ export async function bundleDist(outDir: string = defaultOutDir): Promise<void> 
 			// Also refreshes `src/.../extension.generated.json`, which SDK consumers of `src` read.
 			files: await embeddedRelayExtensionFiles(),
 			plugins: [createJsonParsePlugin(), await createLegacyPiVirtualModulePlugin(), inlineNativeNoticesPlugin],
-			external: [...ALWAYS_EXTERNAL, ...RUNTIME_EXTERNAL],
+			external: [...BUNDLE_RUNTIME_DEPENDENCIES, ...ON_DEMAND_EXTERNAL],
 			define: {
 				"process.env.PI_BUNDLED": JSON.stringify("true"),
 				"process.env.PI_DOCS_EMBED": JSON.stringify(docsPayload.payload),
