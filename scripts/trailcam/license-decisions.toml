@@ -1,0 +1,4 @@
+# Trailcam-specific approvals. Each [[decision]] must pin ecosystem, name,
+# version, source, and the exact declared license, and give a written reason.
+# The existing uluru exception is already documented in root deny.toml.
+decision = []
