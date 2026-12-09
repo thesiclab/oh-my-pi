@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { isTrailcamEntry } from "./trailcam/environment";
 // Strip macOS malloc-stack-logging vars in the parent entrypoint, before any
 // subprocess/worker spawn. libmalloc reads MallocStackLogging /
 // MallocStackLoggingNoCompact during malloc bootstrap (pre-main) in every child
@@ -70,6 +71,7 @@ import { MNEMOPI_EMBED_WORKER_ARG } from "./mnemopi/embed-protocol";
 import { listenForPerfWindows } from "./perf/thread-listener";
 import { prepareAcpTerminalAuthArgs } from "./modes/acp/terminal-auth";
 import { stopPendingStartupComposer } from "./modes/startup-frame";
+import { initializeTrailcamHome } from "./trailcam/import-omp";
 import { startParentWatchdog } from "./subprocess/parent-watchdog";
 import type * as WorkerClient from "./subprocess/worker-client";
 import { captureProgramResumeToken, getProgramResumeToken } from "./utils/program-resume-token";
@@ -608,6 +610,28 @@ export async function runCli(argv: string[]): Promise<void> {
 		}
 		return;
 	}
+	const resolved = resolveCliArgv(resolvedArgv);
+	if ("error" in resolved) {
+		process.stderr.write(`error: ${formatCliText(resolved.error)}\n`);
+		process.exitCode = 1;
+		return;
+	}
+	const route = resolved.argv[0];
+	// These commands own any bootstrap they need; neither needs native code or
+	// the proxy just to preview an import or print the manual update command.
+	const localMaintenance = route === "import-omp" || route === "update";
+	const interactiveRoute = route === "launch" || route === "join" || route === "setup";
+	if (
+		isTrailcamEntry &&
+		interactiveRoute &&
+		resolvedArgv[0] !== "--smoke-test" &&
+		!resolved.argv.some(
+			arg => arg === "--help" || arg === "-h" || arg === "--version" || arg === "-v" || arg === "--license",
+		)
+	) {
+		const terminal = process.stdin.isTTY === true && process.stdout.isTTY === true;
+		await initializeTrailcamHome(terminal && canRestartFromTerminal(resolvedArgv));
+	}
 
 	if (
 		process.platform === "win32" &&
@@ -652,9 +676,10 @@ export async function runCli(argv: string[]): Promise<void> {
 	// (issue #15586); OFD locks are not. Help and version open no store and load no addon.
 	// A failed install is reported once the launch has a warning sink (`main.ts`,
 	// `ensureSqliteLockShim`); this module stays free of pi-utils' env snapshot.
-	if (isProcessEntry && !helpOrVersion) installSqliteLockShim();
+	if (isProcessEntry && !helpOrVersion && !localMaintenance) installSqliteLockShim();
 	let stopStartupComposer: (() => void) | undefined;
 	if (
+		!localMaintenance &&
 		!process.env.PI_TIMING &&
 		process.stdin.isTTY === true &&
 		process.stdout.isTTY === true &&
@@ -666,7 +691,10 @@ export async function runCli(argv: string[]): Promise<void> {
 	// The speculative composer owns stdin before either loader yields, so input
 	// typed during initialization stays buffered. Neither graph is needed to
 	// produce that frame.
-	await Promise.all([setFullProcessName(), helpOrVersion ? Promise.resolve() : installNetworkBootstrap()]);
+	await Promise.all([
+		setFullProcessName(),
+		helpOrVersion || localMaintenance ? Promise.resolve() : installNetworkBootstrap(),
+	]);
 
 	if (resolvedArgv[0] === "--smoke-test") {
 		await runSmokeTest();
@@ -674,16 +702,15 @@ export async function runCli(argv: string[]): Promise<void> {
 	}
 
 	try {
-		// --help and --version are handled by run() directly; --license returned above.
-		// Everything else that isn't a known subcommand routes to "launch".
-		const resolved = resolveCliArgv(resolvedArgv);
-		if ("error" in resolved) {
-			process.stderr.write(`error: ${formatCliText(resolved.error)}\n`);
-			process.exitCode = 1;
-			return;
-		}
-		runningCommand = resolved.argv[0];
-		await run({ bin: APP_NAME, version: VERSION, argv: resolved.argv, commands, metadataHelp: showHelp });
+		const { run } = await import("@oh-my-pi/pi-utils/cli");
+		runningCommand = route;
+		await run({
+			bin: isTrailcamEntry ? "trailcam" : APP_NAME,
+			version: VERSION,
+			argv: resolved.argv,
+			commands,
+			metadataHelp: showHelp,
+		});
 	} finally {
 		stopStartupComposer?.();
 	}

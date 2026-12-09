@@ -29,6 +29,11 @@ export const APP_URL: string = "https://github.com/thesiclab/trailcam";
 export const CONFIG_DIR_NAME: string = ".omp";
 const DISK_NAME = CONFIG_DIR_NAME.slice(1);
 
+/** XDG namespace, which the Trailcam launcher overrides to avoid sharing OMP state. */
+export function getXdgAppName(): string {
+	return process.env.PI_XDG_APP_NAME || DISK_NAME;
+}
+
 /** Ordered main settings filenames: canonical write target first, legacy-compatible YAML fallback second. */
 export const MAIN_CONFIG_FILENAMES = ["config.yml", "config.yaml"] as const;
 
@@ -444,7 +449,7 @@ class DirResolver {
 				const value = process.env[envVar];
 				if (!value) return undefined;
 				try {
-					const appRoot = path.join(value, DISK_NAME);
+					const appRoot = path.join(value, getXdgAppName());
 					if (profile) {
 						const profilePath = path.join(appRoot, "profiles", profile);
 						if (fs.existsSync(profilePath)) return profilePath;
@@ -469,7 +474,7 @@ class DirResolver {
 			const value = process.env[envVar];
 			if (!value) return undefined;
 			try {
-				const appRoot = path.join(value, DISK_NAME);
+				const appRoot = path.join(value, getXdgAppName());
 				return fs.existsSync(appRoot) ? appRoot : undefined;
 			} catch {}
 			return undefined;
