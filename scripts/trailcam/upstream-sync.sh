@@ -52,10 +52,12 @@ if [[ $phase == publish ]]; then
     fail 'main or the upstream tag changed during validation; rerun the workflow'
 fi
 
+previous_tag=
 if git cat-file -e "$main:$marker" 2>/dev/null; then
-  base=$(git show "$main:$marker" |
-    jq -er '.commit | strings | select(test("^[0-9a-f]{40}$"))') ||
+  recorded=$(git show "$main:$marker")
+  base=$(jq -er '.commit | strings | select(test("^[0-9a-f]{40}$"))' <<< "$recorded") ||
     fail "Invalid upstream commit in main:$marker"
+  previous_tag=$(jq -r --arg pattern "$tag_pattern" '.tag | strings | select(test($pattern))' <<< "$recorded")
   [[ $(git cat-file -t "$base") == commit ]] || fail "Upstream commit $base from main:$marker is unavailable"
 else
   base=$(git merge-base "$main" "$tag_commit")
@@ -67,13 +69,24 @@ fi
 printf 'Merge base: %s\n' "$base"
 
 sync_branch=sync/$tag
+ready_title="Sync ready: $tag"
+find_open_issue() {
+  gh api --method GET "repos/$repo/issues" --paginate -f state=open -F per_page=100 |
+    jq -sr --arg title "$1" 'first(.[][] | select(.title == $title and (has("pull_request") | not)) | .number) // empty'
+}
+
 if [[ $phase == validate ]]; then
   printf 'tag=%s\nmain=%s\nupstream=%s\n' "$tag" "$main" "$tag_commit" >> "${GITHUB_OUTPUT:?}"
 elif [[ $dry_run != 1 ]]; then
-  open_pr=$(gh api --method GET "repos/$repo/pulls" -f state=open -f base=main \
+  open_pr=$(gh api --method GET "repos/$repo/pulls" -f state=open \
     -f "head=${repo%%/*}:$sync_branch" --jq '.[0].number // empty')
   if [[ -n $open_pr ]]; then
     printf 'Sync PR #%s is already open for %s\n' "$open_pr" "$tag"
+    exit 0
+  fi
+  open_issue=$(find_open_issue "$ready_title")
+  if [[ -n $open_issue ]]; then
+    printf 'Sync ready issue #%s is already open for %s\n' "$open_issue" "$tag"
     exit 0
   fi
 fi
@@ -101,8 +114,7 @@ report_issue() {
     fi
     return
   fi
-  issue=$(gh issue list --repo "$repo" --state open --limit 100 --search "in:title \"$title\"" \
-    --json number,title | jq -r --arg title "$title" 'map(select(.title == $title)) | .[0].number // empty') || return
+  issue=$(find_open_issue "$title") || return
   if [[ -n $issue ]]; then
     gh issue comment --repo "$repo" "$issue" --body "$body"
   else
@@ -179,7 +191,7 @@ if [[ $phase == validate ]]; then
   exit 0
 fi
 if [[ $dry_run == 1 ]]; then
-  printf 'DRY_RUN: tree %s; would publish %s from %s and open a PR to main (build not run)\n' \
+  printf 'DRY_RUN: tree %s; would publish %s from %s and open a Sync ready issue (build not run)\n' \
     "$tree" "$sync_branch" "$main"
   exit 0
 fi
@@ -302,18 +314,12 @@ for (( i=1; i<=chunk; i++ )); do
   commits+=("$head")
 done
 
-if [[ $build_check == skipped ]]; then
-  build_check='skipped (SKIP_BUILD=1)'
-fi
-body=$(printf "Upstream tag: \`%s\`\nUpstream commit: \`%s\`\nCompare: https://github.com/can1357/oh-my-pi/compare/%s...%s\n\nChecks:\n- Merge: clean\n- License and notice: passed\n- Build: %s\n" \
-  "$tag" "$tag_commit" "$base" "$tag_commit" "$build_check")
-pr=$(gh pr create --repo "$repo" --base main --head "$sync_branch" --title "$subject" --body "$body")
-printf '%s\n' "$pr"
+branch_note="Branch: \`$sync_branch\`"
 
 status=0
 if [[ -s $tmp/manual ]]; then
   report_issue "Upstream sync needs manual mode change: $tag" \
-    "$(printf 'PR: %s\n\nReview these executable-bit changes, symlinks, and submodules (old mode -> expected mode):\n\n%s' "$pr" "$(< "$tmp/manual")")" ||
+    "$(printf '%s\n\nReview these executable-bit changes, symlinks, and submodules (old mode -> expected mode):\n\n%s' "$branch_note" "$(< "$tmp/manual")")" ||
     status=1
 fi
 
@@ -322,8 +328,7 @@ published_tree=$(git rev-parse --verify 'FETCH_HEAD^{tree}')
 if [[ $published_tree != "$tree" ]]; then
   message=$(printf "Published tree \`%s\` does not match validated tree \`%s\` for \`%s\`." "$published_tree" "$tree" "$tag")
   printf '%s\n' "$message" >&2
-  gh pr comment --repo "$repo" "$pr" --body "$message" || status=1
-  report_issue "Upstream sync tree mismatch: $tag" "$(printf 'PR: %s\n\n%s' "$pr" "$message")" || status=1
+  report_issue "Upstream sync tree mismatch: $tag" "$(printf '%s\n\n%s' "$branch_note" "$message")" || :
   status=1
 fi
 
@@ -342,7 +347,27 @@ done
 if (( ${#unverified[@]} )); then
   message=$(printf 'GitHub did not verify the signatures on these sync commits:\n\n'; printf '%s\n' "${unverified[@]}")
   printf '%s\n' "$message" >&2
-  gh pr comment --repo "$repo" "$pr" --body "$message" || status=1
+  report_issue "Upstream sync signature verification failed: $tag" "$(printf '%s\n\n%s' "$branch_note" "$message")" || :
   status=1
 fi
-exit "$status"
+if (( status != 0 )); then exit "$status"; fi
+
+if [[ $build_check == skipped ]]; then
+  build_check='skipped (SKIP_BUILD=1)'
+fi
+body=$(
+  printf '%s\nUpstream tag: `%s`\nUpstream commit: `%s`\n' "$branch_note" "$tag" "$tag_commit"
+  if [[ -n $previous_tag ]]; then
+    printf 'Compare: https://github.com/can1357/oh-my-pi/compare/%s...%s\n' "$previous_tag" "$tag"
+  fi
+  printf '\nChecks:\n- Merge: clean\n- License and notice: passed\n- Build: %s\n- Published tree: matches validation\n- Commit signatures: verified\n\nA maintainer opens the PR from this branch.\n' "$build_check"
+)
+issue=$(gh issue create --repo "$repo" --title "$ready_title" --body "$body")
+printf '%s\n' "$issue"
+
+# Keep the ready issue even if the label cannot be created or applied.
+if gh api --silent "repos/$repo/labels/upstream-sync" 2>/dev/null ||
+  gh label create --repo "$repo" upstream-sync --description 'Verified upstream sync branches'; then
+  gh api --method POST "repos/$repo/issues/${issue##*/}/labels" --silent \
+    --input - <<< '{"labels":["upstream-sync"]}' || printf 'Could not label %s\n' "$issue" >&2
+fi
