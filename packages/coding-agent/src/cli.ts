@@ -17,7 +17,14 @@ try {
  */
 import type * as WorkerThreads from "node:worker_threads";
 import type { MessagePort } from "node:worker_threads";
-import type { CliConfig, CommandMetadata } from "@oh-my-pi/pi-utils/cli";
+import {
+	type CliConfig,
+	type CommandMetadata,
+	formatCliText,
+	renderRootHelp,
+	run,
+	setCliTextFormatter,
+} from "@oh-my-pi/pi-utils/cli";
 import type * as Postmortem from "@oh-my-pi/pi-utils/postmortem";
 import {
 	APP_NAME,
@@ -42,6 +49,7 @@ import {
 import { installSqliteLockShim } from "@oh-my-pi/pi-natives/sqlite-locks";
 import { commands, resolveCliArgv } from "./cli-commands";
 import type * as LaunchArgs from "./cli/args";
+import type * as HelpExtra from "./cli/help-extra";
 import { isNativeShell, runNativeShell } from "./cli/native-shell";
 import { isSessionPathArg } from "./cli/flag-tables";
 import { extractProfileFlags } from "./cli/profile-bootstrap";
@@ -67,6 +75,7 @@ import { initializeTrailcamHome } from "./trailcam/import-omp";
 import { startParentWatchdog } from "./subprocess/parent-watchdog";
 import type * as WorkerClient from "./subprocess/worker-client";
 import { captureProgramResumeToken, getProgramResumeToken } from "./utils/program-resume-token";
+import { brandCliText } from "./trailcam/branding";
 
 // Capture OSC7577_TOKEN into memory and remove it from process.env before any
 // subprocess, worker, or tool can inherit it.
@@ -143,17 +152,14 @@ async function installNetworkBootstrap(): Promise<void> {
 // `@oh-my-pi/pi-utils/env` eagerly loads `.env` from the agent directory at
 // import time, so it must not be imported before `setProfile` runs.
 
-async function showHelp(config: CliConfig<CommandMetadata>): Promise<void> {
+function showHelp(config: CliConfig<CommandMetadata>): void {
 	// Root help historically loads the selected profile's environment. The
 	// lazily loaded help module imports it statically after profile bootstrap.
-	const [{ renderRootHelp }, { getExtraHelpText }] = await Promise.all([
-		import("@oh-my-pi/pi-utils/cli"),
-		import("./cli/help-extra"),
-	]);
+	const helpExtra: typeof HelpExtra = require("./cli/help-extra");
 	renderRootHelp(config);
-	const extra = getExtraHelpText();
+	const extra = helpExtra.getExtraHelpText();
 	if (extra.trim().length > 0) {
-		process.stdout.write(`\n${extra}\n`);
+		process.stdout.write(`\n${formatCliText(extra)}\n`);
 	}
 }
 /**
@@ -505,6 +511,7 @@ function canRestartFromTerminal(argv: string[]): boolean {
 
 /** Run the CLI with the given argv (no `process.argv` prefix). */
 export async function runCli(argv: string[]): Promise<void> {
+	setCliTextFormatter(text => brandCliText(text, APP_NAME));
 	// `omp zsh|bash|sh [args...]`: the whole argv belongs to the shell (`--help`,
 	// `--profile`, `-c` included), so it dispatches before profile bootstrap,
 	// prepaint, network setup and the command table.
@@ -605,7 +612,7 @@ export async function runCli(argv: string[]): Promise<void> {
 	}
 	const resolved = resolveCliArgv(resolvedArgv);
 	if ("error" in resolved) {
-		process.stderr.write(`error: ${resolved.error}\n`);
+		process.stderr.write(`error: ${formatCliText(resolved.error)}\n`);
 		process.exitCode = 1;
 		return;
 	}
