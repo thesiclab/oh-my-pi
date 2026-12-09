@@ -21,9 +21,8 @@
  * read the persisted decision live without prompting. `PI_AUTO_QA_PUSH=1` bypasses
  * the dialog for headless environments.
  *
- * When the user grants consent, push is automatically active against the
- * bundled endpoint (`dev.autoqaPush.endpoint`, default `qa.omp.sh`). Each
- * insert schedules a background flush that POSTs pending rows and marks them
+ * When the user grants consent and configures `dev.autoqaPush.endpoint`,
+ * each insert schedules a background flush that POSTs pending rows and marks them
  * pushed on HTTP 2xx. Rows the collector permanently refuses (400/413/422) are
  * isolated by bisecting the batch and parked with the server's error, so a
  * single bad row can't block the queue. `PI_AUTO_QA_PUSH=1` forces push in
@@ -222,20 +221,9 @@ function resolveToolSource(session: ToolSession, tool: string): string {
 	return registered ? "extension" : "unknown";
 }
 
-/**
- * Whether Auto-QA is active for this session.
- *
- * Precedence: explicit `dev.autoqa` (env `PI_AUTO_QA` or any settings layer) >
- * default-on unless the user previously denied consent. The denial veto only
- * applies to the default: explicitly configuring `dev.autoqa: true` re-enables
- * injection (recording still no-ops until consent is granted). Without settings,
- * only the env flag can enable it.
- */
+/** Whether Auto QA was explicitly enabled for this session. */
 export function isAutoQaEnabled(settings?: Settings): boolean {
-	if (!settings) return cfgDevAutoqa.envValue() ?? false;
-	const enabled = cfgDevAutoqa.get(settings);
-	if (cfgDevAutoqa.isConfigured(settings)) return enabled;
-	return enabled && cfgDevAutoqaConsent.get(settings) !== "denied";
+	return settings ? cfgDevAutoqa.get(settings) : (cfgDevAutoqa.envValue() ?? false);
 }
 
 // ───────────────────────────────────────────────────────────────────────────

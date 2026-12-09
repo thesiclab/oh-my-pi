@@ -12,6 +12,13 @@
 import * as fs from "node:fs";
 import { parseArgs as nodeParseArgs } from "node:util";
 
+/** Optional presentation hook for authored help and usage text, never command output. */
+export let formatCliText = (text: string): string => text;
+
+export function setCliTextFormatter(format: typeof formatCliText): void {
+	formatCliText = format;
+}
+
 /**
  * Streaming startup marker, enabled by `PI_DEBUG_STARTUP`. Local copy of
  * `logger.startupMarker` so the minimal `--version`/bootstrap import graph
@@ -318,7 +325,7 @@ export function renderRootHelp(config: CliConfig<CommandMetadata>): void {
 		lines.push("");
 	}
 
-	process.stdout.write(lines.join("\n"));
+	process.stdout.write(formatCliText(lines.join("\n")));
 }
 
 /**
@@ -350,7 +357,7 @@ export function renderCommandHelp(bin: string, id: string, Cmd: CommandCtor): vo
 	lines.push("USAGE");
 	lines.push(`  ${commandUsageLine(bin, id, Cmd)}\n`);
 	renderCommandBody(lines, Cmd);
-	process.stdout.write(lines.join("\n"));
+	process.stdout.write(formatCliText(lines.join("\n")));
 }
 
 function renderCommandBody(lines: string[], command: CommandMetadata): void {
@@ -496,7 +503,7 @@ export async function run(opts: RunOptions): Promise<void> {
 		// process-level catch would dump a minified `dist/cli.js` code frame over a
 		// plain argument error (issue #5369).
 		if (error instanceof CliUsageError) {
-			process.stderr.write(`error: ${error.message}\n\n`);
+			process.stderr.write(`error: ${formatCliText(error.message)}\n\n`);
 			process.stderr.write(`USAGE\n  ${commandUsageLine(bin, entry.name, Cmd)}\n`);
 			process.stderr.write(`\nRun \`${bin} ${entry.name} --help\` for details.\n`);
 			process.exitCode = 1;

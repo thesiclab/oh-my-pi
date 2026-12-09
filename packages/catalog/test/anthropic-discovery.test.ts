@@ -29,3 +29,21 @@ it("discovers /v1/models from a bare host and merges vision for bundled and unbu
 		expect(models?.find(model => model.id === id)).toMatchObject({ baseUrl, input: ["text", "image"] });
 	}
 });
+
+it("discovers provider models without contacting the shared catalog when it is disabled", async () => {
+	const previous = process.env.PI_MODELS_CATALOG_URL;
+	process.env.PI_MODELS_CATALOG_URL = "";
+	try {
+		const requests: string[] = [];
+		const fetch: FetchImpl = async input => {
+			requests.push(String(input));
+			return Response.json({ data: [{ id: "claude-test", type: "model", display_name: "Test Claude" }] });
+		};
+		const models = await anthropicModelManagerOptions({ apiKey: "sk-ant-test", fetch }).fetchDynamicModels?.();
+		expect(requests).toEqual(["https://api.anthropic.com/v1/models"]);
+		expect(models?.find(model => model.id === "claude-test")?.name).toBe("Test Claude");
+	} finally {
+		if (previous === undefined) delete process.env.PI_MODELS_CATALOG_URL;
+		else process.env.PI_MODELS_CATALOG_URL = previous;
+	}
+});

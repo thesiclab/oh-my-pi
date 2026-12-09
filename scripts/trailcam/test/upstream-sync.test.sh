@@ -58,11 +58,20 @@ case "$1 $2" in
     sha=$(jq -r .variables.input.message.headline "$payload" | git --git-dir="$ORIGIN" commit-tree "$tree" -p "$parent")
     git --git-dir="$ORIGIN" update-ref "$ref" "$sha" "$parent"
     printf '%s\n' "$sha" > "$MUTATIONS/$number.oid"
+    if [[ ${MOCK_TREE_MISMATCH:-0} == 1 ]]; then
+      tree=$(git --git-dir="$ORIGIN" rev-parse --verify 'refs/heads/main^{tree}')
+      changed=$(git --git-dir="$ORIGIN" commit-tree "$tree" -p "$sha" -m 'Change published tree')
+      git --git-dir="$ORIGIN" update-ref "$ref" "$changed" "$sha"
+    fi
     jq -n --arg sha "$sha" '{data: {createCommitOnBranch: {commit: {oid: $sha}}}}'
     ;;
   'api --method')
     case "$3 $4" in
       'GET repos/fixture/trailcam/pulls') printf '%s' "${MOCK_OPEN_PR:-}" ;;
+      'GET repos/fixture/trailcam/issues')
+        [[ $5 == --paginate && $6 == -f && $7 == state=open ]]
+        printf '%s\n' "${MOCK_ISSUES:-[]}"
+        ;;
       'GET repos/fixture/trailcam/commits/'*)
         sha=${4##*/}
         git --git-dir="$ORIGIN" cat-file -e "$sha^{commit}"
@@ -77,10 +86,13 @@ case "$1 $2" in
         printf '%s\n' "$payload" > "$REF_PAYLOAD"
         git --git-dir="$ORIGIN" update-ref "$(jq -r .ref <<< "$payload")" "$(jq -r .sha <<< "$payload")" ''
         ;;
+      'POST repos/fixture/trailcam/issues/42/labels')
+        [[ -f $LABEL ]]
+        jq -er '.labels[]' > "$ISSUE_LABEL"
+        ;;
       *) exit 64 ;;
     esac
     ;;
-  'issue list') printf '%s\n' "${MOCK_ISSUES:-[]}" ;;
   'issue create'|'issue comment')
     action=$2
     while (( $# )); do
@@ -94,28 +106,16 @@ case "$1 $2" in
       if [[ $action == create ]]; then cat "$ISSUE_TITLE"; fi
       cat "$ISSUE_BODY"
     } >> "$ISSUE_LOG"
-    ;;
-  'pr create')
-    shift 2
-    while (( $# )); do
-      case "$1" in
-        --head) ref=refs/heads/$2; shift ;;
-        --title) printf '%s\n' "$2" > "$PR_TITLE"; shift ;;
-        --body) printf '%s\n' "$2" > "$PR_BODY"; shift ;;
-      esac
-      shift
-    done
-    if [[ ${MOCK_TREE_MISMATCH:-0} == 1 ]]; then
-      parent=$(git --git-dir="$ORIGIN" rev-parse --verify "$ref")
-      tree=$(git --git-dir="$ORIGIN" rev-parse --verify 'refs/heads/main^{tree}')
-      sha=$(git --git-dir="$ORIGIN" commit-tree "$tree" -p "$parent" -m 'Change published tree')
-      git --git-dir="$ORIGIN" update-ref "$ref" "$sha" "$parent"
+    if [[ $action == create ]]; then
+      printf '%s\n' 'https://github.com/fixture/trailcam/issues/42'
     fi
-    printf '%s\n' 'https://github.com/fixture/trailcam/pull/42'
     ;;
-  'pr comment')
-    [[ $5 == 'https://github.com/fixture/trailcam/pull/42' && $6 == --body ]]
-    printf '%s\n' "$7" >> "$PR_COMMENTS"
+  'api --silent')
+    [[ $3 == repos/fixture/trailcam/labels/upstream-sync && -f $LABEL ]]
+    ;;
+  'label create')
+    [[ $5 == upstream-sync && ! -e $LABEL && ${MOCK_LABEL_FAIL:-0} != 1 ]]
+    : > "$LABEL"
     ;;
   *) exit 64 ;;
 esac
@@ -155,7 +155,7 @@ fixture() {
   export GH_LOG=$path/gh.log CURL_LOG=$path/curl.log BUN_LOG=$path/bun.log
   export BUN_ZIP=$path/bun.zip MUTATIONS=$path/mutations REF_PAYLOAD=$path/ref.json
   export ISSUE_TITLE=$path/issue.title ISSUE_BODY=$path/issue.body ISSUE_LOG=$path/issues
-  export PR_TITLE=$path/pr.title PR_BODY=$path/pr.body PR_COMMENTS=$path/pr.comments
+  export LABEL=$path/label ISSUE_LABEL=$path/issue.label
   mkdir "$MUTATIONS"
   result=$path/result
   git init -q -b main "$UPSTREAM_URL"
@@ -418,11 +418,44 @@ publish_payload() {
   [[ $(git --git-dir="$ORIGIN" rev-parse refs/heads/main) == "$main" ]]
   git --git-dir="$ORIGIN" show "$ref:$path" | cmp - "$UPSTREAM_URL/$path"
   if git --git-dir="$ORIGIN" cat-file -e "$ref:shared" 2>/dev/null; then return 1; fi
-  grep -Fxq 'Sync to upstream v1.0.0' "$PR_TITLE"
-  grep -Fxq "Upstream tag: \`v1.0.0\`" "$PR_BODY"
-  grep -Fxq "Upstream commit: \`$upstream\`" "$PR_BODY"
-  grep -Fxq "Compare: https://github.com/can1357/oh-my-pi/compare/$seed...$upstream" "$PR_BODY"
-  grep -Fxq -- '- Build: skipped (SKIP_BUILD=1)' "$PR_BODY"
+  grep -Fxq 'Sync ready: v1.0.0' "$ISSUE_TITLE"
+  grep -Fxq 'Branch: `sync/v1.0.0`' "$ISSUE_BODY"
+  grep -Fxq 'Upstream tag: `v1.0.0`' "$ISSUE_BODY"
+  grep -Fxq "Upstream commit: \`$upstream\`" "$ISSUE_BODY"
+  if grep -Fq '/compare/' "$ISSUE_BODY"; then return 1; fi
+  grep -Fxq -- '- Merge: clean' "$ISSUE_BODY"
+  grep -Fxq -- '- License and notice: passed' "$ISSUE_BODY"
+  grep -Fxq -- '- Build: skipped (SKIP_BUILD=1)' "$ISSUE_BODY"
+  grep -Fxq -- '- Published tree: matches validation' "$ISSUE_BODY"
+  grep -Fxq -- '- Commit signatures: verified' "$ISSUE_BODY"
+  grep -Fxq 'A maintainer opens the PR from this branch.' "$ISSUE_BODY"
+  grep -Fxq 'upstream-sync' "$ISSUE_LABEL"
+  if grep -q '^pr ' "$GH_LOG"; then return 1; fi
+}
+
+ready_compare() {
+  record_marker v0.9.0 "$seed"
+  git commit -qm 'Record the previous release'
+  git push -q origin main
+  # Use main's marker, not the one in the current checkout.
+  record_marker v0.8.0 "$seed"
+  bun_fixture
+  : > "$LABEL"
+  run 0 env SKIP_BUILD=0 \
+    MOCK_ISSUES='[{"title":"Sync ready: v1.0.0 draft","number":11},{"title":"Sync ready: v1.0.0","number":12,"pull_request":{}}]' "$sync"
+  grep -Fxq 'Sync ready: v1.0.0' "$ISSUE_TITLE"
+  grep -Fxq 'Compare: https://github.com/can1357/oh-my-pi/compare/v0.9.0...v1.0.0' "$ISSUE_BODY"
+  grep -Fxq -- '- Build: passed' "$ISSUE_BODY"
+  grep -Fxq 'upstream-sync' "$ISSUE_LABEL"
+  if grep -q '^label create ' "$GH_LOG"; then return 1; fi
+}
+
+ready_label_failure() {
+  upstream_file update upstream
+  upstream_tag v1.0.0
+  run 0 env MOCK_LABEL_FAIL=1 "$sync"
+  grep -Fxq 'Sync ready: v1.0.0' "$ISSUE_TITLE"
+  [[ ! -e $LABEL && ! -e $ISSUE_LABEL ]]
 }
 
 chunked_commits() {
@@ -467,7 +500,8 @@ manual_modes() {
   grep -Fxq '    shared (100644 -> 100755)' "$ISSUE_LOG"
   grep -Fxq '    link (000000 -> 120000)' "$ISSUE_LOG"
   grep -Fxq '    submodule (000000 -> 160000)' "$ISSUE_LOG"
-  [[ -s $PR_TITLE && -s $PR_COMMENTS ]]
+  grep -Fxq 'Branch: `sync/v1.0.0`' "$ISSUE_LOG"
+  if grep -Eq '^(Sync ready:|pr )' "$ISSUE_LOG" "$GH_LOG"; then return 1; fi
 }
 
 tree_mismatch() {
@@ -477,11 +511,11 @@ tree_mismatch() {
   local published validated
   published=$(git --git-dir="$ORIGIN" rev-parse 'refs/heads/sync/v1.0.0^{tree}')
   validated=$(git --git-dir="$ORIGIN" rev-parse "$(< "$MUTATIONS/1.oid")^{tree}")
-  [[ $published != "$validated" && -s $PR_TITLE ]]
+  [[ $published != "$validated" ]]
   grep -Fxq 'Upstream sync tree mismatch: v1.0.0' "$ISSUE_TITLE"
-  grep -Fq "Published tree \`$published\` does not match validated tree \`$validated\`" "$PR_COMMENTS"
+  grep -Fxq 'Branch: `sync/v1.0.0`' "$ISSUE_BODY"
   grep -Fq "Published tree \`$published\` does not match validated tree \`$validated\`" "$ISSUE_BODY"
-  if grep -q '^pr close ' "$GH_LOG"; then return 1; fi
+  if grep -Eq '^(Sync ready:|pr )' "$ISSUE_LOG" "$GH_LOG"; then return 1; fi
 }
 
 reject_unvalidated_tree() {
@@ -506,10 +540,11 @@ unsigned_commit() {
   second=$(< "$MUTATIONS/2.oid")
   grep -Fqx "api --method GET repos/fixture/trailcam/commits/$first " "$GH_LOG"
   grep -Fqx "api --method GET repos/fixture/trailcam/commits/$second " "$GH_LOG"
-  grep -Fqx -- "- \`$first\`: unsigned" "$PR_COMMENTS"
-  if grep -Fq "$second" "$PR_COMMENTS"; then return 1; fi
-  [[ -s $PR_TITLE && ! -e $ISSUE_LOG ]]
-  if grep -q '^pr close ' "$GH_LOG"; then return 1; fi
+  grep -Fxq 'Upstream sync signature verification failed: v1.0.0' "$ISSUE_TITLE"
+  grep -Fxq 'Branch: `sync/v1.0.0`' "$ISSUE_BODY"
+  grep -Fxq -- "- \`$first\`: unsigned" "$ISSUE_BODY"
+  if grep -Fq "$second" "$ISSUE_BODY"; then return 1; fi
+  if grep -Eq '^(Sync ready:|pr )' "$ISSUE_LOG" "$GH_LOG"; then return 1; fi
 }
 
 open_pr() {
@@ -520,11 +555,19 @@ open_pr() {
   [[ $(wc -l < "$GH_LOG") == 1 && ! -e $REF_PAYLOAD && ! -s $CURL_LOG ]]
 }
 
+open_ready_issue() {
+  upstream_file update upstream
+  upstream_tag v1.0.0
+  run 0 env MOCK_ISSUES=$'[{"title":"Sync ready: v1.0.0 draft","number":11}]\n[{"title":"Sync ready: v1.0.0","number":42}]' "$sync"
+  grep -Fq 'Sync ready issue #42 is already open' "$result"
+  [[ ! -e $REF_PAYLOAD && ! -e $ISSUE_LOG && ! -e $LABEL && ! -s $CURL_LOG ]]
+}
+
 count=0
 for name in newest_tag explicit_tag invalid_tag marker_base first_sync_up_to_date recorded_up_to_date \
   clean_tree_dry_run conflict_issue license_issue build_verified_smoke build_fallback build_bad_checksum \
-  validate_then_report_build_failure publish_payload chunked_commits manual_modes tree_mismatch \
-  reject_unvalidated_tree unsigned_commit open_pr; do
+  validate_then_report_build_failure publish_payload ready_compare ready_label_failure chunked_commits \
+  manual_modes tree_mismatch reject_unvalidated_tree unsigned_commit open_pr open_ready_issue; do
   (
     trap 'printf "FAIL %s\n" "$name" >&2; if [[ -f ${result:-} ]]; then cat "$result" >&2; fi' ERR
     fixture "$sandbox/$name"
