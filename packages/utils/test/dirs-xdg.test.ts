@@ -30,13 +30,13 @@ describe("XDG-aware runtime paths", () => {
 	beforeEach(async () => {
 		originalAgentDir = getAgentDir();
 		originalProfile = process.env.OMP_PROFILE ?? process.env.PI_PROFILE;
-		restoreEnv = saveEnv("OMP_PROFILE", "PI_PROFILE", "PI_CONFIG_DIR", "PI_CODING_AGENT_DIR", ...XDG_KEYS);
+		restoreEnv = saveEnv("OMP_PROFILE", "PI_PROFILE", "PI_CONFIG_DIR", "PI_CODING_AGENT_DIR", "PI_XDG_APP_NAME", ...XDG_KEYS);
 		tempRoot = path.join(os.tmpdir(), "pi-utils-dirs-xdg", Snowflake.next());
 		configDir = `.omp-dirs-xdg-${Snowflake.next()}`;
 		defaultAgentDir = path.join(os.homedir(), configDir, "agent");
 		await fs.mkdir(tempRoot, { recursive: true });
 		process.env.PI_CONFIG_DIR = configDir;
-		for (const key of ["PI_CODING_AGENT_DIR", ...XDG_KEYS]) delete process.env[key];
+		for (const key of ["PI_CODING_AGENT_DIR", "PI_XDG_APP_NAME", ...XDG_KEYS]) delete process.env[key];
 		__resetProfileSnapshotForTests();
 	});
 
@@ -69,6 +69,20 @@ describe("XDG-aware runtime paths", () => {
 			expect(getPredictStateDir(defaultAgentDir, "ngram")).toBe(path.join(app, "predict", "ngram"));
 		},
 	);
+
+	it.skipIf(!xdgPlatform)("does not use OMP data or daemon state for the Trailcam namespace", async () => {
+		const ompData = await setupXdg("XDG_DATA_HOME", "data");
+		await setupXdg("XDG_STATE_HOME", "state");
+		process.env.PI_XDG_APP_NAME = "trailcam";
+		setAgentDir(defaultAgentDir);
+		expect(getSkillDescriptionsDbPath()).toBe(path.join(defaultAgentDir, "skill-descriptions.db"));
+		expect(getDaemonDir()).toBe(path.join(path.dirname(defaultAgentDir), "run", "daemon"));
+
+		const trailcamData = path.join(path.dirname(ompData), "trailcam");
+		await fs.mkdir(trailcamData);
+		setAgentDir(defaultAgentDir);
+		expect(getSkillDescriptionsDbPath()).toBe(path.join(trailcamData, "skill-descriptions.db"));
+	});
 
 	it.skipIf(!xdgPlatform)("adopts legacy predict state once when XDG relocates it", async () => {
 		const legacy = path.join(defaultAgentDir, "predict", "ngram");

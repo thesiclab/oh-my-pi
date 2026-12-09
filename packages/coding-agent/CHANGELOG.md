@@ -14,6 +14,7 @@
 
 ### Changed
 
+- Trailcam uses `~/.trailcam`, can copy OMP settings on first launch or with `trailcam import-omp`, and does not check upstream for updates or send Auto QA reports by default ([#4](https://github.com/thesiclab/trailcam/issues/4)).
 - Extension widgets and `onTerminalInput` listeners now reset when `/new`, `/resume`, `ctx.newSession` or `ctx.switchSession` moves to a different conversation; register them again in a `session_switch` handler. Forks and branches keep them ([#22277](https://github.com/can1357/oh-my-pi/pull/22277) by [@asuffield](https://github.com/asuffield))
 - `/modelpreset` opens on the preset in use and filters as you type ([#22210](https://github.com/can1357/oh-my-pi/issues/22210))
 - `/annotate` on a local file pastes `path:line — note` lines instead of the whole file ([#22158](https://github.com/can1357/oh-my-pi/issues/22158))
