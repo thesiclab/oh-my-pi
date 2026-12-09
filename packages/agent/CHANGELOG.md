@@ -5,6 +5,15 @@
 ### Changed
 
 - Gemma and Gemini text counts now use `o200k_base` as an estimate; hard-budget checks use the conservative byte bound ([#8](https://github.com/thesiclab/trailcam/issues/8)).
+## [19.4.10] - 2026-12-09
+
+### Added
+
+- Set `ShakeConfig.thinkingSavings` to let context reduction drop whole assistant thinking blocks rather than compact them. `ProgressiveShakePlan.thinkingBlocksDropped` reports how many blocks were dropped.
+
+### Fixed
+
+- Agent turns now report `errorInternal` when an exception has neither an HTTP status nor an error kind.
 
 ## [19.4.9] - 2026-12-08
 
