@@ -14,6 +14,7 @@
 
 ### Changed
 
+- Trailcam now displays its own name in CLI help and onboarding and can be packaged with a `trailcam` launcher ([#2](https://github.com/thesiclab/trailcam/issues/2), [#3](https://github.com/thesiclab/trailcam/issues/3)).
 - Extension widgets and `onTerminalInput` listeners now reset when `/new`, `/resume`, `ctx.newSession` or `ctx.switchSession` moves to a different conversation; register them again in a `session_switch` handler. Forks and branches keep them ([#22277](https://github.com/can1357/oh-my-pi/pull/22277) by [@asuffield](https://github.com/asuffield))
 - `/modelpreset` opens on the preset in use and filters as you type ([#22210](https://github.com/can1357/oh-my-pi/issues/22210))
 - `/annotate` on a local file pastes `path:line — note` lines instead of the whole file ([#22158](https://github.com/can1357/oh-my-pi/issues/22158))
