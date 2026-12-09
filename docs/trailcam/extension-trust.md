@@ -1,6 +1,6 @@
 # Trailcam extension trust
 
-Add the trusted Trailcam checkout directory to `PATH` and invoke `trailcam` from the project (or use the launcher's absolute path). The upstream `omp` CLI and SDK retain their own discovery behavior. Trailcam's launcher supplies a trusted Bun config and disables Bun's project dotenv autoload. It also passes `BUN_OPTIONS` to child processes so ordinary Bun re-execs that inherit the launch environment do not autoload a project config or dotenv. Do not run the raw TypeScript entry with Bun's default project config resolution.
+Invoke the installed `trailcam` command or add the trusted checkout directory to `PATH` and use its `trailcam` launcher. Both enter the Trailcam trust policy and disable project Bun config and dotenv autoload; Bun subprocesses inherit those restrictions. The upstream `omp` CLI and SDK retain their own discovery behavior. Do not run a raw TypeScript or bundled JS entry with Bun's default project config resolution.
 
 ```sh
 trailcam trust .omp/extensions/report.ts

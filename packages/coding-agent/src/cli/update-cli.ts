@@ -27,7 +27,7 @@ import chalk from "@oh-my-pi/pi-utils/chalk";
 import { type FileLockHandle, tryAcquireFileLock, withFileLock } from "@oh-my-pi/pi-utils/file-lock";
 import { $ } from "bun";
 import { Settings, settings } from "../config/settings";
-import { isTrailcamEntry, UPDATE_MESSAGE } from "../trailcam/environment";
+import { isTrailcamEntry } from "../trailcam/environment";
 import {
 	isTimeoutError,
 	isUnsupportedProxyError,
@@ -2298,10 +2298,7 @@ async function runManagedUpdate(
  * fails, or when another update holds the install lock.
  */
 export async function runUpdateCommand(opts: UpdateOptions): Promise<UpdateOutcome> {
-	if (isTrailcamEntry) {
-		process.stdout.write(`${UPDATE_MESSAGE}\n`);
-		return { kind: "unsupported", reason: UPDATE_MESSAGE };
-	}
+	if (isTrailcamEntry) return { kind: "unsupported", reason: "The upstream updater does not manage Trailcam." };
 	const ompPath = resolveOmpPath();
 	const manager = ompPath ? await managedInstallName(ompPath) : undefined;
 	if (manager) {

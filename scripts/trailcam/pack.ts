@@ -5,11 +5,13 @@ import * as path from "node:path";
 import { $ } from "bun";
 import workspace from "../../package.json" with { type: "json" };
 import upstream from "../../packages/coding-agent/package.json" with { type: "json" };
+import { BUNDLE_RUNTIME_DEPENDENCIES } from "../../packages/coding-agent/scripts/bundle-externals";
+import { isSemver, TRAILCAM_VERSION } from "../../packages/coding-agent/src/trailcam/version";
 import { APP_NAME, APP_URL } from "../../packages/utils/src/dirs";
 
 const root = path.resolve(import.meta.dir, "../..");
 const agent = path.join(root, "packages/coding-agent");
-const dist = path.join(agent, "dist");
+const dist = path.join(agent, "dist/trailcam");
 const destination = path.join(root, "dist");
 const bundleFiles = /^(?:cli\.js|docs-index\.generated\.txt|CHANGELOG-[^/]+\.md|[^/]+\.node|[^/]+\.json-[^/]+\.zst)$/;
 const catalog: Readonly<Record<string, string>> = workspace.workspaces.catalog;
@@ -22,6 +24,10 @@ async function pack(args: readonly string[]): Promise<void> {
 	if (args.length > 1 || args.some(arg => arg !== "--from-dist" && arg !== "--skip-export-viewer")) {
 		throw new Error("Expected --skip-export-viewer, --from-dist, or no arguments. See --help.");
 	}
+	const version = TRAILCAM_VERSION;
+	if (!isSemver(version) || /[-+]/.test(version)) {
+		throw new Error("trailcam.version.json must contain a stable X.Y.Z version");
+	}
 	if (!args.includes("--from-dist")) {
 		if (args.includes("--skip-export-viewer")) {
 			const viewer = Bun.file(path.join(agent, "src/export/html/viewer.generated.json"));
@@ -29,14 +35,15 @@ async function pack(args: readonly string[]): Promise<void> {
 		} else {
 			await $`bun run gen:export-viewer`.cwd(agent);
 		}
-		await $`bun run gen:bundle`.cwd(agent);
+		await $`bun run gen:bundle --trailcam`.cwd(agent);
 	}
 
-	const { version, description, keywords, license, author, contributors, engines, type } = upstream;
+	const { description, keywords, license, author, contributors, engines, type } = upstream;
 	const dependencies = Object.fromEntries(
-		Object.entries(upstream.dependencies).map(([name, spec]) => {
+		BUNDLE_RUNTIME_DEPENDENCIES.map(name => {
+			const spec: string = upstream.dependencies[name];
 			const resolved = spec === "catalog:" ? catalog[name] : spec;
-			if (!resolved) throw new Error(`Missing catalog version for ${name}`);
+			if (!resolved || resolved.startsWith("workspace:")) throw new Error(`Missing npm version for ${name}`);
 			return [name, resolved];
 		}),
 	);
@@ -54,7 +61,7 @@ async function pack(args: readonly string[]): Promise<void> {
 		repository: { type: "git", url: `git+${APP_URL}.git` },
 		bugs: { url: `${APP_URL}/issues` },
 		bin: { [APP_NAME]: "dist/cli.js" },
-		files: ["dist/", "THIRD-PARTY-NOTICES.txt"],
+		files: ["dist/", "NOTICE.md", "CLI-LICENSE", "NATIVES-LICENSE", "*THIRD-PARTY-NOTICES.txt"],
 		dependencies,
 	};
 
@@ -68,8 +75,15 @@ async function pack(args: readonly string[]): Promise<void> {
 			if (bundleFiles.test(file)) await fs.copyFile(path.join(dist, file), path.join(stageDist, file));
 		}
 		await fs.chmod(path.join(stageDist, "cli.js"), 0o755);
-		for (const file of ["LICENSE", "THIRD-PARTY-NOTICES.txt"]) {
-			await fs.copyFile(path.join(agent, file), path.join(stage, file));
+		for (const [source, file] of [
+			["LICENSE", "LICENSE"],
+			["NOTICE.md", "NOTICE.md"],
+			["packages/coding-agent/LICENSE", "CLI-LICENSE"],
+			["packages/coding-agent/THIRD-PARTY-NOTICES.txt", "THIRD-PARTY-NOTICES.txt"],
+			["packages/natives/LICENSE", "NATIVES-LICENSE"],
+			["packages/natives/THIRD-PARTY-NOTICES.txt", "NATIVES-THIRD-PARTY-NOTICES.txt"],
+		]) {
+			await fs.copyFile(path.join(root, source), path.join(stage, file));
 		}
 		await fs.copyFile(path.join(root, "docs/trailcam/packaging.md"), path.join(stage, "README.md"));
 		await Bun.write(path.join(stage, "package.json"), `${JSON.stringify(manifest, null, 2)}\n`);

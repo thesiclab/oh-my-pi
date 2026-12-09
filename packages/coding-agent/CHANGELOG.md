@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- `trailcam --version` reports the Trailcam release and upstream build; interactive startup can show an opt-out daily npm update notice ([#16](https://github.com/thesiclab/trailcam/issues/16)).
+
+### Changed
+
+- `trailcam update` installs the latest Trailcam release from npm; `trailcam update --check` checks without installing ([#16](https://github.com/thesiclab/trailcam/issues/16)).
+
 ## [19.4.10] - 2026-12-09
 
 ### Breaking Changes

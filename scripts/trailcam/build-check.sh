@@ -32,3 +32,8 @@ else
   # Older manifests: upstream's targeted native-addon CI tests exercise the build.
   bun run ci:test:ts:native
 fi
+
+# Release packaging reuses the verified Bun on this PATH.
+if (( $# )); then
+  "$@"
+fi

@@ -22,7 +22,6 @@ import {
 	type CommandMetadata,
 	formatCliText,
 	renderRootHelp,
-	run,
 	setCliTextFormatter,
 } from "@oh-my-pi/pi-utils/cli";
 import type * as Postmortem from "@oh-my-pi/pi-utils/postmortem";
@@ -73,6 +72,7 @@ import { listenForPerfWindows } from "./perf/thread-listener";
 import { prepareAcpTerminalAuthArgs } from "./modes/acp/terminal-auth";
 import { stopPendingStartupComposer } from "./modes/startup-frame";
 import { initializeTrailcamHome } from "./trailcam/import-omp";
+import { formatTrailcamVersion, TRAILCAM_VERSION } from "./trailcam/version";
 import { startParentWatchdog } from "./subprocess/parent-watchdog";
 import type * as WorkerClient from "./subprocess/worker-client";
 import { captureProgramResumeToken, getProgramResumeToken } from "./utils/program-resume-token";
@@ -354,6 +354,7 @@ async function runWorkerEntrypoint(arg: string | undefined): Promise<boolean> {
 		return true;
 	}
 	if (arg === AUTO_UPDATE_WORKER_ARG) {
+		if (isTrailcamEntry) return true;
 		// Selector boundary keeps the updater graph out of ordinary startup. The worker
 		// downloads releases, so it needs the PI_PROXY handling ordinary commands get.
 		await installNetworkBootstrap();
@@ -614,6 +615,10 @@ export async function runCli(argv: string[]): Promise<void> {
 		}
 		return;
 	}
+	if (resolvedArgv[0] === "--version" || resolvedArgv[0] === "-v") {
+		process.stdout.write(`${formatTrailcamVersion()}\n`);
+		return;
+	}
 	const resolved = resolveCliArgv(resolvedArgv);
 	if ("error" in resolved) {
 		process.stderr.write(`error: ${formatCliText(resolved.error)}\n`);
@@ -621,8 +626,7 @@ export async function runCli(argv: string[]): Promise<void> {
 		return;
 	}
 	const route = resolved.argv[0];
-	// These commands own any bootstrap they need; neither needs native code or
-	// the proxy just to preview an import or print the manual update command.
+	// Import and update own their bootstrap; only plugin updates need the full CLI setup.
 	const localMaintenance = route === "import-omp" || route === "update";
 	const interactiveRoute = route === "launch" || route === "join" || route === "setup";
 	if (
@@ -669,18 +673,13 @@ export async function runCli(argv: string[]): Promise<void> {
 		process.stdout.write(formatLicenseOutput());
 		return;
 	}
-	const helpOrVersion =
-		resolvedArgv[0] === "--help" ||
-		resolvedArgv[0] === "-h" ||
-		resolvedArgv[0] === "--version" ||
-		resolvedArgv[0] === "-v" ||
-		resolvedArgv[0] === "help";
+	const helpRequested = resolvedArgv[0] === "--help" || resolvedArgv[0] === "-h" || resolvedArgv[0] === "help";
 	// Before any store opens (the prepaint composer's cache included): SQLite's POSIX
 	// locks would be released by any other close of the same file in this process
 	// (issue #15586); OFD locks are not. Help and version open no store and load no addon.
 	// A failed install is reported once the launch has a warning sink (`main.ts`,
 	// `ensureSqliteLockShim`); this module stays free of pi-utils' env snapshot.
-	if (isProcessEntry && !helpOrVersion && !localMaintenance) installSqliteLockShim();
+	if (isProcessEntry && !helpRequested && !localMaintenance) installSqliteLockShim();
 	let stopStartupComposer: (() => void) | undefined;
 	if (
 		!localMaintenance &&
@@ -697,7 +696,7 @@ export async function runCli(argv: string[]): Promise<void> {
 	// produce that frame.
 	await Promise.all([
 		setFullProcessName(),
-		helpOrVersion || localMaintenance ? Promise.resolve() : installNetworkBootstrap(),
+		helpRequested || localMaintenance ? Promise.resolve() : installNetworkBootstrap(),
 	]);
 
 	if (resolvedArgv[0] === "--smoke-test") {
@@ -710,7 +709,7 @@ export async function runCli(argv: string[]): Promise<void> {
 		runningCommand = route;
 		await run({
 			bin: isTrailcamEntry ? "trailcam" : APP_NAME,
-			version: VERSION,
+			version: TRAILCAM_VERSION,
 			argv: resolved.argv,
 			commands,
 			metadataHelp: showHelp,

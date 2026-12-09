@@ -1,7 +1,6 @@
 import * as path from "node:path";
 
 export const TRAILCAM_HOME = ".trailcam";
-export const UPDATE_MESSAGE = "Self-update is disabled; update with: npm i -g trailcam";
 
 // cli.ts imports this first, before dependencies can snapshot the home.
 // The build scripts define PI_BUNDLED/PI_COMPILED for their entry graphs.

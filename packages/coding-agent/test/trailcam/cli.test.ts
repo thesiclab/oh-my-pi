@@ -1,6 +1,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { formatTrailcamVersion } from "../../src/trailcam/version";
 
 const cli = path.resolve(import.meta.dir, "../../src/cli.ts");
 let home: string;
@@ -13,8 +14,8 @@ afterEach(async () => {
 	await fs.rm(home, { recursive: true, force: true });
 });
 
-async function run(args: string[], overrides: Record<string, string> = {}) {
-	const child = Bun.spawn([process.execPath, "--no-env-file", "--no-install", cli, ...args], {
+async function run(args: string[], overrides: Record<string, string> = {}, bunArgs: string[] = []) {
+	const child = Bun.spawn([process.execPath, "--no-env-file", "--no-install", ...bunArgs, cli, ...args], {
 		cwd: home,
 		env: {
 			PATH: process.env.PATH,
@@ -34,9 +35,9 @@ async function run(args: string[], overrides: Record<string, string> = {}) {
 	return { stdout, stderr, status };
 }
 
-test("the source CLI identifies itself as Trailcam", async () => {
-	const result = await run(["--version"]);
-	expect(result).toMatchObject({ status: 0, stderr: "", stdout: expect.stringMatching(/^trailcam\/\d/) });
+test.each(["--version", "-v"])("the source CLI reports both versions for %s", async flag => {
+	const result = await run([flag]);
+	expect(result).toEqual({ status: 0, stderr: "", stdout: `${formatTrailcamVersion()}\n` });
 });
 
 test("the actual source entry routes import-omp dry run to the overridden home", async () => {
@@ -56,21 +57,26 @@ test("a dry run without an OMP home reports the error without creating a Trailca
 	await expect(fs.lstat(path.join(home, ".trailcam"))).rejects.toMatchObject({ code: "ENOENT" });
 });
 
-test("self-update and update --check give the Trailcam npm command without requesting release metadata", async () => {
-	let requests = 0;
-	using server = Bun.serve({
-		hostname: "127.0.0.1",
-		port: 0,
-		fetch() {
-			requests++;
-			return new Response(null, { status: 500 });
-		},
+test.skipIf(process.platform === "win32")("self-update installs only Trailcam and propagates npm's failure", async () => {
+	const npm = path.join(home, "npm");
+	await Bun.write(npm, "#!/bin/sh\nprintf '%s\\n' \"$@\"\nexit 42\n");
+	await fs.chmod(npm, 0o755);
+	const result = await run(["update", "--force"], { PATH: home, npm_config_registry: "https://wrong.example" });
+	expect(result).toEqual({
+		status: 42,
+		stdout: "install\n--global\ntrailcam@latest\n--registry\nhttps://registry.npmjs.org\n--force\n",
+		stderr: "",
 	});
-	const overrides = { PI_BUILD_URL: server.url.href, npm_config_registry: server.url.href };
-	for (const flags of [[], ["--check"]]) {
-		const result = await run(["update", ...flags], overrides);
-		expect(result).toMatchObject({ status: 0, stderr: "" });
-		expect(result.stdout).toContain("update with: npm i -g trailcam");
-	}
-	expect(requests).toBe(0);
+});
+
+test("update --check queries Trailcam metadata without invoking npm", async () => {
+	const preload = path.join(home, "registry.ts");
+	await Bun.write(preload, `
+globalThis.fetch = async url => {
+	if (url !== "https://registry.npmjs.org/trailcam/latest") throw new Error("Wrong registry URL");
+	return Response.json({ version: "9999.0.0" });
+};
+`);
+	const result = await run(["update", "--check"], { PATH: home }, ["--preload", preload]);
+	expect(result).toEqual({ status: 0, stdout: "Trailcam 9999.0.0 is out: run trailcam update\n", stderr: "" });
 });

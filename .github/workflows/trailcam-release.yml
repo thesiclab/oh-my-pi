@@ -1,0 +1,37 @@
+name: Publish Trailcam to npm
+
+'on':
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - name: Check release tag
+        run: |
+          version=$(jq -er '.version | strings' trailcam.version.json)
+          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+            printf 'Release tag must be v%s (got %s)\n' "$version" "$GITHUB_REF_NAME" >&2
+            exit 1
+          fi
+          printf 'TRAILCAM_TARBALL=dist/trailcam-%s.tgz\n' "$version" >> "$GITHUB_ENV"
+      - name: Install verified Bun, build, and pack Trailcam
+        run: bash scripts/trailcam/build-check.sh bun scripts/trailcam/pack.ts
+      - name: Publish with npm trusted publishing
+        run: npm publish --provenance --access public "$TRAILCAM_TARBALL"

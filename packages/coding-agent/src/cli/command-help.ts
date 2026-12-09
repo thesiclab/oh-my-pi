@@ -231,7 +231,7 @@ export const ttsrHelp = {
 } satisfies CommandMetadata;
 
 export const updateHelp = {
-	description: "Update plugins, or print manual Trailcam update instructions",
+	description: "Check for or install Trailcam updates from npm, or update installed plugins",
 } satisfies CommandMetadata;
 
 export const usageHelp = {

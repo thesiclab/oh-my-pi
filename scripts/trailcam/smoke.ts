@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import { formatTrailcamVersion } from "../../packages/coding-agent/src/trailcam/version";
 
 const root = path.resolve(import.meta.dir, "../..");
 const entry = process.argv[2] ? path.resolve(process.argv[2]) : path.join(root, "packages/coding-agent/src/cli.ts");
@@ -26,7 +27,7 @@ function cli(args: string[], exitCode: number) {
 }
 
 try {
-	assert.match(cli(["--version"], 0).stdout, /^trailcam\/\d+\.\d+\.\d+/);
+	assert.equal(cli(["--version"], 0).stdout, `${formatTrailcamVersion()}\n`);
 
 	const help = cli(["--help"], 0).stdout;
 	assert.match(help, /\$ trailcam \[COMMAND\]/);
