@@ -15,10 +15,6 @@
 //!   - `Qwen2` — Qwen 2 / 2.5 / 3.0 and Xiaomi `MiMo` (151k vocabulary).
 //!   - `MiniMax` — `MiniMax` Text-01 through M3.x (one tokenizer).
 //!   - `Llama4` — Llama 4 and Meta's Muse Spark, Wonder, Ember and Glimmer.
-//!   - `Gemma3` / `Gemma4` — Google's local text tokenizers for supported
-//!     Gemini models.
-//!   - `Gemini4` — Gemini 4 text, reconstructed from billed prompt counts
-//!     (approximate); no chat frame.
 //!   - `Jev` — `TypeSafe` Jev 1.13 `state` input tokens (measured
 //!     reconstruction, request frame excluded).
 //!
@@ -72,13 +68,6 @@ pub enum Encoding {
 	MiniMax,
 	/// Llama 4 and Meta's Muse Spark, Wonder, Ember and Glimmer.
 	Llama4,
-	/// Gemma 3 `SentencePiece` (supported Gemini 2.x and 3.0 models).
-	Gemma3,
-	/// Gemma 4 E4B (supported Gemini 3.1 and 3.5 models, not Gemini 4).
-	Gemma4,
-	/// Gemini 4 Argon / Hydrogen / Carbon / Neon, approximate: reconstructed
-	/// from billed counts, not Google's tokenizer.
-	Gemini4,
 	/// `TypeSafe` Jev 1.13 judgment `state` (request frame excluded).
 	Jev,
 }
@@ -99,9 +88,6 @@ impl Encoding {
 			Self::Qwen2 => utok::Encoding::Qwen2,
 			Self::MiniMax => utok::Encoding::MiniMax,
 			Self::Llama4 => utok::Encoding::Llama4,
-			Self::Gemma3 => utok::Encoding::Gemma3,
-			Self::Gemma4 => utok::Encoding::Gemma4,
-			Self::Gemini4 => utok::Encoding::Gemini4,
 			Self::Jev => utok::Encoding::Jev,
 		}
 	}

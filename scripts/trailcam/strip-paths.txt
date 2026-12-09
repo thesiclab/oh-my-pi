@@ -1,0 +1,24 @@
+# Exact upstream paths removed by Trailcam. No directory entries or globs.
+crates/natives/data/gemini4-NOTICE.txt
+crates/natives/data/gemini4.bin.zst
+crates/natives/data/gemma3-NOTICE.txt
+crates/natives/data/gemma3-TERMS.txt
+crates/natives/data/gemma3.bin.zst
+crates/natives/data/gemma4.bin.zst
+crates/natives/fixtures/gemini4-calibration.json
+crates/natives/fixtures/gemini4-hydrogen-boundaries.json
+crates/natives/fixtures/gemini4-hydrogen.json
+crates/natives/fixtures/gemini4-language-tax.json
+crates/natives/fixtures/gemini4-openrouter.json
+crates/natives/fixtures/gemini4-source-count.json
+crates/natives/fixtures/gemma3.json
+crates/natives/src/utok/gemini4.rs
+crates/natives/src/utok/gemma3.rs
+crates/natives/src/utok/gemma4.rs
+crates/natives/src/utok/spm.rs
+crates/natives/tools/gemini4/argon_oracle.py
+crates/natives/tools/gemini4/model_m.py
+crates/natives/tools/gemini4/openrouter.ts
+crates/natives/tools/hydrogen/additions.py
+crates/natives/tools/hydrogen/hydrogen_boundaries.py
+crates/natives/tools/hydrogen/merge_order.py

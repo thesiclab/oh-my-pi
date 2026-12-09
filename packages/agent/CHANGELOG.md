@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Gemma and Gemini text counts now use `o200k_base` as an estimate; hard-budget checks use the conservative byte bound ([#8](https://github.com/thesiclab/trailcam/issues/8)).
+
 ## [19.4.9] - 2026-12-08
 
 ### Fixed

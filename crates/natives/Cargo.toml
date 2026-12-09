@@ -56,7 +56,6 @@ omp-voice.workspace = true
 omp-web.workspace = true
 ptts.workspace = true
 png.workspace = true
-prost.workspace = true
 rayon.workspace = true
 regex.workspace = true
 serde.workspace = true
@@ -66,7 +65,6 @@ syntect.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 xutf.workspace = true
-tokenizers.workspace = true
 zstd.workspace = true
 xxhash-rust.workspace = true
 

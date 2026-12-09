@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Breaking Changes
+
+- Removed the embedded Gemma and Gemini tokenizers and their native `Encoding` options ([#8](https://github.com/thesiclab/trailcam/issues/8)).
+
 ## [19.4.9] - 2026-12-08
 
 ### Fixed

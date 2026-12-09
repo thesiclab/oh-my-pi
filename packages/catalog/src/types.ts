@@ -1670,8 +1670,8 @@ export interface PriorityLane {
 
 /**
  * Local raw-text counters exclude chat framing and provider-side multimodal
- * tokens. Google's SDK selects Gemma 3 or 4 for specific Gemini IDs;
- * gemini4 is reconstructed from billed counts and approximate.
+ * tokens. `o200k-estimate` uses the generic o200k_base vocabulary without
+ * treating it as the model's own tokenizer.
  */
 export const MODEL_TOKENIZERS = [
 	"claude-v3",
@@ -1687,9 +1687,7 @@ export const MODEL_TOKENIZERS = [
 	"llama4",
 	"cl100k",
 	"o200k",
-	"gemma3",
-	"gemma4",
-	"gemini4",
+	"o200k-estimate",
 ] as const;
 export type ModelTokenizer = (typeof MODEL_TOKENIZERS)[number];
 

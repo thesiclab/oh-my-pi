@@ -13,6 +13,7 @@
 
 ### Changed
 
+- Gemma and Gemini models now resolve to the `o200k-estimate` counting policy ([#8](https://github.com/thesiclab/trailcam/issues/8)).
 - `/login` lists Google (Google AI Ultra plan first, then Gemini API key) at the top
 - The default Gemini image model is now Nano Banana 3 instead of Nano Banana Pro
 

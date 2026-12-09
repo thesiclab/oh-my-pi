@@ -42,11 +42,9 @@ const NATIVE_ENCODING: Record<ModelTokenizer, natives.Encoding> = {
 	qwen2: natives.Encoding.Qwen2,
 	minimax: natives.Encoding.MiniMax,
 	llama4: natives.Encoding.Llama4,
-	gemma3: natives.Encoding.Gemma3,
-	gemma4: natives.Encoding.Gemma4,
-	gemini4: natives.Encoding.Gemini4,
 	cl100k: natives.Encoding.Cl100kBase,
 	o200k: natives.Encoding.O200kBase,
+	"o200k-estimate": natives.Encoding.O200kBase,
 };
 
 /** Maps the catalog-resolved tokenizer family to its native implementation. */
@@ -169,8 +167,8 @@ export interface TokenizerOptions {
  * Every mode counts with the native tokenizer: the catalog-resolved family
  * when known, o200k_base otherwise. They differ only in the fallback when the
  * loaded addon does not recognize that encoding: `strict` and `upperbound`
- * the raw byte length (never undercounts), `approximate` a bytes/4 guess.
- * Argon's native counter is an estimate, so `upperbound` uses bytes there too.
+ * use raw byte length (never undercounts), and `approximate` guesses bytes/4.
+ * `upperbound` also uses bytes when the vocabulary is only an estimate.
  * Tests (`NODE_ENV=test`) skip the native count outside `strict` and use that
  * fallback.
  */
@@ -304,7 +302,7 @@ function countTokensNat(
 		} else {
 			tokens = natives.countTokens(text, encoding);
 		}
-		return { tokens, exact: encoding !== natives.Encoding.Gemini4 };
+		return { tokens, exact: true };
 	} catch (error) {
 		if (!isUnknownEncodingError(error)) throw error;
 		const tokens = sumFragments(text, mode === "approximate" ? byteEstimate : byteLength);
@@ -344,11 +342,12 @@ interface MessageEstimate {
  * encodings. An `Agent` owns one for its active model (swapping the instance
  * when the model's encoding, image or thinking-replay pricing, replay
  * identity or native-history replay state changes); one-shot flows construct
- * their own for the model that will be billed. Gemini 4 Argon uses a
- * calibrated text estimate; models without a counter use o200k_base.
+ * their own for the model that will be billed. Models without a dedicated
+ * counter use o200k_base.
  */
 export class Tokenizer {
 	readonly #encoding: natives.Encoding | null;
+	readonly #usesTokenizerEstimate: boolean;
 	readonly #frameBilling: snapcompact.FrameBilling;
 	readonly frameBillingKey: string;
 	readonly #reasoningReader: ModelIdentity | undefined;
@@ -404,6 +403,7 @@ export class Tokenizer {
 	 */
 	constructor(model?: TokenizerModel | null, options?: TokenizerOptions) {
 		this.#encoding = tokenizerEncodingForModel(model);
+		this.#usesTokenizerEstimate = model?.tokenizer === "o200k-estimate";
 		this.#frameBilling = snapcompact.frameBilling(model ?? undefined);
 		this.frameBillingKey = snapcompact.frameBillingKey(this.#frameBilling);
 		this.#reasoningReader = reasoningReplayReader(model);
@@ -433,7 +433,7 @@ export class Tokenizer {
 	}
 
 	countTokens(text: string | string[], mode: TokenCountMode = "approximate"): number {
-		if (mode === "upperbound" && this.#encoding === natives.Encoding.Gemini4) return sumFragments(text, byteLength);
+		if (mode === "upperbound" && this.#usesTokenizerEstimate) return sumFragments(text, byteLength);
 		if (testEnv && mode !== "strict") return sumFragments(text, mode === "upperbound" ? byteLength : byteEstimate);
 		return countTokensNat(text, this.#encoding, mode, this.#nativeCounts).tokens;
 	}
@@ -451,8 +451,8 @@ export class Tokenizer {
 	 */
 	checkTokenBudget(text: string | string[], budget: number): TokenBudgetCheck {
 		const bound = sumFragments(text, byteLength);
-		// A reconstructed Gemini 4 count can inform context estimates but cannot prove a hard budget fits.
-		if (bound <= budget || this.#encoding === natives.Encoding.Gemini4) {
+		// A substitute tokenizer can inform context estimates but cannot prove a hard budget fits.
+		if (bound <= budget || this.#usesTokenizerEstimate) {
 			return { fits: bound <= budget, tokens: bound, exact: false };
 		}
 		const result = countTokensNat(text, this.#encoding, "strict", this.#nativeCounts);
@@ -742,6 +742,7 @@ export class Tokenizer {
 	countsAlike(model: TokenizerModel | null | undefined, options?: TokenizerOptions): boolean {
 		return (
 			tokenizerEncodingForModel(model) === this.#encoding &&
+			(model?.tokenizer === "o200k-estimate") === this.#usesTokenizerEstimate &&
 			snapcompact.frameBillingKey(snapcompact.frameBilling(model ?? undefined)) === this.frameBillingKey &&
 			reasoningReplayKey(model) === this.reasoningReplayKey &&
 			filtersReasoningHistory(model) === this.#filtersReasoningHistory &&
