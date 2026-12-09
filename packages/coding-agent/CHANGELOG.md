@@ -34,6 +34,15 @@
 
 ### Changed
 
+- Trailcam now displays its own name in CLI help and onboarding and can be packaged with a `trailcam` launcher ([#2](https://github.com/thesiclab/trailcam/issues/2), [#3](https://github.com/thesiclab/trailcam/issues/3)).
+- Extension widgets and `onTerminalInput` listeners now reset when `/new`, `/resume`, `ctx.newSession` or `ctx.switchSession` moves to a different conversation; register them again in a `session_switch` handler. Forks and branches keep them ([#22277](https://github.com/can1357/oh-my-pi/pull/22277) by [@asuffield](https://github.com/asuffield))
+- `/modelpreset` opens on the preset in use and filters as you type ([#22210](https://github.com/can1357/oh-my-pi/issues/22210))
+- `/annotate` on a local file pastes `path:line — note` lines instead of the whole file ([#22158](https://github.com/can1357/oh-my-pi/issues/22158))
+- `/session` counts calls whose provider reported no token counts ([#22200](https://github.com/can1357/oh-my-pi/issues/22200))
+- The system prompt's commit guidance now names `await d.only(*globs)` for committing only some paths, so agents stop calling nonexistent draft methods such as `d.select(...)` or `d.commit(..., paths=...)` ([#22186](https://github.com/can1357/oh-my-pi/pull/22186) by [@MonsieurBarti](https://github.com/MonsieurBarti)).
+- Mounted tool commands now accept `--help` alongside invocation arguments and space-separated boolean values such as `--comments false` ([#22234](https://github.com/can1357/oh-my-pi/issues/22234)).
+- After `cd`, extension tools mounted as commands can take the shell directory in a parameter marked `"x-omp-path": "cwd"`, and mark remote paths `"x-omp-path": false` so the cwd guard does not reject them ([#22234](https://github.com/can1357/oh-my-pi/issues/22234)).
+- `omp size-bench` benchmarks every model at once by default instead of two at a time; `--par` still sets a cap.
 - In ask swipe decks, use `↑` or `k` to attach a note to a card, `s` to skip, and `↓` to revisit the previous card without losing its answer. Tern also lets you preview cards by hovering over the navigation dots and jump to them by clicking.
 - `/shake` elision and shake or Spotlight compaction now move older thinking blocks to the `local://` spill while preserving recent thinking and blocks the provider replays natively.
 - Running Bash and eval jobs show their latest output and elapsed time below the working row. In supported Tern versions, click a row or use `/jobs` to open the jobs sheet; the tray now shows only agents.
