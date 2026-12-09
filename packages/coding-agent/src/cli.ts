@@ -59,6 +59,7 @@ import type * as JsProcessEntry from "./eval/js/process-entry";
 import type { WorkerInbound as JsWorkerInbound, WorkerOutbound as JsWorkerOutbound } from "./eval/js/worker-protocol";
 import { DAEMON_WORKER_ARG } from "./daemon/protocol";
 import { MNEMOPI_EMBED_WORKER_ARG } from "./mnemopi/embed-protocol";
+import { productCliEntry } from "./extensibility/executable-policy";
 import { prepareAcpTerminalAuthArgs } from "./modes/acp/terminal-auth";
 import { stopPendingStartupComposer } from "./modes/startup-frame";
 import { startParentWatchdog } from "./subprocess/parent-watchdog";
@@ -90,7 +91,7 @@ if (process.platform !== "win32") {
 // (`B:/~BUN/root/cli.js`), so Bun's internal match fails. `bun build --compile`
 // CLI builds are unaffected. A compiled binary's entry module is by definition
 // the process entry, so the define-folded PI_COMPILED marker stands in.
-const isProcessEntry = import.meta.main || process.env.PI_COMPILED === "true";
+const isProcessEntry = productCliEntry || import.meta.main || process.env.PI_COMPILED === "true";
 const supervised = isProcessEntry && Bun.isMainThread && attachRestartSupervisor();
 
 /**
@@ -151,6 +152,9 @@ async function showHelp(config: CliConfig<CommandMetadata>): Promise<void> {
 	const extra = getExtraHelpText();
 	if (extra.trim().length > 0) {
 		process.stdout.write(`\n${extra}\n`);
+	}
+	if (productCliEntry) {
+		process.stdout.write("\n  trust     Review, list, or remove executable path approvals (trailcam trust --help)\n");
 	}
 }
 /**

@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+# Bun must use the shipped config, not a bunfig or dotenv file from the project.
+root=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
+# Source workers and /restart re-enter Bun directly. Do not let that re-enable
+# project startup files. /dev/null needs no quoting inside BUN_OPTIONS.
+export BUN_OPTIONS="${BUN_OPTIONS:+$BUN_OPTIONS }--config=/dev/null --no-env-file"
+exec bun --config="$root/bunfig.toml" --no-env-file "$root/packages/coding-agent/src/trailcam-entry.ts" "$@"
