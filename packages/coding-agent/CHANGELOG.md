@@ -42,6 +42,7 @@
 
 ### Changed
 
+- `omp toks` lists Gemma and Gemini under the `o200k_base` estimate instead of listing dedicated encodings ([#8](https://github.com/thesiclab/trailcam/issues/8)).
 - Trailcam uses `~/.trailcam`, can copy OMP settings on first launch or with `trailcam import-omp`, and does not check upstream for updates or send Auto QA reports by default ([#4](https://github.com/thesiclab/trailcam/issues/4)).
 - Trailcam now displays its own name in CLI help and onboarding and can be packaged with a `trailcam` launcher ([#2](https://github.com/thesiclab/trailcam/issues/2), [#3](https://github.com/thesiclab/trailcam/issues/3)).
 - Extension widgets and `onTerminalInput` listeners now reset when `/new`, `/resume`, `ctx.newSession` or `ctx.switchSession` moves to a different conversation; register them again in a `session_switch` handler. Forks and branches keep them ([#22277](https://github.com/can1357/oh-my-pi/pull/22277) by [@asuffield](https://github.com/asuffield))

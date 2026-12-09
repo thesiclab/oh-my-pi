@@ -12,6 +12,9 @@
 
 ### Changed
 
+- Gemma and Gemini models now resolve to the `o200k-estimate` counting policy ([#8](https://github.com/thesiclab/trailcam/issues/8)).
+- `/login` lists Google (Google AI Ultra plan first, then Gemini API key) at the top
+- The default Gemini image model is now Nano Banana 3 instead of Nano Banana Pro
 - The `/login` menu now lists Google first, with Google AI Ultra sign-in ahead of Gemini API key setup.
 - Nano Banana 3 replaces Nano Banana Pro as the default Gemini image model, including for OpenCode Go’s `gemini-4-argon` and `gemini-4-argon-contributor` models.
 - Restored 2048-pixel snapcompact frames for Devin’s Gemini 4 Carbon and Hydrogen, matching other Gemini 4 models.

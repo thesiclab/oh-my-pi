@@ -12,7 +12,7 @@ import { toksHelp as commandHelp } from "../cli/command-help";
 
 /** Display name and served model lines per native encoding; `Record` keeps it exhaustive. */
 const ENCODINGS: Record<natives.Encoding, { name: string; models: string }> = {
-	[natives.Encoding.O200kBase]: { name: "o200k_base", models: "GPT-4o · o1 · GPT-5+" },
+	[natives.Encoding.O200kBase]: { name: "o200k_base", models: "GPT-4o · o1 · GPT-5+ · Gemma/Gemini (estimate)" },
 	[natives.Encoding.Cl100kBase]: { name: "cl100k_base", models: "GPT-3.5 · GPT-4" },
 	[natives.Encoding.ClaudeV3]: { name: "claude-v3", models: "Claude 3 … Opus 4.6" },
 	[natives.Encoding.ClaudeV47]: { name: "claude-v47", models: "Opus 4.7–4.9" },
@@ -25,9 +25,6 @@ const ENCODINGS: Record<natives.Encoding, { name: string; models: string }> = {
 	[natives.Encoding.Qwen2]: { name: "qwen2", models: "Qwen 2–3.0 · MiMo" },
 	[natives.Encoding.MiniMax]: { name: "minimax", models: "MiniMax M1–M3.x" },
 	[natives.Encoding.Llama4]: { name: "llama4", models: "Llama 4 · Muse" },
-	[natives.Encoding.Gemma3]: { name: "gemma3", models: "Gemma 3" },
-	[natives.Encoding.Gemma4]: { name: "gemma4", models: "Gemma 4 E4B" },
-	[natives.Encoding.Gemini4]: { name: "gemini4", models: "Gemini 4" },
 	[natives.Encoding.Jev]: { name: "jev", models: "TypeSafe Jev 1.13" },
 };
 
