@@ -1,4 +1,4 @@
-# Trailcam upstream-sync deviations
+# Trailcam upstream sync: limits and operating notes
 
 - **GitHub's commit mutation supports file contents and deletions, not modes or special entries.** Pure chmods and additions or replacements involving symlinks or submodules are not applied. Supported content changes and deletions still publish. The mode issue lists affected paths; the tree check compares against the full validated tree, so it also fails if any unsupported change left a difference. Both the branch and the PR are left open for repair.
 - **Validation and publication use separate runners.** The first job builds a staging worktree with read-only permissions; the second checks the exact main SHA, upstream SHA, and merged tree before publishing, without executing code from the candidate tree. Conflict and license failures are recomputed in the publisher for issue reporting. Build issues contain up to the last 100 lines, capped at 48 KB of raw log text to fit the issue body.
