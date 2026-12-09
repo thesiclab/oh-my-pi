@@ -1,0 +1,69 @@
+name: Trailcam upstream sync
+
+on:
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (vX.Y.Z); blank selects the newest release'
+        type: string
+        required: false
+
+concurrency:
+  group: trailcam-upstream-sync
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
+      main: ${{ steps.check.outputs.main }}
+      upstream: ${{ steps.check.outputs.upstream }}
+      tree: ${{ steps.check.outputs.tree }}
+      build_check: ${{ steps.check.outputs.build_check }}
+      build_failure: ${{ steps.check.outputs.build_failure }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          SYNC_PHASE: validate
+        run: bash scripts/trailcam/upstream-sync.sh "$TAG"
+
+  publish:
+    needs: validate
+    if: ${{ !cancelled() && needs.validate.outputs.upstream != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.validate.outputs.tag }}
+          SYNC_PHASE: publish
+          SYNC_EXPECT_MAIN: ${{ needs.validate.outputs.main }}
+          SYNC_EXPECT_UPSTREAM: ${{ needs.validate.outputs.upstream }}
+          SYNC_EXPECT_TREE: ${{ needs.validate.outputs.tree }}
+          SYNC_EXPECT_BUILD_CHECK: ${{ needs.validate.outputs.build_check }}
+          SYNC_BUILD_FAILURE: ${{ needs.validate.outputs.build_failure }}
+        run: bash scripts/trailcam/upstream-sync.sh "$TAG"
