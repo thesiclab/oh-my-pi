@@ -4,6 +4,7 @@
  * intro animation (the gradient sweeping round while a highlight crosses it).
  */
 import type { ColorDepth } from "@oh-my-pi/pi-tui/theme/color";
+import { APP_NAME } from "@oh-my-pi/pi-utils/dirs";
 
 /** The block-grid logo. */
 export const LOGO: readonly string[] = ["████████████", "   ██  ██   ", "   ██  ██   ", "   ▒▒  ██   ", "       ██   "];
@@ -11,11 +12,11 @@ export const LOGO: readonly string[] = ["████████████", 
 /** Columns of {@link LOGO}. */
 export const LOGO_WIDTH = 12;
 
-/** The `omp` wordmark in half-blocks, set beside the logo from its second row (the `p` descends a row). */
-export const WORDMARK: readonly string[] = ["▄▀▀▄ █▀▄▀▄ █▀▀▄", "▀▄▄▀ █ █ █ █▄▄▀", "           █"];
+/** The wordmark set beside the logo, above the version. */
+export const WORDMARK: readonly string[] = [APP_NAME];
 
 /** Columns of {@link WORDMARK}. */
-export const WORDMARK_WIDTH = 15;
+export const WORDMARK_WIDTH = APP_NAME.length;
 
 /** Gradient stops along the diagonal (truecolor). */
 const STOPS: readonly (readonly [number, number, number])[] = [

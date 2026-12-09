@@ -108,10 +108,8 @@ describe("flushGrievances", () => {
 	const enablement: [string | undefined, Record<string, unknown>, boolean][] = [
 		["0", { "dev.autoqa": true }, false],
 		["1", { "dev.autoqa": false }, true],
-		[undefined, {}, true],
-		[undefined, { "dev.autoqaConsent": "denied" }, false],
+		[undefined, {}, false],
 		[undefined, { "dev.autoqa": true, "dev.autoqaConsent": "denied" }, true],
-		[undefined, { "dev.autoqa": false }, false],
 	];
 	it.each(enablement)("enables auto QA according to env %s and settings %j", (env, settings, enabled) => {
 		if (env !== undefined) Bun.env.PI_AUTO_QA = env;
@@ -123,7 +121,7 @@ describe("flushGrievances", () => {
 	const flush = (fetch: FetchHandler, settings = pushSettings()) =>
 		flushGrievances(db, settings, { fetch: mockFetch(fetch) });
 
-	it.each([{ "dev.autoqaConsent": "denied" }, { "dev.autoqaPush.endpoint": "" }])(
+	it.each([{ "dev.autoqaConsent": "denied" }, { "dev.autoqaPush.endpoint": undefined }])(
 		"skips network and preserves queued rows with %j",
 		async overrides => {
 			insertGrievance(db, "glob", "weird ordering");

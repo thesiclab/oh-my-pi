@@ -1,14 +1,11 @@
-/**
- * Check for and install updates.
- */
-
-import chalk from "@oh-my-pi/pi-utils/chalk";
+import type * as Proxy from "@oh-my-pi/pi-ai/utils/proxy";
+import type * as SqliteLocks from "@oh-my-pi/pi-natives/sqlite-locks";
 import { Command, Flags } from "@oh-my-pi/pi-utils/cli";
 import { updateHelp as commandHelp } from "../cli/command-help";
-import * as pluginCli from "../cli/plugin-cli";
-import * as updateCli from "../cli/update-cli";
+import type * as PluginCli from "../cli/plugin-cli";
 import { CliUsageError } from "../cli/usage-error";
-import { initTheme } from "../ui/theme/service";
+import { UPDATE_MESSAGE } from "../trailcam/environment";
+import type * as ThemeService from "../ui/theme/service";
 
 export default class Update extends Command {
 	static description = commandHelp.description;
@@ -20,25 +17,23 @@ export default class Update extends Command {
 		stable: Flags.boolean({ description: "Switch back to the stable channel", default: false }),
 	};
 
-	static examples = ["omp update", "omp update --check", "omp update --canary"];
+	static examples = ["trailcam update", "trailcam update --plugins --check"];
 
 	async run(): Promise<void> {
 		const { flags } = await this.parse(Update);
-		initTheme();
 		if (flags.canary && flags.stable) throw new CliUsageError("--canary and --stable are mutually exclusive");
-		if (flags.plugins) {
-			await pluginCli.runPluginCommand({ action: "upgrade", args: [], flags: flags.check ? { dryRun: true } : {} });
-		} else {
-			try {
-				await updateCli.runUpdateCommand({
-					force: flags.force,
-					check: flags.check,
-					channel: flags.canary ? "canary" : flags.stable ? "stable" : undefined,
-				});
-			} catch (err) {
-				console.error(chalk.red(err instanceof Error ? err.message : String(err)));
-				process.exit(1);
-			}
+		if (!flags.plugins) {
+			process.stdout.write(`${UPDATE_MESSAGE}\n`);
+			return;
 		}
+
+		const { installSqliteLockShim }: typeof SqliteLocks = require("@oh-my-pi/pi-natives/sqlite-locks");
+		installSqliteLockShim();
+		const { installGlobalProxyFetch }: typeof Proxy = require("@oh-my-pi/pi-ai/utils/proxy");
+		installGlobalProxyFetch();
+		const { initTheme }: typeof ThemeService = require("../ui/theme/service");
+		initTheme();
+		const { runPluginCommand }: typeof PluginCli = require("../cli/plugin-cli");
+		await runPluginCommand({ action: "upgrade", args: [], flags: flags.check ? { dryRun: true } : {} });
 	}
 }
