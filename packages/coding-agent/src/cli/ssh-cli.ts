@@ -6,6 +6,7 @@
 
 import { getSSHConfigPath } from "@oh-my-pi/pi-utils";
 import chalk from "@oh-my-pi/pi-utils/chalk";
+import { formatCliText } from "@oh-my-pi/pi-utils/cli";
 import { addSSHHost, readSSHConfigFile, removeSSHHost, type SSHHostConfig } from "../ssh/config-writer";
 
 // =============================================================================
@@ -60,7 +61,7 @@ async function handleAdd(cmd: SSHCommandArgs): Promise<void> {
 	if (!name) {
 		process.stdout.write(chalk.red("Error: Host name required\n"));
 		process.stdout.write(
-			chalk.dim("Usage: omp ssh add <name> --host <address> [--user <user>] [--port <port>] [--key <path>]\n"),
+			chalk.dim(formatCliText("Usage: omp ssh add <name> --host <address> [--user <user>] [--port <port>] [--key <path>]\n")),
 		);
 		process.exitCode = 1;
 		return;
@@ -69,7 +70,7 @@ async function handleAdd(cmd: SSHCommandArgs): Promise<void> {
 	const host = cmd.flags.host;
 	if (!host) {
 		process.stdout.write(chalk.red("Error: --host is required\n"));
-		process.stdout.write(chalk.dim("Usage: omp ssh add <name> --host <address>\n"));
+		process.stdout.write(chalk.dim(formatCliText("Usage: omp ssh add <name> --host <address>\n")));
 		process.exitCode = 1;
 		return;
 	}
@@ -107,7 +108,7 @@ async function handleRemove(cmd: SSHCommandArgs): Promise<void> {
 	const name = cmd.args[0];
 	if (!name) {
 		process.stdout.write(chalk.red("Error: Host name required\n"));
-		process.stdout.write(chalk.dim("Usage: omp ssh remove <name> [--scope project|user]\n"));
+		process.stdout.write(chalk.dim(formatCliText("Usage: omp ssh remove <name> [--scope project|user]\n")));
 		process.exitCode = 1;
 		return;
 	}

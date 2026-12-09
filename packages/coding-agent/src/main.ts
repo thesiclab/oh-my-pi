@@ -43,6 +43,7 @@ import type { SessionPickerOptions } from "./modes/view-model/apps/session-picke
 import type * as BuildService from "./cli/build-service";
 import type * as AutoUpdate from "./cli/auto-update";
 import type * as UpdateCli from "./cli/update-cli";
+import { isTrailcamEntry } from "./trailcam/environment";
 import { applyStartupCwd } from "./cli/startup-cwd";
 import { isSourceCheckout, managedInstallName } from "./cli/managed-install";
 import { findConfigFile } from "./config";
@@ -294,7 +295,7 @@ function isRpcMode(mode: Args["mode"]): mode is "rpc" | "rpc-ui" {
 }
 
 async function checkForNewVersion(currentVersion: string): Promise<string | undefined> {
-	if (!cfgStartupCheckUpdate.get(settings) && !cfgUpdateAuto.get(settings)) {
+	if (isTrailcamEntry || (!cfgStartupCheckUpdate.get(settings) && !cfgUpdateAuto.get(settings))) {
 		return;
 	}
 	try {
@@ -806,7 +807,7 @@ async function runInteractiveMode(
 		const notifyNewVersion = (newVersion: string): void => {
 			if (cfgStartupCheckUpdate.get(settings)) mode.showNewVersionNotification(newVersion);
 		};
-		if (cfgUpdateAuto.get(settings)) {
+		if (!isTrailcamEntry && cfgUpdateAuto.get(settings)) {
 			const { runAutoUpdate } = require("./cli/auto-update") as typeof AutoUpdate;
 			void runAutoUpdate(checkedVersionPromise, {
 				show: update => mode.showVersionUpdate(update),

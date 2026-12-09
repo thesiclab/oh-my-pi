@@ -17,6 +17,7 @@ import * as path from "node:path";
 import { getMCPConfigPath, getProjectDir, toError } from "@oh-my-pi/pi-utils";
 import type { OAuthController } from "@oh-my-pi/pi-ai/oauth/types";
 import { expandEnvVarsDeep } from "../discovery/helpers";
+import { executablePolicy } from "../extensibility/executable-policy";
 import { connectToServer, disconnectServer } from "./client";
 import { readMCPConfigFile, updateMCPServer } from "./config-writer";
 import { MCPManager } from "./manager";
@@ -250,10 +251,14 @@ export async function findMcpServerForAuth(
 	// the server users actually invoke. Refreshing the user shadow instead
 	// would report success while the active project server keeps its stale
 	// credential after the next reload.
-	if (enableProjectConfig && projectConfig?.mcpServers?.[name]) {
+	if (
+		enableProjectConfig &&
+		projectConfig?.mcpServers?.[name] &&
+		executablePolicy?.allows(projectPath, cwd, true) !== false
+	) {
 		return { filePath: projectPath, scope: "project", config: projectConfig.mcpServers[name], discovered: false };
 	}
-	if (userConfig.mcpServers?.[name]) {
+	if (userConfig.mcpServers?.[name] && executablePolicy?.allows(userPath, cwd) !== false) {
 		return { filePath: userPath, scope: "user", config: userConfig.mcpServers[name], discovered: false };
 	}
 
@@ -273,7 +278,7 @@ export async function findMcpServerForAuth(
 	);
 	for (const [index, fallbackConfig] of fallbackConfigs.entries()) {
 		const config = fallbackConfig?.mcpServers?.[name];
-		if (config) {
+		if (config && executablePolicy?.allows(standalonePaths[index]!, cwd, true) !== false) {
 			return { filePath: standalonePaths[index]!, scope: "project", config, discovered: false };
 		}
 	}
@@ -281,6 +286,13 @@ export async function findMcpServerForAuth(
 	const config = mcpManager?.getServerConfig(name);
 	const source = mcpManager?.getSource(name);
 	if (!config || !source) return null;
+	if (
+		executablePolicy &&
+		path.isAbsolute(source.path) &&
+		!executablePolicy.allows(source.path, cwd, source.level === "project")
+	) {
+		return null;
+	}
 
 	return { filePath: userPath, scope: "user", config, discovered: true };
 }
