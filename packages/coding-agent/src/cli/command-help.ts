@@ -113,6 +113,7 @@ export const loginHelp = {
 export const imagesHelp = {
 	description: "Inspect, diagnose, probe, and purge image publication backends",
 } satisfies CommandMetadata;
+export const importOmpHelp = { description: "Preview and import settings from ~/.omp" } satisfies CommandMetadata;
 
 export const installHelp = {
 	description: "Install or link an extension package (alias of `plugin install`/`plugin link`)",
@@ -164,8 +165,7 @@ export const secretsHelp = {
 } satisfies CommandMetadata;
 
 export const sessionHelp = {
-	description:
-		"Hand a session to another machine (pack, unpack, moved) or check which sessions a running omp owns (lease)",
+	description: "Transfer, import, or check ownership of saved sessions",
 } satisfies CommandMetadata;
 
 export const shareHelp = {
@@ -203,7 +203,7 @@ export const skillHelp = {
 } satisfies CommandMetadata;
 export const spotHelp = {
 	description:
-		"Rank each line of a file (or of text piped on stdin) by Stencil Spotlight's attention and print it heat-tinted",
+		"Print the first 1 MiB of a file (or stdin) heat-tinted, ranking its nonblank lines together with Stencil Spotlight",
 } satisfies CommandMetadata;
 
 export const sshHelp = { description: "Manage SSH host configurations" } satisfies CommandMetadata;
@@ -230,7 +230,9 @@ export const ttsrHelp = {
 	description: "Inspect and test Time-Traveling Stream Rules (TTSR)",
 } satisfies CommandMetadata;
 
-export const updateHelp = { description: "Check for and install updates" } satisfies CommandMetadata;
+export const updateHelp = {
+	description: "Update plugins, or print manual Trailcam update instructions",
+} satisfies CommandMetadata;
 
 export const usageHelp = {
 	description: "Show provider usage limits for every authenticated account",

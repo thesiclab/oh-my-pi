@@ -150,6 +150,11 @@ export const commands: CommandEntry[] = [
 		help: commandHelp.grievancesHelp,
 	},
 	{
+		name: "import-omp",
+		load: () => import("./commands/import-omp").then(m => m.default),
+		help: commandHelp.importOmpHelp,
+	},
+	{
 		name: "images",
 		load: () => import("./commands/images").then(m => m.default),
 		aliases: ["img"],

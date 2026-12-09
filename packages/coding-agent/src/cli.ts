@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { isTrailcamEntry } from "./trailcam/environment";
 // Strip macOS malloc-stack-logging vars in the parent entrypoint, before any
 // subprocess/worker spawn. libmalloc reads MallocStackLogging /
 // MallocStackLoggingNoCompact during malloc bootstrap (pre-main) in every child
@@ -16,7 +17,14 @@ try {
  */
 import type * as WorkerThreads from "node:worker_threads";
 import type { MessagePort } from "node:worker_threads";
-import type { CliConfig, CommandMetadata } from "@oh-my-pi/pi-utils/cli";
+import {
+	type CliConfig,
+	type CommandMetadata,
+	formatCliText,
+	renderRootHelp,
+	run,
+	setCliTextFormatter,
+} from "@oh-my-pi/pi-utils/cli";
 import type * as Postmortem from "@oh-my-pi/pi-utils/postmortem";
 import {
 	APP_NAME,
@@ -41,6 +49,7 @@ import {
 import { installSqliteLockShim } from "@oh-my-pi/pi-natives/sqlite-locks";
 import { commands, resolveCliArgv } from "./cli-commands";
 import type * as LaunchArgs from "./cli/args";
+import type * as HelpExtra from "./cli/help-extra";
 import { isNativeShell, runNativeShell } from "./cli/native-shell";
 import { isSessionPathArg } from "./cli/flag-tables";
 import { extractProfileFlags } from "./cli/profile-bootstrap";
@@ -59,11 +68,14 @@ import type * as JsProcessEntry from "./eval/js/process-entry";
 import type { WorkerInbound as JsWorkerInbound, WorkerOutbound as JsWorkerOutbound } from "./eval/js/worker-protocol";
 import { DAEMON_WORKER_ARG } from "./daemon/protocol";
 import { MNEMOPI_EMBED_WORKER_ARG } from "./mnemopi/embed-protocol";
+import { listenForPerfWindows } from "./perf/thread-listener";
 import { prepareAcpTerminalAuthArgs } from "./modes/acp/terminal-auth";
 import { stopPendingStartupComposer } from "./modes/startup-frame";
+import { initializeTrailcamHome } from "./trailcam/import-omp";
 import { startParentWatchdog } from "./subprocess/parent-watchdog";
 import type * as WorkerClient from "./subprocess/worker-client";
 import { captureProgramResumeToken, getProgramResumeToken } from "./utils/program-resume-token";
+import { brandCliText } from "./trailcam/branding";
 
 // Capture OSC7577_TOKEN into memory and remove it from process.env before any
 // subprocess, worker, or tool can inherit it.
@@ -140,17 +152,14 @@ async function installNetworkBootstrap(): Promise<void> {
 // `@oh-my-pi/pi-utils/env` eagerly loads `.env` from the agent directory at
 // import time, so it must not be imported before `setProfile` runs.
 
-async function showHelp(config: CliConfig<CommandMetadata>): Promise<void> {
+function showHelp(config: CliConfig<CommandMetadata>): void {
 	// Root help historically loads the selected profile's environment. The
 	// lazily loaded help module imports it statically after profile bootstrap.
-	const [{ renderRootHelp }, { getExtraHelpText }] = await Promise.all([
-		import("@oh-my-pi/pi-utils/cli"),
-		import("./cli/help-extra"),
-	]);
+	const helpExtra: typeof HelpExtra = require("./cli/help-extra");
 	renderRootHelp(config);
-	const extra = getExtraHelpText();
+	const extra = helpExtra.getExtraHelpText();
 	if (extra.trim().length > 0) {
-		process.stdout.write(`\n${extra}\n`);
+		process.stdout.write(`\n${formatCliText(extra)}\n`);
 	}
 }
 /**
@@ -502,6 +511,7 @@ function canRestartFromTerminal(argv: string[]): boolean {
 
 /** Run the CLI with the given argv (no `process.argv` prefix). */
 export async function runCli(argv: string[]): Promise<void> {
+	setCliTextFormatter(text => brandCliText(text, APP_NAME));
 	// `omp zsh|bash|sh [args...]`: the whole argv belongs to the shell (`--help`,
 	// `--profile`, `-c` included), so it dispatches before profile bootstrap,
 	// prepaint, network setup and the command table.
@@ -589,6 +599,8 @@ export async function runCli(argv: string[]): Promise<void> {
 	// worker's parked initial messages as soon as the entry module's
 	// top-level evaluation finishes.
 	if (isWorker) {
+		// Worker threads profile themselves when the main thread opens a sampling window (`dev.perfSampling`).
+		if (!Bun.isMainThread) listenForPerfWindows(workerSelector);
 		// Invoke dispatch first so its inbox is installed before asynchronous
 		// process-name setup yields; neither dependency belongs in prepaint.
 		const [dispatched] = await Promise.all([runWorkerEntrypoint(workerSelector), setFullProcessName()]);
@@ -597,6 +609,28 @@ export async function runCli(argv: string[]): Promise<void> {
 			process.exitCode = 1;
 		}
 		return;
+	}
+	const resolved = resolveCliArgv(resolvedArgv);
+	if ("error" in resolved) {
+		process.stderr.write(`error: ${formatCliText(resolved.error)}\n`);
+		process.exitCode = 1;
+		return;
+	}
+	const route = resolved.argv[0];
+	// These commands own any bootstrap they need; neither needs native code or
+	// the proxy just to preview an import or print the manual update command.
+	const localMaintenance = route === "import-omp" || route === "update";
+	const interactiveRoute = route === "launch" || route === "join" || route === "setup";
+	if (
+		isTrailcamEntry &&
+		interactiveRoute &&
+		resolvedArgv[0] !== "--smoke-test" &&
+		!resolved.argv.some(
+			arg => arg === "--help" || arg === "-h" || arg === "--version" || arg === "-v" || arg === "--license",
+		)
+	) {
+		const terminal = process.stdin.isTTY === true && process.stdout.isTTY === true;
+		await initializeTrailcamHome(terminal && canRestartFromTerminal(resolvedArgv));
 	}
 
 	if (
@@ -642,9 +676,10 @@ export async function runCli(argv: string[]): Promise<void> {
 	// (issue #15586); OFD locks are not. Help and version open no store and load no addon.
 	// A failed install is reported once the launch has a warning sink (`main.ts`,
 	// `ensureSqliteLockShim`); this module stays free of pi-utils' env snapshot.
-	if (isProcessEntry && !helpOrVersion) installSqliteLockShim();
+	if (isProcessEntry && !helpOrVersion && !localMaintenance) installSqliteLockShim();
 	let stopStartupComposer: (() => void) | undefined;
 	if (
+		!localMaintenance &&
 		!process.env.PI_TIMING &&
 		process.stdin.isTTY === true &&
 		process.stdout.isTTY === true &&
@@ -656,7 +691,10 @@ export async function runCli(argv: string[]): Promise<void> {
 	// The speculative composer owns stdin before either loader yields, so input
 	// typed during initialization stays buffered. Neither graph is needed to
 	// produce that frame.
-	await Promise.all([setFullProcessName(), helpOrVersion ? Promise.resolve() : installNetworkBootstrap()]);
+	await Promise.all([
+		setFullProcessName(),
+		helpOrVersion || localMaintenance ? Promise.resolve() : installNetworkBootstrap(),
+	]);
 
 	if (resolvedArgv[0] === "--smoke-test") {
 		await runSmokeTest();
@@ -665,16 +703,14 @@ export async function runCli(argv: string[]): Promise<void> {
 
 	try {
 		const { run } = await import("@oh-my-pi/pi-utils/cli");
-		// --help and --version are handled by run() directly; --license returned above.
-		// Everything else that isn't a known subcommand routes to "launch".
-		const resolved = resolveCliArgv(resolvedArgv);
-		if ("error" in resolved) {
-			process.stderr.write(`error: ${resolved.error}\n`);
-			process.exitCode = 1;
-			return;
-		}
-		runningCommand = resolved.argv[0];
-		await run({ bin: APP_NAME, version: VERSION, argv: resolved.argv, commands, metadataHelp: showHelp });
+		runningCommand = route;
+		await run({
+			bin: isTrailcamEntry ? "trailcam" : APP_NAME,
+			version: VERSION,
+			argv: resolved.argv,
+			commands,
+			metadataHelp: showHelp,
+		});
 	} finally {
 		stopStartupComposer?.();
 	}

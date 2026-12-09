@@ -43,6 +43,7 @@ import type { SessionPickerOptions } from "./modes/view-model/apps/session-picke
 import type * as BuildService from "./cli/build-service";
 import type * as AutoUpdate from "./cli/auto-update";
 import type * as UpdateCli from "./cli/update-cli";
+import { isTrailcamEntry } from "./trailcam/environment";
 import { applyStartupCwd } from "./cli/startup-cwd";
 import { isSourceCheckout, managedInstallName } from "./cli/managed-install";
 import { findConfigFile } from "./config";
@@ -164,8 +165,6 @@ import { cfgPlanDefaultOnStartup, cfgPlanEnabled } from "./plan-mode/settings";
 import { cfgAdvisorEnabled } from "./advisor/settings";
 import { syncRelayInstallsOnStartup } from "./tools/browser/relay/installs";
 import { claimTerminal } from "./tools/browser/terminal-owner";
-import { cfgEvalAutoBackgroundEnabled } from "./eval/settings";
-import { cfgBashAutoBackgroundEnabled, cfgBashReapBackground } from "./exec/settings";
 import { cfgAsyncPrintWake, cfgLaunchPersist, cfgToolsApprovalMode } from "./tools/settings";
 import {
 	cfgAutocompleteMaxVisible,
@@ -296,7 +295,7 @@ function isRpcMode(mode: Args["mode"]): mode is "rpc" | "rpc-ui" {
 }
 
 async function checkForNewVersion(currentVersion: string): Promise<string | undefined> {
-	if (!cfgStartupCheckUpdate.get(settings) && !cfgUpdateAuto.get(settings)) {
+	if (isTrailcamEntry || (!cfgStartupCheckUpdate.get(settings) && !cfgUpdateAuto.get(settings))) {
 		return;
 	}
 	try {
@@ -808,7 +807,7 @@ async function runInteractiveMode(
 		const notifyNewVersion = (newVersion: string): void => {
 			if (cfgStartupCheckUpdate.get(settings)) mode.showNewVersionNotification(newVersion);
 		};
-		if (cfgUpdateAuto.get(settings)) {
+		if (!isTrailcamEntry && cfgUpdateAuto.get(settings)) {
 			const { runAutoUpdate } = require("./cli/auto-update") as typeof AutoUpdate;
 			void runAutoUpdate(checkedVersionPromise, {
 				show: update => mode.showVersionUpdate(update),
@@ -1930,18 +1929,10 @@ export async function runRootCommand(
 			cfgOmitThinking.override(settingsInstance, false);
 		}
 		// Print, RPC and ACP callers outlive the session and use the servers a run leaves, as `nohup cmd &` does.
-		if (!isInteractive) {
-			cfgLaunchPersist.override(settingsInstance, true);
-			cfgBashReapBackground.override(settingsInstance, false);
-		}
+		if (!isInteractive) cfgLaunchPersist.override(settingsInstance, true);
 		if (parsedArgs.hideThinking) cfgHideThinkingBlock.override(settingsInstance, true);
 		if (parsedArgs.advisor) cfgAdvisorEnabled.override(settingsInstance, true);
 		if (parsedArgs.waitAsync) cfgAsyncPrintWake.override(settingsInstance, true);
-		// Without print wake, a promoted job's follow-up never arrives: keep long calls in the foreground (#20971).
-		if (!isInteractive && !isProtocolMode && !cfgAsyncPrintWake.get(settingsInstance)) {
-			cfgBashAutoBackgroundEnabled.override(settingsInstance, false);
-			cfgEvalAutoBackgroundEnabled.override(settingsInstance, false);
-		}
 		if (parsedArgs.externalThinking) cfgExternalThinking.override(settingsInstance, true);
 		if (parsedArgs.spinnerInterval !== undefined) {
 			cfgTuiSpinnerInterval.override(settingsInstance, parsedArgs.spinnerInterval);
@@ -2194,6 +2185,7 @@ export async function runRootCommand(
 				allowSessionModelFallback: isInteractive,
 				settingsApproval: isInteractive,
 				tuiTranscript: isInteractive,
+				backgroundLifecycle: isInteractive ? "interactive" : "externalHost",
 				printMode: !isInteractive && !isProtocolMode,
 				autoTitle: isInteractive,
 				showsTitle: isProtocolMode,
