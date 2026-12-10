@@ -131,6 +131,7 @@ out=
 while (( $# )); do
   case "$1" in
     --output) out=$2; shift ;;
+    --header) [[ $2 == @- && -z $(cat) ]]; shift ;;
     https://*) url=$1 ;;
     --fail|--silent|--show-error|--location) ;;
     *) exit 64 ;;
@@ -243,6 +244,7 @@ explicit_tag() {
 invalid_tag() {
   run 2 env UPSTREAM_URL=/nonexistent "$sync" 'v1.2.3-rc.1'
   grep -q 'Usage:' "$result"
+  run 2 env UPSTREAM_URL=/nonexistent "$sync" 'v1.02.3'
   [[ ! -s $GH_LOG && -z $(git for-each-ref refs/upstream-tags/) ]]
 }
 
@@ -282,7 +284,39 @@ recorded_up_to_date() {
   git push -q origin main
   run 0 "$sync"
   grep -Fxq 'up to date' "$result"
+  run 1 "$sync" v1.0.0
+  grep -Fq 'must be newer' "$result"
   [[ ! -s $GH_LOG ]]
+}
+
+monotonic_tags() {
+  record_marker v1.10.0 "$seed"
+  git commit -qm 'Record v1.10.0'
+  git push -q origin main
+  upstream_tag v1.9.99
+  run 1 "$sync"
+  grep -Fq 'v1.9.99 must be newer than recorded tag v1.10.0' "$result"
+  run 1 "$sync" v1.9.99
+  grep -Fq 'must be newer' "$result"
+  upstream_file update retagged
+  upstream_tag v1.10.0
+  run 1 "$sync"
+  grep -Fq 'v1.10.0 must be newer' "$result"
+  [[ ! -s $GH_LOG && ! -s $CURL_LOG ]]
+  upstream_tag v1.10.1
+  cache_refs
+  run 0 env DRY_RUN=1 "$sync" v1.10.1
+  git show "$(dry_tree):.trailcam/upstream.json" | jq -e '.tag == "v1.10.1"' >/dev/null
+}
+
+invalid_marker_tag() {
+  record_marker v2.03.4 "$seed"
+  git commit -qm 'Record an invalid tag'
+  git push -q origin main
+  upstream_tag v1.0.0
+  run 1 "$sync"
+  grep -Fq 'Invalid upstream tag' "$result"
+  [[ ! -s $GH_LOG && ! -s $CURL_LOG ]]
 }
 
 clean_tree_dry_run() {
@@ -403,14 +437,15 @@ publish_payload() {
   git -C "$UPSTREAM_URL" add -- "$path"
   git -C "$UPSTREAM_URL" rm -q shared
   git -C "$UPSTREAM_URL" commit -qm 'Add binary and delete shared'
-  upstream_tag v1.0.0
+  bun_fixture
   main=$(git rev-parse HEAD)
   upstream=$(git -C "$UPSTREAM_URL" rev-parse HEAD)
   outputs=$BUN_LOG.outputs
-  run 0 env SYNC_PHASE=validate GITHUB_OUTPUT="$outputs" "$sync"
+  run 0 env SKIP_BUILD=0 SYNC_PHASE=validate GITHUB_OUTPUT="$outputs" "$sync"
   [[ ! -s $GH_LOG ]]
   tree=$(awk -F= '$1 == "tree" {print $2}' "$outputs")
   run 0 env SYNC_PHASE=publish SYNC_EXPECT_MAIN="$main" SYNC_EXPECT_UPSTREAM="$upstream" SYNC_EXPECT_TREE="$tree" \
+    GITHUB_RUN_ID=1234 GITHUB_OUTPUT="$outputs.publish" \
     SYNC_EXPECT_BUILD_CHECK="$(cut -d= -f2- < <(grep '^build_check=' "$outputs"))" "$sync" v1.0.0
   ref=refs/heads/sync/v1.0.0
   jq -e --arg ref "$ref" --arg main "$main" '.ref == $ref and .sha == $main' "$REF_PAYLOAD" >/dev/null
@@ -422,10 +457,16 @@ publish_payload() {
   grep -Fxq 'Branch: `sync/v1.0.0`' "$ISSUE_BODY"
   grep -Fxq 'Upstream tag: `v1.0.0`' "$ISSUE_BODY"
   grep -Fxq "Upstream commit: \`$upstream\`" "$ISSUE_BODY"
+  local head
+  head=$(git --git-dir="$ORIGIN" rev-parse "$ref")
+  grep -Fxq 'Workflow run: https://github.com/fixture/trailcam/actions/runs/1234' "$ISSUE_BODY"
+  grep -Fxq "Fork head: \`$head\`" "$ISSUE_BODY"
+  grep -Fxq "Validated tree: \`$tree\`" "$ISSUE_BODY"
+  diff -u <(printf 'issue=42\nhead=%s\ntree=%s\n' "$head" "$tree") "$outputs.publish"
   if grep -Fq '/compare/' "$ISSUE_BODY"; then return 1; fi
   grep -Fxq -- '- Merge: clean' "$ISSUE_BODY"
   grep -Fxq -- '- License and notice: passed' "$ISSUE_BODY"
-  grep -Fxq -- '- Build: skipped (SKIP_BUILD=1)' "$ISSUE_BODY"
+  grep -Fxq -- '- Build: passed' "$ISSUE_BODY"
   grep -Fxq -- '- Published tree: matches validation' "$ISSUE_BODY"
   grep -Fxq -- '- Commit signatures: verified' "$ISSUE_BODY"
   grep -Fxq 'A maintainer opens the PR from this branch.' "$ISSUE_BODY"
@@ -565,6 +606,7 @@ open_ready_issue() {
 
 count=0
 for name in newest_tag explicit_tag invalid_tag marker_base first_sync_up_to_date recorded_up_to_date \
+  monotonic_tags invalid_marker_tag \
   clean_tree_dry_run conflict_issue license_issue build_verified_smoke build_fallback build_bad_checksum \
   validate_then_report_build_failure publish_payload ready_compare ready_label_failure chunked_commits \
   manual_modes tree_mismatch reject_unvalidated_tree unsigned_commit open_pr open_ready_issue; do
