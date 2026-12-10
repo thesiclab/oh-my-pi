@@ -61,6 +61,7 @@ import {
 	Tray,
 	TrayModel,
 } from "../../ui/dock";
+import { WorkShelf } from "../../ui/dock/work-shelf";
 import { actionKey, activeKeyStyle, formatTooltipKey } from "../../ui/keys/hints";
 import { holdSettle, type Shell, Shell as ShellClass, type TranscriptBlock, ViewList } from "../../ui/shell";
 import {
@@ -183,6 +184,7 @@ export class AppFrame {
 	/** `tui.screen`: where the terminal renderer draws the session. */
 	readonly screen: Signal<ScreenMode> = signal<ScreenMode>("inline");
 	readonly splitDetails = signal(false);
+	readonly workShelf: WorkShelf;
 	readonly pinnedError = signal<string | undefined>(undefined);
 	/** Undefined outside the workshop; even an unavailable source has a visible badge. */
 	readonly #credentialBadge = signal<string | undefined>(undefined);
@@ -271,6 +273,7 @@ export class AppFrame {
 			pills: new HudPillsModel(),
 			tray: new TrayModel(),
 		};
+		this.workShelf = new WorkShelf(todo, this.hud.subagents);
 		this.#mountDock();
 		if (!options.quiet) this.showWelcome();
 	}
@@ -354,11 +357,19 @@ export class AppFrame {
 			return;
 		}
 		const shown = (this.#barLine = signal(statusLine));
-		const view: StatusLineView = { settings: () => shown().settings(), facts: () => shown().facts() };
+		const view: StatusLineView = {
+			settings: () => shown().settings(),
+			facts: () => {
+				const facts = shown().facts();
+				// The shelf lists agents; unrelated jobs keep their badge and live widget.
+				return facts.subagents && this.splitDetails() && this.hud.subagents.entries().length
+					? { ...facts, subagents: 0 } : facts;
+			},
+		};
 		const placement = computed(() => shapePlacement(composerShape(this.#shape()), this.composer.completing()));
 		const status = StatusContent({ model: this.hud.status });
 		const footer: ActivityFooter = (cx, bar) => {
-			const todo = this.splitDetails() || this.hud.todo.compact() ? this.hud.todo.window() : undefined;
+			const todo = !this.splitDetails() && this.hud.todo.compact() ? this.hud.todo.window() : undefined;
 			const compacting = this.hud.status.row() && this.hud.status.background.visible();
 			const details = todo ? `TODO ${todo.closed}/${todo.total}` : "";
 			const error = this.pinnedError();
@@ -628,8 +639,10 @@ export class AppFrame {
 		const hud = this.hud;
 		dock.slot("pendingShell").set(() => <PendingShellRuns runs={this.pendingShellRuns} />);
 		dock.slot("pendingMessages").set(() => <QueuedMessages model={hud.queue} />);
-		dock.slot("todo").set(() => () => this.splitDetails() && !this.shell.native() ? undefined : <TodoHud model={hud.todo} />);
-		dock.slot("subagents").set(() => <SubagentHud model={hud.subagents} />);
+		dock.slot("todo").set(() => () => this.splitDetails() && !this.shell.native()
+			? this.workShelf.view(this.shell.size()) : <TodoHud model={hud.todo} />);
+		dock.slot("subagents").set(() => () => this.splitDetails() && !this.shell.native()
+			? undefined : <SubagentHud model={hud.subagents} />);
 		dock.slot("modelCycle").set(() => <ModelCycleTrack model={hud.modelCycle} />);
 		dock.slot("deferredCommand").set(() => <DeferredCommand model={hud.deferred} />);
 		dock.slot("progress").set(() => <ProgressHud model={hud.progress} />);
@@ -640,7 +653,7 @@ export class AppFrame {
 			.set(() => (this.shell.native() ? undefined : <ComposerChips composer={this.composer} />));
 		dock
 			.slot("editorGap")
-			.set(() => (
+			.set(() => () => this.splitDetails() && !hud.widgets.above().length && (this.workShelf.active() || this.workShelf.summary()) ? undefined : (
 				<EditorGap
 					widgets={hud.widgets}
 					statusOccupied={() => (!this.#fixedActivity() && hud.status.occupied()) || hud.jobs.visible().length > 0}

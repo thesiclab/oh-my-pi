@@ -9,7 +9,7 @@ import { KittyTerminal, loadModuleSync } from "kitty-vt-wasm";
 const fixture = join(import.meta.dir, "../fixtures/split-footer-session.ts");
 const wasm = loadModuleSync(Bun.resolveSync("kitty-vt-wasm/kitty-vt.wasm", import.meta.dir));
 
-test.skipIf(process.platform !== "linux")("split panes stay put through working, tasks and credential changes on a real PTY", async () => {
+test.skipIf(process.platform !== "linux")("the split work shelf yields rows to both panes without moving the composer on a real PTY", async () => {
 	using tmp = TempDir.createSync("split-footer-pty-");
 	let state = { mode: "locked" } as { mode: string; seconds_left?: number };
 	const socket = createServer(client => client.end(JSON.stringify({ ...state, valid_for_ms: 3000 })));
@@ -28,6 +28,9 @@ test.skipIf(process.platform !== "linux")("split panes stay put through working,
 	});
 	const screen = () => Array.from({ length: vt.rows }, (_, row) => vt.line(row).trimEnd());
 	const rowOf = (s: string) => screen().findIndex(line => line.includes(s));
+	const capture = (stage: string) => {
+		if (process.env.TRAILCAM_SHELF_PREVIEW) console.log(`\n${stage} (${vt.columns}×${vt.rows})\n${screen().join("\n")}`);
+	};
 	async function until(ok: () => boolean) {
 		const timeout = Promise.withResolvers<void>();
 		const timer = setTimeout(timeout.resolve, 6000);
@@ -40,7 +43,16 @@ test.skipIf(process.platform !== "linux")("split panes stay put through working,
 		} finally { clearTimeout(timer); }
 	}
 	try {
-		await until(() => answers.includes("ready") && rowOf("Result 34") >= 0 && rowOf("Credentials locked") >= 0);
+		await until(() => answers.includes("ready") && rowOf("Credentials locked") >= 0);
+		expect(rowOf(" review")).toBe(-1);
+		proc.send("roster");
+		await until(() => rowOf("Agent · Pine") >= 0);
+		expect(rowOf("to see 1 running agent")).toBe(-1); // Empty composer, not masked by a draft.
+		proc.send("roster-done");
+		await until(() => rowOf("1 completed") >= 0 && rowOf("Agent · Pine") < 0);
+		proc.send("forget");
+		proc.send("calls");
+		await until(() => rowOf("Result 34") >= 0 && rowOf("1 completed") < 0);
 		terminal.write("saved draft");
 		await until(() => rowOf("saved draft") >= 0);
 		// Read older chat while details follow the tail. A right-wheel event must not move chat.
@@ -58,25 +70,31 @@ test.skipIf(process.platform !== "linux")("split panes stay put through working,
 		expect(footer).toBe(before[1]! + 1);
 		expect(Bun.stringWidth(vt.line(footer).trimEnd())).toBe(120);
 		expect(rowOf("Hook status")).toBe(footer);
+		expect(rowOf(" review")).toBe(-1); // No shelf or summary on a fresh session.
+		capture("Idle");
 		proc.send("busy");
 		proc.send("tasks");
-		await until(() => rowOf("Working") === footer && rowOf("TODO 0/12") === footer);
-		expect(layout()).toEqual(before);
-		expect(left()).toEqual(anchored);
-		expect(rowOf("Checklist entry")).toBe(-1);
+		await until(() => rowOf("Working") === footer && rowOf("Todo · Checklist entry 0") >= 0);
+		const open = layout();
+		expect(open[0]).toBeLessThan(before[0]!);
+		expect(open.slice(1)).toEqual(before.slice(1));
+		expect(left()).toEqual(anchored.slice(0, left().length));
+		expect(vt.line(footer)).not.toContain("TODO");
+		expect(vt.line(rowOf("Todo · Checklist entry 0")).indexOf("center divider")).toBeGreaterThan(60);
+		capture("Tasks");
 		state = { mode: "active", seconds_left: 65 };
 		await until(() => rowOf("Sas Mode") === footer);
 		expect(vt.line(footer).trimEnd()).toMatch(/Sas Mode .* left$/);
 		expect(Bun.stringWidth(vt.line(footer).trimEnd())).toBe(120);
-		expect(layout()).toEqual(before);
+		expect(layout()).toEqual(open);
 		proc.send("error");
 		await until(() => rowOf("Error: Sample provider unavailable") === footer);
-		expect(layout()).toEqual(before);
+		expect(layout()).toEqual(open);
 		proc.send("busy");
 		await until(() => rowOf("Working") === footer);
 		proc.send("cancel");
 		proc.send("clear");
-		await until(() => answers.includes("cancel") && rowOf("Working") === -1 && rowOf("TODO 0/12") === -1);
+		await until(() => answers.includes("cancel") && rowOf("Working") === -1 && rowOf("Checklist entry") === -1);
 		expect(layout()).toEqual(before);
 		expect(left()).toEqual(anchored);
 		// Approval may take its own space. While it owns the keys, changing activity must not move it.
@@ -84,14 +102,44 @@ test.skipIf(process.platform !== "linux")("split panes stay put through working,
 		await until(() => rowOf("Review fixture action") >= 0 && rowOf("Deny") >= 0);
 		expect(rowOf("Approve")).toBeGreaterThan(-1);
 		expect(rowOf("queued fixture steer")).toBeGreaterThan(-1);
-		const dialog = [rowOf("Review fixture action"), rowOf("Deny"), ...layout()];
+		const dialog = [rowOf("Review fixture action"), rowOf("Deny"), rowOf("saved draft")];
 		proc.send("tasks");
 		proc.send("busy");
-		await until(() => rowOf("TODO 0/12") >= 0 && rowOf("Working") >= 0);
-		expect([rowOf("Review fixture action"), rowOf("Deny"), ...layout()]).toEqual(dialog);
+		await until(() => rowOf("Todo · Checklist entry 0") >= 0 && rowOf("Working") >= 0);
+		expect([rowOf("Review fixture action"), rowOf("Deny"), rowOf("saved draft")]).toEqual(dialog);
 		terminal.write("\x1b");
 		await until(() => answers.includes("deny") && rowOf("Review fixture action") === -1);
-		expect(layout()).toEqual(before);
+		expect(layout().slice(0, 2)).toEqual(open.slice(0, 2));
+		proc.send("pair");
+		await until(() => rowOf("Doing · First item") >= 0 && rowOf("Todo · Last item") >= 0);
+		proc.send("partial");
+		await until(() => rowOf("Doing · Last item") >= 0);
+		expect(rowOf("1 completed")).toBe(-1);
+		proc.send("finished");
+		await until(() => rowOf("1 completed · 1 cancelled") >= 0);
+		capture("Task outcomes");
+		expect(rowOf("F6 view")).toBe(before[0]! - 1);
+		expect(rowOf("saved draft")).toBe(before[1]!);
+		terminal.write("\x1ba"); // Alt+A, on the actual composer binding.
+		await until(() => rowOf("Work review") >= 0 && rowOf("cancelled · Tasks: Last item") >= 0);
+		terminal.write("\x1ba"); // Same binding returns to the draft; Esc works as well.
+		await until(() => rowOf("Work review") === -1 && rowOf("saved draft") === before[1]);
+		proc.send("clear");
+		proc.send("agents");
+		await until(() => rowOf("Agent · Birch") >= 0 && rowOf("Agent · Cedar") >= 0);
+		capture("Running agents");
+		expect(rowOf("completed")).toBe(-1);
+		proc.send("failed");
+		await until(() => rowOf("Agent · Birch") < 0 && rowOf("Agent · Cedar") >= 0);
+		expect(rowOf("1 failed")).toBe(-1);
+		proc.send("aborted");
+		await until(() => rowOf("1 failed · 1 cancelled") >= 0);
+		expect(rowOf("F6 view")).toBe(before[0]! - 1);
+		expect(rowOf("saved draft")).toBe(before[1]!);
+		proc.send("tasks");
+		proc.send("agents");
+		await until(() => rowOf("Todo · Checklist entry 0") >= 0 && rowOf("Agent · Cedar") >= 0);
+		capture("Tasks and agents");
 		// A resize changes the geometry once; subsequent transitions must not change it again.
 		vt.resize(52, 18);
 		terminal.resize(52, 18);
@@ -109,6 +157,31 @@ test.skipIf(process.platform !== "linux")("split panes stay put through working,
 		expect(rowOf("Credentials locked")).toBe(-1);
 		expect(rowOf("Sas Mode")).toBe(-1);
 		expect(rowOf("saved draft")).toBe(narrowDraft);
+		terminal.write("\x1b[17~"); // F6 swaps the narrow top view without moving the shelf.
+		await until(() => rowOf("Tool details") >= 0 && rowOf("Agent · Cedar") >= 0);
+		expect(rowOf("saved draft")).toBe(narrowDraft);
+		terminal.write("\x1b[17~");
+		await until(() => rowOf("Tool details") < 0 && rowOf("Chat 0") >= 0);
+		proc.send("failed");
+		proc.send("aborted");
+		await until(() => rowOf("Agent · Cedar") < 0 && rowOf("Todo · Checklist entry 0") >= 0);
+		expect(rowOf("1 failed")).toBe(-1); // Tasks alone keep the shelf open.
+		proc.send("agents");
+		proc.send("finished");
+		await until(() => rowOf("Agent · Cedar") >= 0 && rowOf("Todo ·") < 0);
+		expect(rowOf("1 completed")).toBe(-1); // Agents alone keep it open too.
+		proc.send("failed");
+		proc.send("aborted");
+		await until(() => rowOf("1 completed · 1 failed · 2 cancelled") >= 0);
+		capture("Mixed outcomes after resize");
+		expect(rowOf("saved draft")).toBe(narrowDraft);
+		terminal.write("\x1ba");
+		await until(() => rowOf("Work review") >= 0 && rowOf("failed · Birch") >= 0 && rowOf("cancelled · Cedar") >= 0);
+		capture("Work review");
+		terminal.write("\x1b");
+		await until(() => rowOf("Work review") < 0 && rowOf("saved draft") === narrowDraft);
+		proc.send("tasks");
+		await until(() => rowOf("Checklist entry 0") >= 0 && rowOf("1 completed") < 0);
 		proc.send("expand");
 		terminal.write("\x1b[1;5F"); // Ctrl+End returns the chat reader to live output.
 		await until(() => screen().some(line => line.includes("Checklist entry 11")));

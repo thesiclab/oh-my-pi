@@ -132,6 +132,7 @@ import {
 } from "../../subprocess/terminal-launch";
 import { resolveCliEntryCmd } from "../../subprocess/worker-client";
 import { appInterruptKeys } from "../../config/keybindings/matchers";
+import type { Keybinding } from "../../config/keybindings/app-keybindings";
 import { buildHotkeysMarkdown } from "../../ui/keys/hotkeys";
 import { actionKey } from "../../ui/keys/hints";
 import { ContextViewerModel, contextHead } from "../../ui/overlays/panels/context-viewer";
@@ -309,9 +310,10 @@ export class CommandController {
 	 * `/usage`, its body scrolled by the terminal once it is long, closed by
 	 * Esc or Close.
 	 */
-	showCommandReport(options: { title: string; head?: TspText; body: () => JSXNode }): void {
+	showCommandReport(options: { title: string; head?: TspText; body: () => JSXNode; toggle?: Keybinding }): void {
 		this.#clearReport();
 		this.#closeReportSheet();
+		const toggle = options.toggle;
 		const native = this.ctx.shell.native();
 		const size = this.ctx.shell.size;
 		/** `measure` sizes the report at its natural height before it is placed. */
@@ -322,6 +324,7 @@ export class CommandController {
 				title: options.title,
 				body: options.body(),
 				closeKey: actionKey("app.interrupt", this.ctx.keybindings),
+				toggle: toggle && (key => key.kind !== "release" && this.ctx.keybindings.matches(key, toggle)),
 				focused: () => placement() === "page" || placement() === "sheet",
 				maxRows: () => {
 					const at = placement();
