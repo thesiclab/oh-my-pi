@@ -1162,22 +1162,7 @@ export class TermBackend {
 				node => node.kind === "overlay" && (node.props() as { modal?: boolean }).modal === true,
 			);
 			if (modal) this.#pointer?.blur();
-			const pane = this.#search ? undefined : this.#options.sidePane?.(width);
-			const left = pane ? Math.max(0, width - pane.width) : width;
-			const session = this.#composeSession(left || width, height, hits, !modal);
-			if (pane) {
-				const rows = left ? height : (this.#window?.rows ?? 0);
-				const details = pane.rows(width - left, rows, (node, cols) => this.#paint(node, cols));
-				if (!left) {
-					// Keep the chat document and its reading anchor alive behind the narrow view.
-					for (let i = hits.length - 1; i >= 0; i--) if (hits[i]!.top + hits[i]!.hit.row < rows) hits.splice(i, 1);
-				}
-				for (let y = 0; y < rows; y++) {
-					const prefix = left ? `${padTo(session.rows[y] ?? "", left)}\x1b[0m` : "";
-					session.rows[y] = prefix + (details[y] ?? "");
-				}
-				this.#side = { pane, left, height: rows };
-			}
+			const session = this.#composeSession(width, height, hits, !modal);
 			cursor = session.cursor;
 			for (const node of layer) place(session.rows, node);
 			this.#hits = hits;
@@ -1690,9 +1675,13 @@ export class TermBackend {
 			dockRows += block.rows.length - skip;
 		}
 		const room = Math.max(0, height - dockRows);
+		const pane = search ? undefined : this.#options.sidePane?.(screenWidth);
+		const left = pane ? Math.max(0, screenWidth - pane.width) : screenWidth;
+		// A narrow details view covers chat without unmounting its document or losing its anchor.
+		const chatWidth = left || screenWidth;
 		const main = this.#surface.main();
-		const lane = screenWidth > 1 && (this.#options.scrollbar?.() ?? true);
-		const width = lane ? screenWidth - 1 : screenWidth;
+		const lane = chatWidth > 1 && (this.#options.scrollbar?.() ?? true);
+		const width = lane ? chatWidth - 1 : chatWidth;
 		const doc = this.#document(width);
 		const size = (i: number): number => doc.entry(main[i]!)?.size ?? 0;
 
@@ -1771,6 +1760,18 @@ export class TermBackend {
 			window,
 			this.#options.theme(),
 		);
+		if (pane) {
+			const details = pane.rows(screenWidth - left, room, (node, cols) => this.#paint(node, cols));
+			if (!left) {
+				hits.length = 0;
+				cursor = null;
+			}
+			for (let y = 0; y < room; y++) {
+				const prefix = left ? `${padTo(window[y]!, left)}\x1b[0m` : "";
+				window[y] = prefix + (details[y] ?? "");
+			}
+			this.#side = { pane, left, height: room };
+		}
 		const rows = window;
 		if (search) {
 			const bar = search.bar(this.#driver.columns, room);

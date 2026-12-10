@@ -275,22 +275,49 @@ describe("extension transcript presenters", () => {
 			.join("\n");
 		expectText(left, ["First read", "Second read"], ["First body", "Second body", "← Assistant"]);
 		expectText(screen(), ["Following live"], ["private-token", "Hidden body"]);
-		term.type("draft kept");
+		const firstLine = "a".repeat(85);
+		const draft = `${firstLine}\nsecond line`;
+		term.paste(draft);
+		await term.waitFor(() => shown(firstLine) && shown("second line"));
+		const focus = mode.shell.surface.focused();
+		const wide = term.screen();
+		const footer = wide.findIndex(row => row.includes("F6 view"));
+		expect(footer).toBeGreaterThanOrEqual(0);
+		expect(wide[footer + 2]).toContain(firstLine); // Top input border, then the first draft line.
 		term.mouse({ x: 5, y: term.screen().findIndex(row => row.includes("First read")) });
 		await term.waitFor(() => shown("Pinned: read") && !shown("Second body"));
 		expect(screen()).toContain("First body");
 		term.resize(70, 24);
 		await term.waitFor(() => shown("First body"));
+		await term.waitFor(() => shown("second line") && !shown(firstLine));
 		term.feed("\x1b[17~"); // F6: chat on a narrow screen.
 		await term.waitFor(() => shown("Second read") && !shown("First body"));
 		term.resize(120, 32);
 		await term.waitFor(() => shown("Pinned: read"));
 		term.feed("\x1b[20~"); // F9: follow live.
 		await term.waitFor(() => shown("Second body"));
-		expect(mode.composer.text()).toBe("draft kept");
+		await term.waitFor(() => shown(firstLine));
+		expect(mode.shell.surface.focused()).toBe(focus);
+		term.type("!");
+		await term.waitFor(() => shown("second line!"));
+		expect(mode.composer.text()).toBe(`${draft}!`);
 		cfgDisplayToolActivity.set(mode.settings, "hidden");
 		await term.waitFor(() => shown("No visible tool calls"));
 		expectText(screen(), [], ["Second body", "Second read", "private-token", "Hidden body"]);
+	});
+
+	it("keeps the whole completion menu and input unchanged when wide details are hidden", async () => {
+		cfgDisplaySplitToolDetails.set(mode.settings, true);
+		await start();
+		term.type("/");
+		await term.waitFor(rows => rows.some(row => row.includes("Open settings menu")));
+		const split = term.screen();
+		const boundary = split.findIndex(row => row.includes("F6 view")) + 1;
+		expect(boundary).toBeGreaterThan(0);
+		term.feed("\x1b[17~"); // F6 hides details without closing completions.
+		await term.waitFor(rows => !rows.some(row => row.includes("Following live")));
+		expect(term.screen().slice(boundary)).toEqual(split.slice(boundary));
+		expect(screen()).toContain("Open settings menu");
 	});
 
 	it("keeps a detached reader and composer in place while a parallel call grows and fails", async () => {
