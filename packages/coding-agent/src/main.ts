@@ -5,7 +5,7 @@ import type { ThinkingLevel } from "@oh-my-pi/pi-agent-core/thinking";
 import type { ImageContent, Model } from "@oh-my-pi/pi-ai";
 import { getModelPricingStatus, modelsAreEqual, routedModelsAreEqual } from "@oh-my-pi/pi-catalog/models";
 import type { ModelKind } from "@oh-my-pi/pi-catalog/types";
-import { ensureSqliteLockShim, errorMessage, isEnoent, isEnotdir } from "@oh-my-pi/pi-utils";
+import { ensureSqliteLockShim, errorMessage, isEnoent, isEnotdir, prompt } from "@oh-my-pi/pi-utils";
 import { bindAgentMesh } from "./irc/mesh";
 import {
 	APP_NAME,
@@ -42,6 +42,9 @@ import { KeybindingsManager } from "./config/keybindings/keybindings";
 import { formatKeyHint } from "./ui/keys/hints";
 import type { SessionPickerOptions } from "./modes/view-model/apps/session-picker";
 import { isTrailcamEntry } from "./trailcam/environment";
+import { workshopTaskEnabled, workshopWorkerWarning } from "./trailcam/workshop-launch";
+import workshopPrompt from "./prompts/system/workshop.md" with { type: "text" };
+import { cfgTaskEager } from "./task/settings";
 import { applyStartupCwd } from "./cli/startup-cwd";
 import { findConfigFile } from "./config";
 import { cfgNoJudge, cfgNoSpotlight, cfgOffline } from "./config/auxiliary-model-policy";
@@ -1527,6 +1530,7 @@ export async function buildSessionOptions(
 			parsed.systemPrompt !== undefined ||
 			parsed.systemPromptTemplate !== undefined ||
 			parsed.appendSystemPrompt !== undefined ||
+			parsed.workshop === true ||
 			parsed.tools !== undefined ||
 			parsed.noTools === true;
 		if (!forkCacheShapeChanged && header?.providerPromptCacheKey) {
@@ -1673,6 +1677,12 @@ export async function buildSessionOptions(
 	applyStartupScopedModels(options, parsed, scopedModels, activeSettings, restoringSession);
 
 	applyResolvedSystemPromptInputs(options, resolvedSystemPrompt, resolvedAppendPrompt);
+	if (activeSettings.workshopProfile) {
+		const preference = prompt.render(workshopPrompt, {
+			delegate: workshopTaskEnabled(parsed, activeSettings) && cfgTaskEager.get(activeSettings) !== "default",
+		});
+		options.appendSystemPrompt = resolvedAppendPrompt ? `${preference}\n\n${resolvedAppendPrompt}` : preference;
+	}
 	if (resolvedSystemPromptTemplate !== undefined) options.systemPromptTemplate = resolvedSystemPromptTemplate;
 	// First-input titling and replan-driven title refresh both read this one field.
 	if (titleSystemPrompt) options.titleSystemPrompt = titleSystemPrompt;
@@ -1803,6 +1813,9 @@ export async function runRootCommand(
 		let cwd = getProjectDir();
 		// Classified before opening storage so database connections pick the right busy timeout.
 		const isProtocolMode = isRpcMode(mode) || mode === "acp";
+		if (parsedArgs.workshop && isProtocolMode) {
+			exitWithError("--workshop is a chat profile; it does not change RPC or ACP approvals.");
+		}
 		// Protocol modes own stdin; reading it as a prompt would consume JSON-RPC frames.
 		const pipedInput = isProtocolMode ? undefined : await logger.time("readPipedInput", readPipedInput);
 		// Without a terminal on stdin the TUI cannot run: such a launch is always headless.
@@ -1834,7 +1847,11 @@ export async function runRootCommand(
 		try {
 			settingsInstance =
 				deps.settings ??
-				(await logger.time("settings:init", Settings.init, { cwd, configFiles: parsedArgs.config }));
+				(await logger.time("settings:init", Settings.init, {
+					cwd,
+					configFiles: parsedArgs.config,
+					workshopProfile: parsedArgs.workshop,
+				}));
 			authStorage = await logger.time(
 				"discoverAuthStorage",
 				deps.discoverAuthStorage ?? discoverAuthStorage,
@@ -2414,6 +2431,15 @@ export async function runRootCommand(
 			hydrateDeferredModelCaches,
 			startDeferredInteractiveWork,
 		} = createdSession;
+		if (settingsInstance.workshopProfile) {
+			startupNotice(
+				`Workshop profile · routine tool approvals: ${cfgToolsApprovalMode.get(settingsInstance)}. Explicit policies and external approval gates still apply.`,
+			);
+			if (workshopTaskEnabled(parsedArgs, settingsInstance)) {
+				const warning = workshopWorkerWarning(settingsInstance, modelRegistry);
+				if (warning) startupWarning(warning);
+			}
+		}
 		// Long-lived hosts join the agent mesh; an RPC client (e.g. a web UI) stands in for the user.
 		if (isInteractive || isRpcMode(mode)) {
 			session.addDisposer(bindAgentMesh(sessionOptions.cwd ?? getProjectDir(), settingsInstance, session));

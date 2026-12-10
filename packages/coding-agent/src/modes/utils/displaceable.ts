@@ -13,7 +13,7 @@ export type DisplaceableToolName = "wait" | "todo";
 /** Which tool may displace `tool`'s card; sealed cards and errors stay. */
 export function displaceableBy(tool: PendingTool): DisplaceableToolName | undefined {
 	const call = tool.call;
-	if (!call) return undefined;
+	if (!call || tool.keepActivityRow) return undefined;
 	const { result, partial, sealed } = call.facts;
 	const current = result();
 	if (sealed() || !current || current.isError === true) return undefined;

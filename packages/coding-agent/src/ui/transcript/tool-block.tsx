@@ -1165,7 +1165,7 @@ export function conciseActivityLine(call: ConciseCall): HubRecentLine {
 }
 
 /** The concise row of a tool card's call. */
-function conciseLine(call: ToolCall): HubRecentLine {
+export function conciseLine(call: ToolCall): HubRecentLine {
 	const status = ACTIVITY_STATUS[call.status()];
 	const result = call.facts.result();
 	return conciseActivityLine({

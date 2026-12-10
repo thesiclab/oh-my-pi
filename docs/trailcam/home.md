@@ -17,3 +17,15 @@ Excluded: sockets and other special files; cache, log and lock directories; `.lo
 `--link` leaves the homes independent and copies config, credentials, and state. It only symlinks ordinary asset files in commands, extensions, prompts, skills and themes. Changes in OMP are visible through those links. Editing a linked asset **through** its Trailcam path edits the OMP target; replace the link with a copy before editing if you want independent versions. Use the default copy mode if you do not want shared files.
 
 See [network defaults](network.md) for updates and opted-in features.
+
+## Workshop profile
+
+Run `trailcam --workshop` for a workshop session. Omit the flag to return to your usual settings. It does not create a second credential store. `--profile <name>` still selects an isolated settings and auth directory; it can be combined with `--workshop`.
+
+The workshop opens fullscreen in the current pane, with framed messages, separate tool details and concise activity. Set `display.splitToolDetails: false` for a single pane or `display.messageFrames: false` for unframed messages. An explicit `tui.screen: inline` disables the implicit split. Saved settings, `--config` overlays and CLI overrides win; the profile does not write these defaults to disk.
+
+Selecting the profile requests `yolo` for routine tool prompts. Trailcam shows the effective approval mode at startup. The preset does not pass `--auto-approve`, grant trust to project files, change explicit tool policies or answer external approval gates. For example, `trailcam --workshop --approval-mode always-ask` keeps routine prompts on.
+
+For substantial work the assistant uses the native background `task` agent, leaving chat available. Its default worker is `openai-codex/gpt-6.2-astra`. Your main chat model and explicit worker choices stay unchanged. If Astra is unavailable, Trailcam reports it; use `/login` to configure the provider or `/agents` to choose a different worker. The profile never provisions credentials.
+
+Completed replies end with **Still waiting on you** and only the decisions or actions you owe, or `Nothing.` Replies report results and blockers rather than each tool call.

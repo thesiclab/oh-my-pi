@@ -940,6 +940,31 @@ export const cfgDisplaySmoothStreaming = register({
 	},
 });
 
+export const cfgDisplaySplitToolDetails = register({
+	id: "display.splitToolDetails",
+	type: "boolean",
+	default: false,
+	ui: {
+		tab: "appearance",
+		group: "Display",
+		label: "Split Tool Details",
+		description:
+			"Fullscreen chat with tool details beside it. F6 toggles details, F7/F8 select a call, F9 follows live.",
+	},
+});
+
+export const cfgDisplayMessageFrames = register({
+	id: "display.messageFrames",
+	type: "boolean",
+	default: false,
+	ui: {
+		tab: "appearance",
+		group: "Display",
+		label: "Message Frames",
+		description: "Outline visible messages with direction arrows and speaker labels",
+	},
+});
+
 /** How the transcript shows model-initiated tool calls, in `app.tools.toggleVisibility` cycle order. */
 export const TOOL_ACTIVITY_MODES = ["detailed", "concise", "hidden"] as const;
 

@@ -41,6 +41,8 @@ export interface Hit {
 /** What a painter returns: rows (none wider than the width it got), plus cursor and hit regions. */
 export interface Block {
 	readonly rows: readonly string[];
+	/** Borders around full-width row ranges. Copy their contents, never the decoration itself. */
+	readonly copyFrames?: readonly { readonly top: number; readonly height: number; readonly inset: number }[];
 	/** A one-shot mark on a top-level main block, written only when its row enters history. */
 	readonly historyMark?: HistoryRowMark & { readonly key: object };
 	/** Hardware cursor (the focused editor's caret), in this block's coordinates. */

@@ -94,6 +94,7 @@ export type ReplayTarget = Pick<
 	| "updateEditorBorderColor"
 	| "settings"
 	| "toolActivity"
+	| "splitToolDetails"
 	| "transcriptBlocks"
 	| "present"
 	| "presentAssistant"
@@ -628,7 +629,7 @@ export class UiHelpers {
 					const renderToolName = toolRenderName(content.name, tool);
 					resolveWaitingPoll(renderToolName);
 
-					if (renderToolName === "read" && readArgsCollapseIntoGroup(content.arguments)) {
+					if (!ctx.splitToolDetails && renderToolName === "read" && readArgsCollapseIntoGroup(content.arguments)) {
 						if (errorMessage) {
 							const group = ensureReadGroup();
 							group.updateArgs(content.arguments, content.id, message.timestamp);
@@ -713,7 +714,8 @@ export class UiHelpers {
 				pendingUsageDuration = message.duration;
 				pendingUsageTtft = message.ttft;
 				pendingUsageTimestamp = message.timestamp;
-				pendingReadUsageCallIds = pendingUsage ? groupedReadUsageCallIds(message) : undefined;
+				pendingReadUsageCallIds =
+					pendingUsage && !ctx.splitToolDetails ? groupedReadUsageCallIds(message) : undefined;
 				pendingUsageTurnElapsed = cfgDisplayShowTurnTime.get(ctx.settings)
 					? turnElapsedMs(turnStartedAt, message)
 					: undefined;
@@ -728,7 +730,7 @@ export class UiHelpers {
 				// so aliased results route under the canonical name their call used.
 				const tool = ctx.viewSession.getToolByName(message.toolName);
 				const renderToolName = toolRenderName(message.toolName, tool);
-				if (renderToolName === "read" && (!pendingRead || pendingRead.group)) {
+				if (!ctx.splitToolDetails && renderToolName === "read" && (!pendingRead || pendingRead.group)) {
 					const assistant = readToolCallAssistants.get(message.toolCallId);
 					if (ctx.viewSession.isStreaming)
 						ctx.eventController?.inheritReadToolAssistant(message.toolCallId, undefined);
