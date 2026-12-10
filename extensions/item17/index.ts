@@ -50,16 +50,42 @@ const names = new Map(
 const badConfig = "Item 17: configure site.json in the trusted extension directory. Tool calls are blocked.";
 
 // The gate answers a parked call with HTTP 423 "<row>: <tier> required; <origin>/r/<request id>".
-const parkedRe = /([A-Za-z0-9_.:\/-]{1,120}): (window|touch) required; (https:\/\/[^\s"'<>]{1,200}\/r\/q\d{14}-[0-9a-f]{8})/;
+const parkedRe = /([A-Za-z0-9_.:-]{1,120}): (window|touch) required; (\S{1,240})\/r\/(q\d{14}-[0-9a-f]{8})(?![0-9A-Za-z_/-])/;
 
-/** Plain words for a tool result the gate parked, or undefined. Only links on the configured origin count. */
-export function parkedNote(text: string, origin: string): string | undefined {
+/**
+ * Plain words for a tool result the gate parked, or undefined. The link must sit on the configured origin and the
+ * request must be one the touch service lists as waiting, so tool output cannot invent an approval to chase. The
+ * note rebuilds the link from the origin and the id instead of echoing the text.
+ */
+export function parkedNote(text: string, origin: string, waiting: ReadonlySet<string>): string | undefined {
 	const m = parkedRe.exec(text);
 	if (!m) return;
-	const [, row, tier, link] = m;
-	if (!link.startsWith(`${origin}/r/`)) return;
+	const [, row, tier, prefix, id] = m;
+	if (prefix !== origin || !waiting.has(id)) return;
+	const link = `${origin}/r/${id}`;
 	const how = tier === "window" ? "open the approval window" : "approve this one request (one touch)";
 	return `Item 17: this call is waiting for approval (${row}, ${tier}). The operator needs to ${how} at ${link}, then the call can be run again. Do not retry another way.`;
+}
+
+/**
+ * The files the guard must see for one call. A Read list executes every member while its approval key names one, so
+ * every member is checked; a URL-addressed write (conflict://, including the bulk form) can change files the guard
+ * never sees, so it is refused.
+ */
+export function guardTargets(
+	name: string,
+	input: Record<string, unknown>,
+	approvalTargets: (() => readonly string[] | undefined) | undefined,
+): { paths: string[] } | { block: string } {
+	const write = name === "Edit" || name === "Write";
+	if (!write && name !== "Read") return { paths: [] };
+	const raw = typeof input.path === "string" ? input.path : undefined;
+	if (write && raw?.includes("://"))
+		return { block: "Item 17 cannot check which files a URL-addressed write changes; write the file by path." };
+	const targets = approvalTargets?.() ?? [];
+	if (write && !targets.length) return { block: "Item 17 could not identify the write targets." };
+	const members = name === "Read" && raw?.includes(";") ? raw.split(";").map(m => m.trim()).filter(Boolean) : [];
+	return { paths: [...new Set([...targets, ...members])] };
 }
 
 export default function item17(pi: ExtensionAPI) {
@@ -93,10 +119,13 @@ export default function item17(pi: ExtensionAPI) {
 		},
 	});
 	pi.on("tool_result", async event => {
+		// Only a failed MCP call can be a gate refusal; command and file output never is.
+		if (!event.isError || !event.toolName.startsWith("mcp__")) return;
 		const config = await site;
-		if (!config) return;
+		if (!config || !queue) return;
 		const text = event.content.map(c => (c.type === "text" ? c.text : "")).join("\n");
-		const note = parkedNote(text, config.approvalOrigin);
+		const waiting = new Set([...queue.waiting.map(w => w.id), ...(queue.request ? [queue.request] : [])]);
+		const note = parkedNote(text, config.approvalOrigin, waiting);
 		if (!note) return;
 		return { content: [...event.content, { type: "text", text: note }] };
 	});
@@ -111,10 +140,9 @@ export default function item17(pi: ExtensionAPI) {
 			const tool = pi.getAllTools().find(t => t.name === name);
 			if (tool?.mcpServerName && tool.mcpToolName) name = `mcp__${tool.mcpServerName}__${tool.mcpToolName}`;
 		}
-		const fileTool = name === "Edit" || name === "Write" || name === "Read";
-		const paths = fileTool ? event.getApprovalTargets?.() : undefined;
-		if ((name === "Edit" || name === "Write") && !paths?.length)
-			return { block: true, reason: "Item 17 could not identify the write targets." };
+		const plan = guardTargets(name, event.input as Record<string, unknown>, event.getApprovalTargets);
+		if ("block" in plan) return { block: true, reason: plan.block };
+		const paths = plan.paths;
 		const deadline = AbortSignal.timeout(5000);
 		try {
 			for (const file of paths?.length ? paths : [undefined]) {

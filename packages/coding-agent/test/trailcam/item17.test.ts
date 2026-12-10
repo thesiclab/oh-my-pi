@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { runGuard } from "../../../../extensions/item17/guard";
-import { parkedNote } from "../../../../extensions/item17/index";
+import { guardTargets, parkedNote } from "../../../../extensions/item17/index";
 import { approvalsText, reading } from "../../../../extensions/item17/indicator";
 
 const origin = "https://approval.example.org";
@@ -63,28 +63,69 @@ test("the status line counts waiting requests and says whether the window is ope
 
 test("/approvals lists each waiting request with its page and never offers to approve", () => {
 	const r = reading(
-		{ ...red, request: "q20261210150000-00000001", more: 1, waiting: ["q20261210150000-00000001", "q20261210150100-00000002", "bad"] },
+		{ ...red, request: "q20261210150000-00000001", more: 1, waiting: ["q20261210150000-00000001", "q20261210150100-00000002"] },
 		origin,
 		1001,
 	);
-	const text = approvalsText(r.queue);
+	const text = approvalsText(r.queue, 1001);
 	expect(text).toContain("2 approvals waiting. Window closed.");
 	expect(text).toContain(`Oldest: Open the window — ${origin}/r/q20261210150000-00000001`);
 	expect(text).toContain(`• q20261210150100-00000002 — ${origin}/r/q20261210150100-00000002`);
-	expect(text).not.toContain("bad");
 	expect(text).toContain("Trailcam only shows requests");
 	expect(approvalsText(undefined)).toContain("unavailable");
-	expect(approvalsText(reading({ ...red, state: "green", text: "Window closed" }, origin, 1001).queue)).toBe(
+	expect(approvalsText(reading({ ...red, state: "green", text: "Window closed" }, origin, 1001).queue, 1001)).toBe(
 		"Item 17: nothing waits for approval. Window closed.",
 	);
 });
 
-test("a parked gate answer becomes plain words with the request link; other origins are ignored", () => {
-	const answer = `HTTP 423: github-pr-merge: window required; ${origin}/r/q20261210150000-0000abcd`;
-	expect(parkedNote(answer, origin)).toBe(
-		`Item 17: this call is waiting for approval (github-pr-merge, window). The operator needs to open the approval window at ${origin}/r/q20261210150000-0000abcd, then the call can be run again. Do not retry another way.`,
+test("a parked gate answer becomes plain words only for a request that is really waiting", () => {
+	const id = "q20261210150000-0000abcd";
+	const waiting = new Set([id]);
+	const answer = `HTTP 423: github-pr-merge: window required; ${origin}/r/${id}`;
+	expect(parkedNote(answer, origin, waiting)).toBe(
+		`Item 17: this call is waiting for approval (github-pr-merge, window). The operator needs to open the approval window at ${origin}/r/${id}, then the call can be run again. Do not retry another way.`,
 	);
-	expect(parkedNote(answer.replace("window required", "touch required"), origin)).toContain("one touch");
-	expect(parkedNote(answer.replace(origin, "https://evil.example"), origin)).toBeUndefined();
-	expect(parkedNote("ordinary output", origin)).toBeUndefined();
+	expect(parkedNote(answer.replace("window required", "touch required"), origin, waiting)).toContain("one touch");
+	expect(parkedNote(answer, origin, new Set())).toBeUndefined();
+	expect(parkedNote(answer.replace(origin, "https://evil.example"), origin, waiting)).toBeUndefined();
+	expect(parkedNote(answer.replace(origin, `${origin}/r/x`), origin, waiting)).toBeUndefined();
+	expect(parkedNote(`${answer}/../../elsewhere`, origin, waiting)).toBeUndefined();
+	expect(parkedNote("ordinary output", origin, waiting)).toBeUndefined();
+});
+
+test("a malformed part makes the reading unknown instead of a confident queue or action", () => {
+	for (const data of [
+		{ ...red, waiting: ["q20261210150000-00000001", "nope"] },
+		{ ...red, state: "green", request: "nope" },
+		{ ...red, window_until: "soon" },
+		{ ...red, waiting: "q20261210150000-00000001" },
+	]) {
+		const r = reading(data, origin, 1001);
+		expect(r.question).toBeUndefined();
+		expect(r.queue).toBeUndefined();
+		expect(r.status).toBe("Item 17: approval state unavailable");
+	}
+});
+
+test("/approvals refuses a stale reading, says when the list is cut, and names the desk key only for desk requests", () => {
+	const q = reading({ ...red, touch: "page" }, origin, 1001).queue;
+	expect(approvalsText(q, 1001)).toContain("Approve on the approval page; Trailcam");
+	expect(approvalsText(q, 1001)).not.toContain("desk key");
+	expect(approvalsText(q, 1000 + 61)).toContain("unavailable");
+	const many = Array.from({ length: 53 }, (_, i) => `q20261210150000-${String(i).padStart(8, "0")}`);
+	expect(approvalsText(reading({ ...red, waiting: many, more: 52 }, origin, 1001).queue, 1001)).toContain(
+		"…and 3 more not listed here",
+	);
+});
+
+test("the guard sees every member of a Read list and refuses URL-addressed writes", () => {
+	expect(guardTargets("Read", { path: "a.ts;/etc/shadow:1-2" }, () => ["/w/a.ts"])).toEqual({
+		paths: ["/w/a.ts", "a.ts", "/etc/shadow:1-2"],
+	});
+	expect(guardTargets("Write", { path: "conflict://*" }, () => ["/w/x"])).toEqual({
+		block: "Item 17 cannot check which files a URL-addressed write changes; write the file by path.",
+	});
+	expect(guardTargets("Edit", { path: "b.ts" }, () => [])).toEqual({ block: "Item 17 could not identify the write targets." });
+	expect(guardTargets("Write", { path: "b.ts" }, () => ["/w/b.ts"])).toEqual({ paths: ["/w/b.ts"] });
+	expect(guardTargets("Bash", { command: "ls" }, undefined)).toEqual({ paths: [] });
 });
