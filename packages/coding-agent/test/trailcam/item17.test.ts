@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { runGuard } from "../../../../extensions/item17/guard";
-import { reading } from "../../../../extensions/item17/indicator";
+import { parkedNote } from "../../../../extensions/item17/index";
+import { approvalsText, reading } from "../../../../extensions/item17/indicator";
 
 const origin = "https://approval.example.org";
 const red = {
@@ -48,4 +49,42 @@ test("a denied hook or a broken guard blocks instead of running the tool or leak
 			/^Item 17 guard unavailable/,
 		);
 	}
+});
+
+test("the status line counts waiting requests and says whether the window is open", () => {
+	const r = reading({ ...red, more: 2, window_until: 5000 }, origin, 1001);
+	expect(r.status).toMatch(/^Item 17: ⏳ 3 approvals waiting · window open until \d\d:\d\d · Open the window$/);
+	expect(reading(red, origin, 1001).status).toBe("Item 17: ⏳ 1 approval waiting · window closed · Open the window");
+	const green = reading({ ...red, state: "green", text: "Window open until 17:02", window_until: 5000 }, origin, 1001);
+	expect(green.status).toBe("Item 17: Window open until 17:02");
+	expect(green.queue?.count).toBe(0);
+	expect(green.question).toBeUndefined();
+});
+
+test("/approvals lists each waiting request with its page and never offers to approve", () => {
+	const r = reading(
+		{ ...red, request: "q20261210150000-00000001", more: 1, waiting: ["q20261210150000-00000001", "q20261210150100-00000002", "bad"] },
+		origin,
+		1001,
+	);
+	const text = approvalsText(r.queue);
+	expect(text).toContain("2 approvals waiting. Window closed.");
+	expect(text).toContain(`Oldest: Open the window — ${origin}/r/q20261210150000-00000001`);
+	expect(text).toContain(`• q20261210150100-00000002 — ${origin}/r/q20261210150100-00000002`);
+	expect(text).not.toContain("bad");
+	expect(text).toContain("Trailcam only shows requests");
+	expect(approvalsText(undefined)).toContain("unavailable");
+	expect(approvalsText(reading({ ...red, state: "green", text: "Window closed" }, origin, 1001).queue)).toBe(
+		"Item 17: nothing waits for approval. Window closed.",
+	);
+});
+
+test("a parked gate answer becomes plain words with the request link; other origins are ignored", () => {
+	const answer = `HTTP 423: github-pr-merge: window required; ${origin}/r/q20261210150000-0000abcd`;
+	expect(parkedNote(answer, origin)).toBe(
+		`Item 17: this call is waiting for approval (github-pr-merge, window). The operator needs to open the approval window at ${origin}/r/q20261210150000-0000abcd, then the call can be run again. Do not retry another way.`,
+	);
+	expect(parkedNote(answer.replace("window required", "touch required"), origin)).toContain("one touch");
+	expect(parkedNote(answer.replace(origin, "https://evil.example"), origin)).toBeUndefined();
+	expect(parkedNote("ordinary output", origin)).toBeUndefined();
 });

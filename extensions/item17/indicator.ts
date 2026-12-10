@@ -4,6 +4,21 @@ import type { ExtensionUIContext } from "@oh-my-pi/pi-coding-agent";
 interface Reading {
 	status: string;
 	question?: { key: string; title: string; page: string };
+	/** Fresh readings only: what /approvals lists. */
+	queue?: Queue;
+}
+
+export interface Queue {
+	/** Requests waiting on the operator (the oldest plus `more`); 0 when green. */
+	count: number;
+	/** Text of the oldest request, or the window state when nothing waits. */
+	text: string;
+	/** Approval page for the oldest request (the home page for a folded window). */
+	page?: string;
+	/** Request ids the touch service lists, each with its own page. */
+	waiting: { id: string; page: string }[];
+	/** Epoch seconds the window closes, when it is open. */
+	windowUntil?: number;
 }
 
 const quiet = { status: "Item 17: approval state unavailable" };
@@ -16,15 +31,47 @@ export function reading(data: unknown, origin: string, now: number): Reading {
 		return quiet;
 	if (typeof d.text !== "string" || !d.text || d.text.length > 240 || /\p{C}|\p{Zl}|\p{Zp}/u.test(d.text))
 		return quiet;
-	if (d.state === "green") return { status: `Item 17: ${d.text}` };
+	const windowUntil =
+		typeof d.window_until === "number" && Number.isSafeInteger(d.window_until) && d.window_until > now
+			? d.window_until
+			: undefined;
+	const waiting = Array.isArray(d.waiting)
+		? d.waiting
+				.filter((id): id is string => typeof id === "string" && requestId.test(id))
+				.slice(0, 50)
+				.map(id => ({ id, page: `${origin}/r/${id}` }))
+		: [];
+	if (d.state === "green") return { status: `Item 17: ${d.text}`, queue: { count: 0, text: d.text, waiting, windowUntil } };
 	if (d.state !== "red" || (d.touch !== "desk" && d.touch !== "page")) return quiet;
 	if (d.request !== null && (typeof d.request !== "string" || !requestId.test(d.request))) return quiet;
+	const more = typeof d.more === "number" && Number.isSafeInteger(d.more) && d.more > 0 ? Math.min(d.more, 999) : 0;
+	const count = 1 + more;
 	const page = d.request === null ? `${origin}/` : `${origin}/r/${d.request}`;
 	const title = `${d.text} — ${d.touch === "desk" ? "touch the desk key or review on the approval page" : "review on the approval page"}`;
+	const window = windowUntil ? `window open until ${clock(windowUntil)}` : "window closed";
 	return {
-		status: `Item 17: ${title}`,
+		status: `Item 17: ⏳ ${count} approval${count === 1 ? "" : "s"} waiting · ${window} · ${d.text}`,
 		question: { key: JSON.stringify([d.request, d.since, d.text, d.touch, d.waiting]), title, page },
+		queue: { count, text: d.text, page, waiting, windowUntil },
 	};
+}
+
+/** Local HH:MM, as the operator's own clock shows it. */
+export function clock(epochSeconds: number): string {
+	const t = new Date(epochSeconds * 1000);
+	return `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`;
+}
+
+/** The /approvals text: every waiting request with its page, and the window state. */
+export function approvalsText(queue: Queue | undefined): string {
+	if (!queue) return "Item 17: approval state unavailable (no fresh reading from the touch service).";
+	const window = queue.windowUntil ? `Window open until ${clock(queue.windowUntil)}.` : "Window closed.";
+	if (queue.count === 0) return `Item 17: nothing waits for approval. ${window}`;
+	const lines = [`Item 17: ${queue.count} approval${queue.count === 1 ? "" : "s"} waiting. ${window}`];
+	lines.push(`Oldest: ${queue.text}${queue.page ? ` — ${queue.page}` : ""}`);
+	for (const w of queue.waiting) if (w.page !== queue.page) lines.push(`• ${w.id} — ${w.page}`);
+	lines.push("Approve on the page or with the desk key; Trailcam only shows requests.");
+	return lines.join("\n");
 }
 
 // Keep observing while the dialog is up. Never leave an actionable prompt for a request
@@ -34,6 +81,7 @@ export function monitor(
 	origin: string,
 	ui: ExtensionUIContext,
 	open: (url: string) => Promise<void>,
+	onQueue?: (queue: Queue | undefined) => void,
 ): () => void {
 	let stopped = false;
 	let timer: NodeJS.Timeout | undefined;
@@ -50,6 +98,7 @@ export function monitor(
 			/* Missing, unreadable and malformed are unknown, never an open window. */
 		}
 		if (stopped) return;
+		onQueue?.(next.queue);
 		if (next.status !== status) ui.setStatus("item17", (status = next.status));
 		const q = next.question;
 		if (q?.key !== previous) {
@@ -77,6 +126,7 @@ export function monitor(
 		stopped = true;
 		clearTimeout(timer);
 		dialog?.abort();
+		onQueue?.(undefined);
 		ui.setStatus("item17", undefined);
 	};
 }

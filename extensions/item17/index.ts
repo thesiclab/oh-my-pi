@@ -2,7 +2,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { runGuard } from "./guard";
-import { monitor } from "./indicator";
+import { approvalsText, monitor, type Queue } from "./indicator";
 
 interface Site {
 	indicator: string;
@@ -49,9 +49,23 @@ const names = new Map(
 );
 const badConfig = "Item 17: configure site.json in the trusted extension directory. Tool calls are blocked.";
 
+// The gate answers a parked call with HTTP 423 "<row>: <tier> required; <origin>/r/<request id>".
+const parkedRe = /([A-Za-z0-9_.:\/-]{1,120}): (window|touch) required; (https:\/\/[^\s"'<>]{1,200}\/r\/q\d{14}-[0-9a-f]{8})/;
+
+/** Plain words for a tool result the gate parked, or undefined. Only links on the configured origin count. */
+export function parkedNote(text: string, origin: string): string | undefined {
+	const m = parkedRe.exec(text);
+	if (!m) return;
+	const [, row, tier, link] = m;
+	if (!link.startsWith(`${origin}/r/`)) return;
+	const how = tier === "window" ? "open the approval window" : "approve this one request (one touch)";
+	return `Item 17: this call is waiting for approval (${row}, ${tier}). The operator needs to ${how} at ${link}, then the call can be run again. Do not retry another way.`;
+}
+
 export default function item17(pi: ExtensionAPI) {
 	const site = loadSite();
 	let stop: (() => void) | undefined;
+	let queue: Queue | undefined;
 	async function start(ctx: ExtensionContext) {
 		stop?.();
 		if (ctx.agent.kind !== "main" || ctx.mode !== "tui" || !ctx.hasUI) return;
@@ -68,8 +82,24 @@ export default function item17(pi: ExtensionAPI) {
 				stderr: "ignore",
 			});
 			if ((await launcher.exited) !== 0) throw new Error("Approval page did not open");
+		}, q => {
+			queue = q;
 		});
 	}
+	pi.registerCommand("approvals", {
+		description: "List Item 17 requests waiting for approval and the window state",
+		handler: async (_args, ctx) => {
+			ctx.ui.notify(approvalsText(queue), queue && queue.count > 0 ? "warning" : "info");
+		},
+	});
+	pi.on("tool_result", async event => {
+		const config = await site;
+		if (!config) return;
+		const text = event.content.map(c => (c.type === "text" ? c.text : "")).join("\n");
+		const note = parkedNote(text, config.approvalOrigin);
+		if (!note) return;
+		return { content: [...event.content, { type: "text", text: note }] };
+	});
 	pi.on("session_start", (_event, ctx) => start(ctx));
 	pi.on("session_switch", (_event, ctx) => start(ctx));
 	pi.on("session_shutdown", () => stop?.());
