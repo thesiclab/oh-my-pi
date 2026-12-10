@@ -31,6 +31,7 @@ export default async function trailcam(pi: ExtensionAPI): Promise<void> {
 		if (setting && !setting.isConfigured(settings)) setting.override(settings, value);
 	}
 
+	if (settings.workshopProfile) return; // The workshop frame draws its own masthead.
 	const showBanner = (_event: unknown, ctx: ExtensionContext) => {
 		if (!ctx.hasUI || ctx.mode !== "tui" || lookup("startup.quiet")?.get(settings)) return;
 		ctx.ui.setWidget("trailcam-banner", (_ui, theme) => ({
