@@ -37,4 +37,4 @@ jobs:
           TRAILCAM_FETCH_LICENSES: '1'
         run: bash scripts/trailcam/build-check.sh bun scripts/trailcam/pack.ts
       - name: Publish with npm trusted publishing
-        run: npm publish --provenance --access public "$TRAILCAM_TARBALL"
+        run: npm publish --provenance --access public "./$TRAILCAM_TARBALL"

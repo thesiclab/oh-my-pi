@@ -27,7 +27,7 @@ check.call('checkout and setup-node are pinned to full SHAs', steps.filter_map {
 check.call('public npm publishing uses provenance and no static credential',
   steps[0].fetch('with').fetch('persist-credentials') == false &&
     steps[1].fetch('with').fetch('registry-url') == 'https://registry.npmjs.org' &&
-    steps.last.fetch('run') == 'npm publish --provenance --access public "$TRAILCAM_TARBALL"' &&
+    steps.last.fetch('run') == 'npm publish --provenance --access public "./$TRAILCAM_TARBALL"' &&
     !workflow.to_s.match?(/\b(?:secrets\.|NPM_TOKEN\b|NODE_AUTH_TOKEN\b)/))
 
 tag_step = steps.find { |step| step['name'] == 'Check release tag' }
