@@ -84,31 +84,32 @@ export function bubbleMarkdown(
 		/** The terminal draws OSC 8 links: chips link to their files. */
 		hyperlinks?: boolean;
 	},
-): readonly string[] {
+): Block {
 	const padding = options.padding ?? 0;
 	const source = paintRichTextChips(theme, text, options.chips ?? [], options.hyperlinks === true, options.paintProse);
 	return renderMarkdownFrame(source, width, {
+		copyRows: true,
 		// A terminal-default text color reads as the theme's contrast fallback on the fill.
 		theme: withResolvedColor(theme, "userMessageText"),
 		paddingX: padding,
 		paddingY: padding,
 		textStyle: options.synthetic ? "dim" : "userMessageText",
-	}).rows;
+	});
 }
 
 /** The bubble's rows: Markdown with its padding, filled (chips linked on a terminal that draws links). */
-export function bubbleRows(cx: PaintContext, prompt: UiNode, width: number): string[] {
+export function bubbleRows(cx: PaintContext, prompt: UiNode, width: number): Block & { rows: string[] } {
 	const theme = cx.theme;
 	const term = termOf<PromptTerm>(prompt);
 	const text = propsOf<{ text: string }>(prompt).text ?? "";
-	const rows = bubbleMarkdown(theme, text, width, {
+	const { rows, copyRows } = bubbleMarkdown(theme, text, width, {
 		paintProse: glowKeywords(cx, text, term.keywords ?? [], term.chips ?? []),
 		chips: term.chips,
 		synthetic: term.synthetic,
 		padding: 1,
 		hyperlinks: cx.hyperlinks,
 	});
-	return rows.map(row => fillRow(theme, BG, row, width));
+	return { rows: rows.map(row => fillRow(theme, BG, row, width)), copyRows };
 }
 
 /**
@@ -156,9 +157,12 @@ function paintUser(node: UiNode, cx: PaintContext): Block {
 	const theme = cx.theme;
 	const prompt = node.children().find(child => child.kind === "md");
 	if (!prompt) return EMPTY_BLOCK;
-	const rows = bubbleRows(cx, prompt, cx.width);
+	const { rows, copyRows } = bubbleRows(cx, prompt, cx.width);
 	if (rows.length === 0) return EMPTY_BLOCK;
-	if (cx.height === 1) return { rows: [rows[firstContentRow(rows)]!] };
+	if (cx.height === 1) {
+		const at = firstContentRow(rows);
+		return { rows: [rows[at]!], copyRows: copyRows?.slice(at, at + 1) };
+	}
 	const term = termOf<UserTerm>(node);
 	if (term.steered || term.reaction !== undefined) {
 		const marker = term.steered ? theme.fg("accent", "*") : "";
@@ -174,6 +178,7 @@ function paintUser(node: UiNode, cx: PaintContext): Block {
 	return term.zones
 		? {
 				rows,
+				copyRows,
 				historyMark: {
 					key: term.zoneKey ?? node,
 					row: firstContentRow(rows),
@@ -181,7 +186,7 @@ function paintUser(node: UiNode, cx: PaintContext): Block {
 					after: ZONE_CLOSE,
 				},
 			}
-		: { rows };
+		: { rows, copyRows };
 }
 
 /**
@@ -195,8 +200,9 @@ function paintSynthetic(node: UiNode, cx: PaintContext): Block {
 	const summary = `${styledText(theme, props.head)}${theme.symbols.symbol("sep.dot")}${expandKeyLabel(theme)}`;
 	const rows = [` ${theme.fg("dim", truncate(stripEscapes(summary), Math.max(10, cx.width - 1)))}`];
 	const prompt = node.children().find(child => child.kind === "md");
-	if (prompt && !props.collapsed) rows.push(...bubbleRows(cx, prompt, cx.width));
-	return { rows };
+	if (!prompt || props.collapsed) return { rows };
+	const block = bubbleRows(cx, prompt, cx.width);
+	return { rows: [...rows, ...block.rows], copyRows: block.copyRows && [undefined, ...block.copyRows] };
 }
 
 defineRolePainter("card", "omp.user", paintUser);

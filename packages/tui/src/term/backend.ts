@@ -1627,7 +1627,7 @@ export class TermBackend {
 			wheelLines: options.wheelLines ?? (() => 0),
 			copyOnSelect: options.copyOnSelect ?? (() => true),
 			copy: options.copySelection,
-			copyFrames: node => this.#paint(node, this.#window!.width).copyFrames,
+			block: node => this.#paint(node, this.#window!.width),
 		}));
 	}
 

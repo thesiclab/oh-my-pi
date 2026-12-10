@@ -97,6 +97,12 @@ Dictation started with this button stays in the draft, regardless of `stt.submit
 
 For live English transcription, select **Nemotron 0.6B (live streaming, English)** in `omp setup speech`, or set `modelRoles.dictation` to `local/nemotron-streaming-en-0.6b`. Words appear in the draft while you speak. The first recording waits for the model to load before opening the microphone; start speaking when the button says **Recording · Stop**. Later recordings reuse the loaded model. See [local speech models](local-models.md#speech-to-text) for download and language details.
 
+## Copy a wrapped transcript command
+
+In fullscreen mode with `tui.fullscreenMouse` on, drag over the command without holding Shift. Release to copy, or press `Alt+C` if automatic copying is off. Inside tmux, mouse reporting must reach the app. Trailcam copies the selected text across visual wraps without adding newlines, and keeps real newlines inside code blocks. The tool pane and speaker frame are not part of the command. If the pane width changes, make a new selection at the new width.
+
+Ghostty's native selection (for example, Shift+drag), tmux copy-mode, and inline terminal scrollback select terminal cells instead. Trailcam does not receive those selections and cannot remove their visual line breaks or pane borders.
+
 ## Recover a cleared prompt
 
 Press `Ctrl+C` to clear an unsent composer draft, then `Up` to recall it. Older drafts and submitted prompts share the existing Up/Down navigation. Recalled drafts remain editable and are never sent until you submit them.

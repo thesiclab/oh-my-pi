@@ -2,6 +2,7 @@
 import type { JSXNode } from "@oh-my-pi/pi-tui";
 import { defineRolePainter, EMPTY_BLOCK } from "@oh-my-pi/pi-tui/term/paint";
 import { offsetBlock } from "@oh-my-pi/pi-tui/term/painters/layout";
+import { type CopyRow, placeCopyRows } from "@oh-my-pi/pi-tui/text/copy-rows";
 import { padTo, truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
 
 /** A decoration around the existing rendered message, never around its source or clipboard text. */
@@ -30,9 +31,12 @@ for (const [speaker, label] of [
 			...block.rows.map(row => `│${padTo(row, inner)}│`),
 			`╰${"─".repeat(inner)}╯`,
 		];
+		const copyRows: (CopyRow | undefined)[] | undefined = block.copyRows && [];
+		if (block.copyRows && copyRows) placeCopyRows(copyRows, block.copyRows, 1, 1);
 		return {
 			...block,
 			rows,
+			copyRows,
 			copyFrames: [{ top: 0, height: rows.length, inset: 1 }],
 			...offsetBlock(block, 1, 1),
 			...(block.historyMark ? { historyMark: { ...block.historyMark, row: block.historyMark.row + 1 } } : {}),

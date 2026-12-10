@@ -28,7 +28,7 @@ interface PointerHost {
 	now(): number;
 	wheelLines(): number;
 	copyOnSelect(): boolean;
-	copyFrames(node: UiNode): Block["copyFrames"];
+	block(node: UiNode): Block;
 	copy?: (text: string) => void;
 }
 
@@ -215,28 +215,41 @@ export class TranscriptPointer {
 		const doc = this.host.document();
 		const bounds = this.#bounds(doc);
 		if (!bounds) return false;
-		const lines: string[] = [];
+		const chunks: string[] = [];
+		let node: UiNode | undefined;
+		let block: Block;
 		for (let row = bounds.first; row <= bounds.last; row++) {
 			const entry = doc.at(row)!;
 			const bodyRow = row - entry.top - entry.lead;
-			const frame = this.host
-				.copyFrames(entry.node)
-				?.find(frame => bodyRow >= frame.top && bodyRow < frame.top + frame.height);
+			if (entry.node !== node) {
+				node = entry.node;
+				block = this.host.block(node);
+			}
+			const frame = block!.copyFrames?.find(frame => bodyRow >= frame.top && bodyRow < frame.top + frame.height);
 			const inset = frame?.inset ?? 0;
 			if (frame && (bodyRow < frame.top + inset || bodyRow >= frame.top + frame.height - inset)) continue;
-			const raw = doc.lines(entry.node)[bodyRow] ?? "";
-			if (!inset && row !== bounds.first && row !== bounds.last) {
-				lines.push(plainTranscriptText(raw).trimEnd());
+			const mapped = block!.copyRows?.[bodyRow];
+			if (chunks.length) chunks.push(mapped?.join ?? "\n");
+			const raw = mapped?.text ?? block!.rows[bodyRow] ?? "";
+			const first = row === bounds.first;
+			const last = row === bounds.last;
+			if ((!inset || mapped) && !first && !last) {
+				chunks.push(mapped ? raw : plainTranscriptText(raw).trimEnd());
 				continue;
 			}
 			const { text, cells } = transcriptLine(raw);
-			const start = Math.max(inset, row === bounds.first ? bounds.start : 0);
-			const end = Math.min(this.#view!.width - inset, row === bounds.last ? bounds.end : this.#view!.width);
+			const col = mapped?.col ?? 0;
+			const start = Math.max(mapped ? 0 : inset, (first ? bounds.start : 0) - col);
+			const end = Math.min(
+				this.#view!.width - (mapped ? col : inset),
+				(last ? bounds.end : this.#view!.width) - col,
+			);
 			const left = cells.find(cell => cell.col + cell.width > start)?.start ?? text.length;
 			const right = cells.findLast(cell => cell.col < end)?.end ?? 0;
-			lines.push(text.slice(left, right).trimEnd());
+			const slice = text.slice(left, right);
+			chunks.push(mapped ? slice : slice.trimEnd());
 		}
-		const text = lines.join("\n");
+		const text = chunks.join("");
 		if (!text) return false;
 		this.host.copy(text);
 		return true;

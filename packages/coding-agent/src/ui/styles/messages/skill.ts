@@ -1,6 +1,7 @@
 /** Skill invocations (`card` `omp.skill`): a callout box or an inline chip in the user bubble, the skill prompt when expanded. */
 import type { UiNode } from "@oh-my-pi/pi-tui";
 import { type Block, defineRolePainter, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
+import { type CopyRow, placeCopyRows } from "@oh-my-pi/pi-tui/text/copy-rows";
 import { wrap } from "@oh-my-pi/pi-tui/text/width";
 import type { RichTextTermChip } from "../../../atoms";
 import { fillRow, termOf } from "./fill";
@@ -35,24 +36,41 @@ function paintSkill(node: UiNode, cx: PaintContext): Block {
 		1,
 	);
 	const header = term.lines ? `${pill}  ${theme.fg("muted", term.lines)}` : pill;
-	const content: string[] = [...wrap(header, inner)];
-	if (term.leading && term.draft)
-		content.push("", ...bubbleMarkdown(theme, term.draft, inner, { chips: term.chips, hyperlinks: cx.hyperlinks }));
-	if (term.expanded && term.prompt) {
-		const rows = bubbleMarkdown(theme, term.prompt, inner, { chips: term.promptChips, hyperlinks: cx.hyperlinks });
-		content.push("", theme.fg("muted", "prompt"), "", ...rows);
+	const rows: string[] = [];
+	let copyRows: (CopyRow | undefined)[] | undefined;
+	const markdown = (text: string, chips: readonly RichTextTermChip[] | undefined, rail?: string): void => {
+		const block = bubbleMarkdown(theme, text, rail === undefined ? width : inner, {
+			chips,
+			hyperlinks: cx.hyperlinks,
+			padding: rail === undefined ? 1 : 0,
+		});
+		if (block.copyRows) placeCopyRows((copyRows ??= []), block.copyRows, rows.length, rail === undefined ? 0 : 2);
+		for (const row of block.rows)
+			rows.push(
+				rail === undefined ? fillRow(theme, BG, row, width) : rail + fillRow(theme, BG, ` ${row}`, boxWidth),
+			);
+	};
+	if (!term.leading && term.draft) markdown(term.draft, term.chips);
+	if (term.leading || term.expanded) {
+		const rail = theme.bg(BG, theme.fg("customMessageLabel", theme.symbols.symbol("skill.rail")));
+		const line = (text = ""): void => {
+			rows.push(rail + fillRow(theme, BG, text ? ` ${text}` : "", boxWidth));
+		};
+		line();
+		for (const title of wrap(header, inner)) line(title);
+		if (term.leading && term.draft) {
+			line();
+			markdown(term.draft, term.chips, rail);
+		}
+		if (term.expanded && term.prompt) {
+			line();
+			line(theme.fg("muted", "prompt"));
+			line();
+			markdown(term.prompt, term.promptChips, rail);
+		}
+		line();
 	}
-	const rail = theme.bg(BG, theme.fg("customMessageLabel", theme.symbols.symbol("skill.rail")));
-	const callout = ["", ...content, ""].map(row => rail + fillRow(theme, BG, row === "" ? "" : ` ${row}`, boxWidth));
-	if (term.leading) return { rows: callout };
-	const bubble = term.draft
-		? bubbleMarkdown(theme, term.draft, width, {
-				chips: term.chips,
-				padding: 1,
-				hyperlinks: cx.hyperlinks,
-			}).map(row => fillRow(theme, BG, row, width))
-		: [];
-	return { rows: term.expanded ? [...bubble, ...callout] : bubble };
+	return { rows, copyRows };
 }
 
 defineRolePainter("card", "omp.skill", paintSkill);
