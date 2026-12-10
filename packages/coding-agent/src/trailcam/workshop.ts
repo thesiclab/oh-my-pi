@@ -17,6 +17,7 @@ export function workshopValue(id: string, configured: unknown, merged: RawSettin
 		case "display.splitToolDetails":
 			return (merged.tui as { screen?: string } | undefined)?.screen !== "inline";
 		case "display.messageFrames":
+		case "hideThinkingBlock":
 			return true;
 		case "display.toolActivity":
 			return "concise";

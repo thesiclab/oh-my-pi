@@ -4,6 +4,7 @@ import { TempDir } from "@oh-my-pi/pi-utils";
 import { Settings } from "../../src/config/settings";
 import { resolveAgentModelSelection } from "../../src/config/model-resolver";
 import { cfgDisplayToolActivity, cfgTuiScreen } from "../../src/modes/settings";
+import { cfgHideThinkingBlock } from "../../src/session/settings";
 import { resolveApproval, resolveApprovalFromContext } from "../../src/tools/approval";
 import { workshopValue, WORKSHOP_WORKER } from "../../src/trailcam/workshop";
 
@@ -25,6 +26,8 @@ test("workshop preferences yield to explicit settings without persisting or gran
 	expect(workshop.getModelRole("default")).toBe("local/chat");
 	expect(cfgTuiScreen.get(workshop)).toBe("fullscreen");
 	expect(cfgDisplayToolActivity.get(workshop)).toBe("concise");
+	expect(cfgHideThinkingBlock.get(workshop)).toBe(true);
+	expect(cfgHideThinkingBlock.get(ordinary)).toBe(false);
 	const approval = resolveApprovalFromContext({ settings: workshop });
 	for (const [name, policy] of [
 		["bash", "deny"],
@@ -33,10 +36,14 @@ test("workshop preferences yield to explicit settings without persisting or gran
 	] as const) {
 		expect(resolveApproval({ name }, {}, approval.approvalMode, approval.userPolicies).policy).toBe(policy);
 	}
-	await Bun.write(config, `${content}tui:\n  screen: inline\ndisplay:\n  toolActivity: detailed\n`);
+	await Bun.write(
+		config,
+		`${content}tui:\n  screen: inline\ndisplay:\n  toolActivity: detailed\nhideThinkingBlock: false\n`,
+	);
 	await workshop.reloadFromDisk();
 	expect(cfgTuiScreen.get(workshop)).toBe("inline");
 	expect(cfgDisplayToolActivity.get(workshop)).toBe("detailed");
+	expect(cfgHideThinkingBlock.get(workshop)).toBe(false);
 	const override = workshop.overlay({ "tools.approvalMode": "always-ask", modelRoles: { task: "local/worker" } });
 	expect(worker(override)).toEqual(["local/worker"]);
 	expect(resolveApprovalFromContext({ settings: override }).approvalMode).toBe("always-ask");
