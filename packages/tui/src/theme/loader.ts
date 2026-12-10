@@ -6,15 +6,23 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { getCustomThemesDir } from "@oh-my-pi/pi-utils/dirs";
 import { isEnoent } from "@oh-my-pi/pi-utils/fs-error";
+import CAST_PLASTER from "./data/cast-plaster.json" with { type: "json" };
+import CAST_SILT from "./data/cast-silt.json" with { type: "json" };
 import DARK from "./data/dark.json" with { type: "json" };
 import DEFAULTS from "./data/defaults.json" with { type: "json" };
 import LIGHT from "./data/light.json" with { type: "json" };
+import LONGSTEP_DAY from "./data/longstep-day.json" with { type: "json" };
+import LONGSTEP_NIGHT from "./data/longstep-night.json" with { type: "json" };
 import { type ThemeJson, validateThemeJson } from "./schema";
 import { createTheme, type ResolvedTheme, type ThemeOptions } from "./theme";
 
 const BUILTIN_THEMES: Readonly<Record<string, ThemeJson>> = {
 	dark: DARK as ThemeJson,
 	light: LIGHT as ThemeJson,
+	"cast-plaster": CAST_PLASTER as ThemeJson,
+	"cast-silt": CAST_SILT as ThemeJson,
+	"longstep-day": LONGSTEP_DAY as ThemeJson,
+	"longstep-night": LONGSTEP_NIGHT as ThemeJson,
 	...(DEFAULTS as Record<string, ThemeJson>),
 };
 
