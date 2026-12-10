@@ -100,6 +100,7 @@ const TRANSCRIPT_SELECTION_KEYS: readonly (readonly [Keybinding, SelectionMotion
 /** How the frame starts. */
 export interface AppFrameOptions {
 	readonly version: string;
+	readonly workshop?: boolean;
 	/** Composer shape id (`composer.shape`). */
 	readonly shape: string;
 	/** `startup.quiet`: no welcome card. */
@@ -182,6 +183,7 @@ export class AppFrame {
 	readonly exitTranscript: Signal<boolean> = signal(true);
 	readonly fullscreenMouse: Signal<boolean> = signal(true);
 	readonly #shape: Signal<string>;
+	readonly #workshop: boolean;
 	readonly #quiet: Signal<boolean>;
 	/** Tip rolls, latched when the frame is built so the tip stays put for the session. */
 	readonly #rolls: { readonly nag: number; readonly tip: number };
@@ -192,6 +194,7 @@ export class AppFrame {
 
 	constructor(options: AppFrameOptions) {
 		this.#terminal = options.terminal;
+		this.#workshop = options.workshop === true;
 		this.#rolls = { nag: Math.random(), tip: Math.random() };
 		this.#shape = signal(options.shape);
 		this.#quiet = signal(options.quiet === true);
@@ -542,6 +545,15 @@ export class AppFrame {
 		// The card sits between blank rows, apart from the screen's top and from what follows.
 		this.welcomeBlock = this.shell.transcript.append(
 			() => {
+				if (this.#workshop) {
+					const mark = currentTheme().json.symbols?.overrides?.["icon.omp"];
+					return (
+						<col>
+							<spacer size="sm" />
+							<text spans={[{ t: mark ? `  ${mark}  Trailcam` : "  Trailcam", s: "accent strong" }, { t: "  The SiC Lab", s: "muted" }]} />
+						</col>
+					);
+				}
 				// The intro repaints the card on the terminal clock: it settles once the intro is over.
 				holdSettle(this.welcome.live);
 				return (
@@ -576,7 +588,7 @@ export class AppFrame {
 
 	/** Play the welcome intro: the logo's gradient sweep in a terminal; Tern animates its own mark. */
 	playWelcomeIntro(): void {
-		if (this.shell.native()) this.welcome.skipIntro();
+		if (this.#workshop || this.shell.native()) this.welcome.skipIntro();
 		else this.welcome.playIntro();
 	}
 
