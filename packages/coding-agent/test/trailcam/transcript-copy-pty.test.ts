@@ -78,7 +78,9 @@ test.skipIf(!tmux || process.platform === "win32")(
 				await until(() => {
 					const rows = screen();
 					return (
-						rows[0]?.indexOf("│Tool details") === Math.ceil(width / 2) && rows.some(row => row.includes("finish"))
+						rows[0]?.indexOf("│Tool details") === Math.ceil(width / 2) &&
+						rows.some(row => row.slice(Math.ceil(width / 2)).includes("Selection context")) &&
+						rows.some(row => row.includes("finish"))
 					);
 				}, `split transcript at ${width} columns`);
 				const rows = screen();

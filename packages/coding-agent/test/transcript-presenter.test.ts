@@ -438,6 +438,7 @@ describe("extension transcript presenters", () => {
 		cfgDisplaySplitToolDetails.set(mode.settings, true);
 		const command = `printf '%s\\\\n'   BEGIN ${"x".repeat(123)}  END`;
 		const body = `${command}\n\n\t  printf 'a\\\\b'  \\\n    finish`;
+		appendCall("read", "context", { path: "context.txt" }, "Selection context", 1);
 		appendReply(`\`\`\`sh\n${body}\n\`\`\``, 3);
 		await startRendered();
 		type Point = { x: number; y: number };
@@ -460,7 +461,9 @@ describe("extension transcript presenters", () => {
 			term.resize(width, 32);
 			await term.waitFor(
 				rows =>
-					rows[0]?.indexOf("│Tool details") === Math.ceil(width / 2) && rows.some(row => row.includes("finish")),
+					rows[0]?.indexOf("│Tool details") === Math.ceil(width / 2) &&
+					rows.some(row => row.slice(Math.ceil(width / 2)).includes("Selection context")) &&
+					rows.some(row => row.includes("finish")),
 			);
 			const first = point("printf '%s");
 			const last = point("END", true);
