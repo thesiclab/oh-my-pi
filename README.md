@@ -25,6 +25,14 @@ Run `./trailcam` to start a session. To work in another project, invoke the chec
 
 See the [fork documentation](docs/trailcam/) for Trailcam-specific behavior and the [Oh My Pi manual](https://github.com/can1357/oh-my-pi/blob/v19.4.10/README.md) for shared tools and commands. The upstream installers install Oh My Pi, not Trailcam.
 
+## Release channels
+
+- **`latest`** (`npm install --global trailcam`): releases a maintainer cuts and publishes by hand.
+- **`nightly`** (`npm install --global trailcam@nightly`): built automatically each night from `main` when it changed and CI passed.
+
+> [!WARNING]
+> Nightly builds merge new [Oh My Pi](https://github.com/can1357/oh-my-pi) releases automatically. No person reviews that upstream code before it ships. The only gates are an automated provenance check on the sync and CI's build and smoke test, which prove it builds and starts, not that it is safe or correct. Use `latest` unless you want upstream changes the day they land.
+
 ## In the workshop
 
 The lab is developing a [work shelf](https://github.com/thesiclab/trailcam/issues/40) to show tasks and background agents above the chat input. It is not on `main`. [Item 17](https://github.com/thesiclab/trailcam/issues/12), the lab’s credential and approval system, does not come with this checkout. Follow [Trailcam issues](https://github.com/thesiclab/trailcam/issues) for current work.
