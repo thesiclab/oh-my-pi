@@ -9,12 +9,12 @@ import { BUNDLE_RUNTIME_DEPENDENCIES } from "../../packages/coding-agent/scripts
 import { ESSENCE_PACKAGE, ESSENCE_VERSION } from "../../packages/coding-agent/src/trailcam/essence/setup";
 import { isSemver, TRAILCAM_VERSION } from "../../packages/coding-agent/src/trailcam/version";
 import { APP_NAME, APP_URL } from "../../packages/utils/src/dirs";
+import { bundleFiles, recordOrCheckBundle } from "./release-inputs";
 
 const root = path.resolve(import.meta.dir, "../..");
 const agent = path.join(root, "packages/coding-agent");
 const dist = path.join(agent, "dist/trailcam");
 const destination = path.join(root, "dist");
-const bundleFiles = /^(?:cli\.js|docs-index\.generated\.txt|CHANGELOG-[^/]+\.md|[^/]+\.node|[^/]+\.json-[^/]+\.zst)$/;
 const catalog: Readonly<Record<string, string>> = workspace.workspaces.catalog;
 
 async function pack(args: readonly string[]): Promise<void> {
@@ -29,6 +29,9 @@ async function pack(args: readonly string[]): Promise<void> {
 	if (!isSemver(version) || /[-+]/.test(version)) {
 		throw new Error("trailcam.version.json must contain a stable X.Y.Z version");
 	}
+	await $`bun scripts/trailcam/license-scan.ts --release ${process.env.TRAILCAM_FETCH_LICENSES === "1" ? ["--fetch"] : []}`.cwd(
+		root,
+	);
 	if (!args.includes("--from-dist")) {
 		if (args.includes("--skip-export-viewer")) {
 			const viewer = Bun.file(path.join(agent, "src/export/html/viewer.generated.json"));
@@ -38,6 +41,7 @@ async function pack(args: readonly string[]): Promise<void> {
 		}
 		await $`bun run gen:bundle --trailcam`.cwd(agent);
 	}
+	await recordOrCheckBundle(dist, "check");
 
 	const { description, keywords, license, author, contributors, engines, type } = upstream;
 	const dependencies = Object.fromEntries(
@@ -62,7 +66,15 @@ async function pack(args: readonly string[]): Promise<void> {
 		repository: { type: "git", url: `git+${APP_URL}.git` },
 		bugs: { url: `${APP_URL}/issues` },
 		bin: { [APP_NAME]: "dist/cli.js" },
-		files: ["dist/", "extensions/item17/", "NOTICE.md", "CLI-LICENSE", "NATIVES-LICENSE", "*THIRD-PARTY-NOTICES.txt"],
+		files: [
+			"dist/",
+			"extensions/item17/",
+			"NOTICE.md",
+			"CLI-LICENSE",
+			"NATIVES-LICENSE",
+			"THIRD-PARTY-NOTICES",
+			"*THIRD-PARTY-NOTICES.txt",
+		],
 		dependencies,
 		optionalDependencies: { [ESSENCE_PACKAGE]: ESSENCE_VERSION },
 	};
@@ -80,6 +92,7 @@ async function pack(args: readonly string[]): Promise<void> {
 		for (const [source, file] of [
 			["LICENSE", "LICENSE"],
 			["NOTICE.md", "NOTICE.md"],
+			["THIRD-PARTY-NOTICES", "THIRD-PARTY-NOTICES"],
 			["packages/coding-agent/LICENSE", "CLI-LICENSE"],
 			["packages/coding-agent/THIRD-PARTY-NOTICES.txt", "THIRD-PARTY-NOTICES.txt"],
 			["packages/natives/LICENSE", "NATIVES-LICENSE"],

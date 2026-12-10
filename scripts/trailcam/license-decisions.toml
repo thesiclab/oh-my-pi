@@ -1,0 +1,90 @@
+# Decisions are package-, source-, version- and declaration-specific. No global
+# allow-list expansion. Rust's existing uluru@3.1.0 exception is in deny.toml.
+[[decision]]
+ecosystem = "npm"
+source = "npm registry"
+name = "axe-core"
+version = "4.14.1"
+license = "MPL-2.0"
+reason = "Bundled unmodified as axe.min.js text in the browser accessibility audit. Copyright (c) 2015 - 2026 Deque Systems, Inc. Retain the MPL-2.0 and third-party notices. Source for this version: https://github.com/dequelabs/axe-core/tree/c3f48c6357ceafa6677492091adbf89a72cad527 (v4.14.1)."
+
+# These decisions apply ONLY while the code is absent from the Trailcam npm
+# tarball. The packer verifies the actual CLI, embedded dashboard and relay
+# build inputs. It never treats an exclusion as permission to bundle a package.
+[[excluded]]
+ecosystem = "npm"
+source = "npm registry"
+license = "GPL-3.0-only"
+packages = ["kitty-vt-wasm@0.2.0"]
+reason = "Not distributed. Used by terminal tests and .omp/tools; no release bundle input or Wasm sidecar."
+
+[[excluded]]
+ecosystem = "npm"
+source = "npm registry"
+license = "MPL-2.0"
+packages = [
+  "lightningcss@1.32.0", "lightningcss@1.33.0",
+  "lightningcss-android-arm64@1.32.0", "lightningcss-android-arm64@1.33.0",
+  "lightningcss-darwin-arm64@1.32.0", "lightningcss-darwin-arm64@1.33.0",
+  "lightningcss-darwin-x64@1.32.0", "lightningcss-darwin-x64@1.33.0",
+  "lightningcss-freebsd-x64@1.32.0", "lightningcss-freebsd-x64@1.33.0",
+  "lightningcss-linux-arm-gnueabihf@1.32.0", "lightningcss-linux-arm-gnueabihf@1.33.0",
+  "lightningcss-linux-arm64-gnu@1.32.0", "lightningcss-linux-arm64-gnu@1.33.0",
+  "lightningcss-linux-arm64-musl@1.32.0", "lightningcss-linux-arm64-musl@1.33.0",
+  "lightningcss-linux-x64-gnu@1.32.0", "lightningcss-linux-x64-gnu@1.33.0",
+  "lightningcss-linux-x64-musl@1.32.0", "lightningcss-linux-x64-musl@1.33.0",
+  "lightningcss-win32-arm64-msvc@1.32.0", "lightningcss-win32-arm64-msvc@1.33.0",
+  "lightningcss-win32-x64-msvc@1.32.0", "lightningcss-win32-x64-msvc@1.33.0",
+]
+reason = "Not distributed. CSS tooling in the site and workspace lockfiles; neither the JavaScript package nor its platform binaries contribute to the release payload."
+
+[[excluded]]
+ecosystem = "npm"
+source = "npm registry"
+license = "LGPL-3.0-or-later"
+packages = [
+  "@img/sharp-libvips-darwin-arm64@1.2.4", "@img/sharp-libvips-darwin-x64@1.2.4",
+  "@img/sharp-libvips-linux-arm@1.2.4", "@img/sharp-libvips-linux-arm64@1.2.4",
+  "@img/sharp-libvips-linux-ppc64@1.2.4", "@img/sharp-libvips-linux-riscv64@1.2.4",
+  "@img/sharp-libvips-linux-s390x@1.2.4", "@img/sharp-libvips-linux-x64@1.2.4",
+  "@img/sharp-libvips-linuxmusl-arm64@1.2.4", "@img/sharp-libvips-linuxmusl-x64@1.2.4",
+]
+reason = "Not distributed. Site-only optional sharp libraries; no libvips input or binary in the CLI tarball."
+
+[[excluded]]
+ecosystem = "npm"
+source = "npm registry"
+license = "Apache-2.0 AND LGPL-3.0-or-later"
+packages = ["@img/sharp-win32-arm64@0.34.5", "@img/sharp-win32-ia32@0.34.5", "@img/sharp-win32-x64@0.34.5"]
+reason = "Not distributed. Optional Windows bindings occur only in site/bun.lock, not in the release bundle or sidecars."
+
+[[excluded]]
+ecosystem = "npm"
+source = "npm registry"
+license = "Apache-2.0 AND LGPL-3.0-or-later AND MIT"
+packages = ["@img/sharp-wasm32@0.34.5"]
+reason = "Not distributed. Optional site dependency; the CLI tarball contains no sharp Wasm module."
+
+[[excluded]]
+ecosystem = "npm"
+source = "npm registry"
+license = "BlueOak-1.0.0"
+packages = [
+  "@isaacs/nonrecursive-glob-match@1.1.0", "chownr@3.0.0", "glob@14.0.7", "lru-cache@11.5.4",
+  "minimatch@10.2.6", "minimatch@11.0.10", "minipass@7.1.3", "path-scurry@3.0.3", "tar@7.5.22", "tar@7.5.24", "yallist@5.0.0",
+]
+reason = "Not distributed in the Trailcam tarball. These tooling, metaharness and optional-runtime dependencies contribute no bytes to the CLI, dashboard or relay bundle."
+
+[[excluded]]
+ecosystem = "npm"
+source = "npm registry"
+license = "PSF-2.0"
+packages = ["argparse@3.0.4"]
+reason = "Not distributed. js-yaml uses argparse in the native build CLI; it contributes no bytes to the release payload."
+
+[[excluded]]
+ecosystem = "npm"
+source = "npm registry"
+license = "CC-BY-4.0"
+packages = ["caniuse-lite@1.0.30001810"]
+reason = "Not distributed. Browserslist uses this data through Babel in the robomp-web development toolchain; the dataset is absent from the CLI and embedded clients."
