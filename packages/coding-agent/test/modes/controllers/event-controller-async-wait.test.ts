@@ -39,15 +39,17 @@ beforeEach(() => {
 const yieldedPause = () => agentPause(true, [assistantMessage()]);
 
 /** Stub session paused on outside work; `cancel(id)` drops one job without a wake, `end()` closes the run. */
-function makeAwaitingContext(jobIds: string[], agentIds: string[] = []) {
+function makeAwaitingContext(jobIds: string[], agentIds: string[] = [], splitToolDetails = false, manager?: AsyncJobManager) {
 	const jobs = [...jobIds];
 	let runActive = true;
 	let streaming = false;
 	const abort = vi.fn(async (_options?: { reason?: string }) => {});
 	const events = sessionEvents();
 	const ctx = createInteractiveModeContext({
+		splitToolDetails,
 		sessionManager: { getSessionName: () => "test-session" },
 		session: {
+			asyncJobManager: manager,
 			subscribe: events.subscribe,
 			requests: new RequestMonitor(),
 			get isRunActive() {
@@ -120,6 +122,26 @@ describe("EventController — run paused on outside work", () => {
 		await emit(AGENT_START);
 		expect(setWorkingMessage).toHaveBeenLastCalledWith();
 		expect(controller.isAwaitingAsyncWork()).toBe(false);
+	});
+
+	it("removes only waits represented on the shelf, including the task job that owns an agent", async () => {
+		const manager = new AsyncJobManager({});
+		const gate = Promise.withResolvers<string>();
+		try {
+			const agentJob = manager.register("task", "review", () => gate.promise, { agentId: "Scout" });
+			const { ctx, controller, rowLabel, cancel } = makeAwaitingContext([agentJob, "package"], ["Scout"], true, manager);
+			ctx.hud.subagents.entries.set([{ id: "Scout" }]);
+			await controller.handleEvent(yieldedPause());
+			expect(rowLabel()).toBe("Waiting for background job package");
+			cancel("package");
+			expect(rowLabel()).toBe("Waiting");
+			ctx.hud.subagents.entries.set([]);
+			expect(rowLabel()).toContain("agent Scout");
+		} finally {
+			gate.resolve("done");
+			await manager.waitForAll();
+			await manager.dispose();
+		}
 	});
 
 	it("drops a job cancelled without a wake from the row on the next tick", async () => {

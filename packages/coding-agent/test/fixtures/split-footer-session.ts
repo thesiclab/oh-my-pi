@@ -12,6 +12,9 @@ import { SessionManager } from "../../src/session/session-manager";
 import { watchCredentialBadge } from "../../src/ui/status/credential-badge";
 import { fixtureBadgeIO } from "./badge-io";
 import { initTheme } from "../../src/ui/theme/service";
+import { EventBus } from "../../src/utils/event-bus";
+import { TASK_SUBAGENT_LIFECYCLE_CHANNEL } from "../../src/task/session-observer-registry";
+import { AgentRegistry } from "../../src/registry/agent-registry";
 
 const dir = process.cwd();
 if (!process.stdin.isTTY || !process.stdout.isTTY || !process.send) throw new Error("Expected a test PTY and IPC");
@@ -28,18 +31,27 @@ const frame = new AppFrame({
 	version: "test", shape: "box", quiet: true,
 	terminal: { native: false, watchCredentials: observe => watchCredentialBadge(observe, fixtureBadgeIO(join(dir, "badge.sock"))) },
 });
-const mode = new InteractiveMode(session, "test", () => {}, undefined, undefined, undefined, frame);
+const bus = new EventBus();
+const mode = new InteractiveMode(session, "test", () => {}, undefined, undefined, bus, frame);
 await mode.init({ suppressWelcomeIntro: true });
 mode.setHookStatus("fixture", "Hook status");
 void mode.getUserInput();
-for (let i = 0; i < 35; i++) {
-	const id = String(i);
-	const call = mode.presentToolCall({ id, name: "read", args: { path: `sample-${i}`, i: `Chat ${i}` }, cwd: dir, tool: undefined });
-	call.setExecutionStarted(id);
-	call.updateResult({ content: [{ type: "text", text: `Result ${i}` }] }, false, id);
+function populateTranscript() {
+	for (let i = 0; i < 35; i++) {
+		const id = String(i);
+		const call = mode.presentToolCall({ id, name: "read", args: { path: `sample-${i}`, i: `Chat ${i}` }, cwd: dir, tool: undefined });
+		call.setExecutionStarted(id);
+		call.updateResult({ content: [{ type: "text", text: `Result ${i}` }] }, false, id);
+	}
 }
 process.on("message", async command => {
 	switch (command) {
+		case "calls": populateTranscript(); break;
+		case "roster":
+			AgentRegistry.global().register({ id: "Pine", displayName: "Long sample", kind: "sub", parentId: "Main", session: null, status: "running" });
+			break;
+		case "roster-done": AgentRegistry.global().markResultAccepted("Pine"); break;
+		case "forget": AgentRegistry.global().unregister("Pine"); break;
 		case "busy":
 			await mode.eventController.handleEvent({ type: "agent_start" });
 			break;
@@ -62,8 +74,29 @@ process.on("message", async command => {
 			break;
 		}
 		case "tasks":
-			mode.setTodos([{ name: "Tasks", tasks: Array.from({ length: 12 }, (_, i) => ({ content: `Checklist entry ${i}`, status: "pending" as const })) }]);
+			mode.setTodos([{ name: "Tasks", tasks: Array.from({ length: 12 }, (_, i) => ({
+				content: `Checklist entry ${i}${i === 0 ? " — verify the complete checklist extends across the center divider" : ""}`,
+				status: "pending" as const,
+			})) }]);
 			break;
+		case "pair":
+		case "partial":
+		case "finished":
+			mode.setTodos([{ name: "Tasks", tasks: [
+				{ content: "First item", status: command === "pair" ? "in_progress" : "completed" },
+				{ content: "Last item", status: command === "finished" ? "abandoned" : command === "pair" ? "pending" : "in_progress" },
+			] }]);
+			break;
+		case "agents":
+		case "failed":
+		case "aborted": {
+			const status = command === "agents" ? "started" : command;
+			const ids = command === "agents" ? ["Birch", "Cedar"] : [command === "failed" ? "Birch" : "Cedar"];
+			for (const id of ids) bus.emit(TASK_SUBAGENT_LIFECYCLE_CHANNEL, {
+				id, status, index: id === "Birch" ? 0 : 1, agent: "task", description: `Checking ${id} samples`,
+			});
+			break;
+		}
 		case "clear": mode.setTodos([]); break;
 		case "expand": mode.setTodoExpanded(true); break;
 		case "ask": {

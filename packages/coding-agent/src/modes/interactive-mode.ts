@@ -187,6 +187,7 @@ import { vocalizer } from "../tts/vocalizer";
 import type { StartupChangelogSelection } from "../utils/changelog";
 import { copyToClipboard, readTextFromClipboard } from "../utils/clipboard";
 import type { EventBus } from "../utils/event-bus";
+import { reportTextView } from "./controllers/command-views";
 import { getEditorCommand, openInEditor } from "../utils/external-editor";
 
 import { resumeCommand } from "../utils/resume-command";
@@ -2398,6 +2399,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.#dialogLifetime = new AbortController();
 
 		this.keybindings = logger.time("InteractiveMode.init:keybindings", () => KeybindingsManager.create());
+		this.hud.subagents.hubKey.set(actionKey("app.agents.hub", this.keybindings) || undefined);
 		// Before first paint, so hints the user already learned never flash on.
 		await logger.time("InteractiveMode.init:hintUsage", () => hintUsage.load());
 
@@ -2464,6 +2466,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		}
 		this.#observerRegistry.setMainSession(this.sessionManager.getSessionFile() ?? undefined);
 		this.syncRunningSubagentBadge();
+		if (this.splitToolDetails) this.#renderSubagentList();
 		this.#observerRegistry.onChange(() => this.#scheduleObserverUiSync());
 		// Resuming from `/pause` repaints so elapsed markers catch up immediately.
 		this.#eventBusUnsubscribers.push(
@@ -3683,7 +3686,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		if (any("spelling.autocomplete")) this.#wordCompletion.setMethod(cfgSpellingAutocomplete.get(this.settings));
 		if (anyPrefixed("tui.vim")) this.#applyVimModeSetting();
 		if (any("display.pinnedAgents")) this.applyPinnedAgentsSetting();
-		if (any("display.subagentLivePreview")) this.#renderSubagentList();
+		if (any("display.subagentLivePreview", "display.splitToolDetails")) this.#renderSubagentList();
 		const composerPrediction = this.#eventController.composerPrediction;
 		if (
 			(any("composer.predictions") && !next["composer.predictions"]) ||
@@ -4061,7 +4064,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			return keys === undefined ? ASK_COMPOSER_HINT : [{ t: keys, s: "dim" }];
 		}
 		return resolveComposerHint({
-			runningAgents: this.#runningSubagentCount,
+			runningAgents: this.#frame.splitDetails() && this.hud.subagents.entries().length ? 0 : this.#runningSubagentCount,
 			focusedOnAgent: this.focusedAgentId !== undefined,
 			conversationStarted: this.viewSession.messages.length > 0,
 			keybindings: this.keybindings,
@@ -4314,15 +4317,19 @@ export class InteractiveMode implements InteractiveModeContext {
 	#renderSubagentList(): void {
 		const hud = this.hud.subagents;
 		const mode = cfgDisplayPinnedAgents.get(settings);
-		const entries =
-			mode === "off"
-				? []
-				: subagentEntries(this.#observerRegistry.getSessions(), cfgTaskShowResolvedModelBadge.get(settings));
+		const shelf = this.splitToolDetails;
+		const sessions = mode === "off" && !shelf ? [] : this.#observerRegistry.getSessions();
+		const entries = subagentEntries(sessions, cfgTaskShowResolvedModelBadge.get(settings));
 		batch(() => {
+			if (shelf) {
+				const root = this.collabGuest ? undefined : this.sessionManager.getSessionFile();
+				const refs = getRunningSubagentBadgeRegistry(this.collabGuest, AgentRegistry.global()).list()
+					.filter(ref => ref.kind === "sub" && !this.#trayReviving.has(ref.id) && isSessionTreeRef(ref, root));
+				this.#frame.workShelf.updateRoster(sessions, entries, refs);
+			}
 			hud.entries.set(entries);
 			hud.expanded.set(this.#pinnedHudOverride ?? mode === "full");
 			hud.livePreview.set(cfgDisplaySubagentLivePreview.get(settings) && !agentPauseGate.paused);
-			hud.hubKey.set(actionKey("app.agents.hub", this.keybindings) || undefined);
 		});
 	}
 
@@ -7650,6 +7657,15 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	showAgentHub(options?: AgentHubOpenOptions): void {
+		if (options?.trayFirst && this.splitToolDetails) {
+			const shelf = this.#frame.workShelf;
+			if (shelf.active() || shelf.summary()) {
+				this.#commandController.showCommandReport({
+					title: "Work review", body: () => () => reportTextView(shelf.report()), toggle: "app.agents.hub",
+				});
+				return;
+			}
+		}
 		// On a tray host the key goes into the tray (or nothing); with its agents off it opens the hub.
 		if (options?.trayFirst && this.#trayShown()) {
 			if (this.hud.tray.focusTray() || cfgDisplayPinnedAgents.get(settings) !== "off") return;
