@@ -604,7 +604,8 @@ async function renderNotices(rows: Result[]): Promise<string> {
 			notices.set(path.basename(file), (await content.text()).trimEnd());
 		}
 		for (const filename of [...notices.keys()].sort()) {
-			const text = notices.get(filename)!;
+			// Match the repository's LF checkout policy before deduplicating texts.
+			const text = notices.get(filename)!.replaceAll("\r\n", "\n");
 			let id = texts.get(text);
 			if (!id) texts.set(text, (id = texts.size + 1));
 			lines.push(`${filename}: text ${id}`);

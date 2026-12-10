@@ -378,7 +378,7 @@ offlineTest("a recorded hold passes CI but cannot ship, and stale notices fail C
 			manifest_path: path.join(f.root, "regular/Cargo.toml"),
 		};
 		await f.write("metadata.json", JSON.stringify({ packages: [pkg] }));
-		await f.write("regular/LICENSE", "Attribution v1");
+		await f.write("regular/LICENSE", "Copyright notice\r\nAttribution v1");
 		expect((await f.run("--write")).code).toBe(1);
 		expect((await f.run("--check")).code).toBe(1);
 		await f.write(
@@ -386,6 +386,9 @@ offlineTest("a recorded hold passes CI but cannot ship, and stale notices fail C
 			`decision = []\n[[hold]]\necosystem="Rust"\nsource="${SOURCE}"\nlicense="GPL-3.0-only"\npackages=["regular@1.0.0"]\nrecommendation="Replace before shipping."\n`,
 		);
 		expect((await f.run("--write")).code).toBe(0);
+		expect(await Bun.file(path.join(f.root, "THIRD-PARTY-NOTICES")).text()).toContain(
+			"Copyright notice\nAttribution v1",
+		);
 		expect((await f.run("--check")).code).toBe(0);
 		expect((await f.run("--release")).code).toBe(1);
 		await f.write("regular/LICENSE", "Attribution v2");
