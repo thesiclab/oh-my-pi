@@ -45,6 +45,7 @@
 		"examples",
 		"README.md",
 		"CHANGELOG.md",
+		"ESSENCE-THIRD-PARTY-NOTICES.txt",
 		"THIRD-PARTY-NOTICES.txt"
 	],
 	"type": "module",

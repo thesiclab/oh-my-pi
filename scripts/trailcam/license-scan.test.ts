@@ -42,7 +42,7 @@ async function fixture() {
 			'{"lockfileVersion":3,"packages":{"":{}}}',
 		),
 		write("packages/coding-agent/THIRD-PARTY-NOTICES.txt", ""),
-		write("packages/natives/THIRD-PARTY-NOTICES.txt", ""),
+		write("packages/natives/TRAILCAM-THIRD-PARTY-NOTICES.txt", ""),
 		write("Cargo.toml", "[workspace]\nmembers = []\n"),
 		write("sdk/rust/omp-rpc/Cargo.toml", "[workspace]\nmembers = []\n"),
 		write("Cargo.lock", lock()),
@@ -168,7 +168,7 @@ offlineTest("upstream notices and nearby versions cannot pass the strict gate", 
 			f.write("packages/coding-agent/THIRD-PARTY-NOTICES.txt", "- proof 1.0.0 — MIT\n"),
 			f.write("Cargo.lock", lock(consistent)),
 			f.write(
-				"packages/natives/THIRD-PARTY-NOTICES.txt",
+				"packages/natives/TRAILCAM-THIRD-PARTY-NOTICES.txt",
 				"\nLicense: MIT License (MIT)\nUsed by:\n- regular 1.0.0\n\nFull license text:\n",
 			),
 		]);

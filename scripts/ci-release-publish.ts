@@ -341,7 +341,7 @@ export async function prepareNativeCorePackage(pkgDir: string, write: boolean): 
 		"native/vcs.d.ts",
 		"native/embedded-addon.js",
 		"README.md",
-		"THIRD-PARTY-NOTICES.txt",
+		"TRAILCAM-THIRD-PARTY-NOTICES.txt",
 		...legalFiles,
 	];
 	if (write) await Bun.write(manifestPath, `${JSON.stringify(manifest, null, "\t")}\n`);

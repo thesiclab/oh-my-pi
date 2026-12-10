@@ -43,7 +43,11 @@ describe("generated native npm leaf packages", () => {
 			"pi_natives.win32-x64.node",
 			"pi_natives.win32-arm64.node",
 		];
-		const files: Record<string, string> = { LICENSE: "MIT payload\n", "THIRD-PARTY-NOTICES.txt": "Notice payload\n" };
+		const files: Record<string, string> = {
+			LICENSE: "MIT payload\n",
+			"THIRD-PARTY-NOTICES.txt": "Upstream notice\n",
+			"TRAILCAM-THIRD-PARTY-NOTICES.txt": "Notice payload\n",
+		};
 		for (const addon of addons) files[`native/${addon}`] = addon;
 		const packageDir = await packageWith(files);
 		const leafFile = (name: string) => Bun.file(path.join(packageDir, "npm/linux-x64", name));

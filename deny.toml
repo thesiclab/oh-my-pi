@@ -36,7 +36,7 @@ allow = [
 ]
 # Copyleft exceptions stay package-scoped: distributions disclose source
 # availability in the native addon's notices
-# (packages/natives/THIRD-PARTY-NOTICES.txt) rather than globally admitting
+# (packages/natives/TRAILCAM-THIRD-PARTY-NOTICES.txt) rather than globally admitting
 # copyleft dependencies.
 exceptions = [
     # uluru (via omp-vcs → jj-lib → gix → gix-pack) is MPL-2.0: file-level

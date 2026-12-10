@@ -1,5 +1,5 @@
 # Policy for the RUST CRATE LICENSES section of
-# packages/natives/THIRD-PARTY-NOTICES.txt. Dev-dependencies never ship in the
+# packages/natives/TRAILCAM-THIRD-PARTY-NOTICES.txt. Dev-dependencies never ship in the
 # addon.
 ignore-dev-dependencies = true
 

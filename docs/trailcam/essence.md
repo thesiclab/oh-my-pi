@@ -29,4 +29,4 @@ For a persisted session, `<session-file>.essence-hooks` holds the private Claude
 
 ## Licenses
 
-Only the OMP adapter (`adapters/omp/essence-hooks.ts`) was relicensed MIT for bundling. See [Trailcam's notices](../../packages/coding-agent/THIRD-PARTY-NOTICES.txt). The starter, hooks and synthesis code remain in the separate AGPL-3.0-or-later Essence package; none are part of Trailcam's MIT tarball.
+Only the OMP adapter (`adapters/omp/essence-hooks.ts`) was relicensed MIT for bundling. See [the adapter's notice](../../packages/coding-agent/ESSENCE-THIRD-PARTY-NOTICES.txt). The starter, hooks and synthesis code remain in the separate AGPL-3.0-or-later Essence package; none are part of Trailcam's MIT tarball.

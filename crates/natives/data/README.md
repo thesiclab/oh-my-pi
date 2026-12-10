@@ -37,7 +37,7 @@ split specs: `families.json` in this directory).
 
 `qwen2.bin.zst`, `minimax.bin.zst` and `llama4.bin.zst` are packed by
 `../tools/pack-hf.ts` from Apache-2.0 tokenizer releases pinned there
-(notices: `packages/natives/THIRD-PARTY-NOTICES.txt`). Qwen2.5-7B-Instruct
+(notices: `packages/natives/TRAILCAM-THIRD-PARTY-NOTICES.txt`). Qwen2.5-7B-Instruct
 covers Qwen 2 through 3.0 and every Xiaomi MiMo release, which publish the
 same vocabulary, merges, NFC normalizer and pre-tokenizer; it splits with the
 cl100k_base pattern at single-codepoint `\p{N}`. MiniMax-M1-80k covers every
