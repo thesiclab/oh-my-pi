@@ -7,6 +7,7 @@
 import type { TspSpace, TspSpan, TspText } from "@oh-my-pi/pi-wire";
 import type { CanvasProps, UiNode } from "../../node";
 import type { Theme } from "../../theme/contract";
+import { type CopyRow, placeCopyRows } from "../../text/copy-rows";
 import { padTo, replaceTabs, truncate, visibleWidth, wrap } from "../../text/width";
 import { type Block, type Cell, definePainter, EMPTY_BLOCK, type Hit, type PaintContext } from "../paint";
 import { defineWidget } from "../widgets";
@@ -52,6 +53,8 @@ export function stack(blocks: readonly Block[], gap: number): Block {
 	const rows: string[] = [];
 	let cursor: Cell | undefined;
 	let hits: Hit[] | undefined;
+	let frames: Array<NonNullable<Block["copyFrames"]>[number]> | undefined;
+	let copyRows: (CopyRow | undefined)[] | undefined;
 	let stable = 0;
 	let open = true;
 	let covering = 0;
@@ -63,6 +66,10 @@ export function stack(blocks: readonly Block[], gap: number): Block {
 		const shifted = offsetBlock(block, top, 0);
 		cursor ??= shifted.cursor;
 		if (shifted.hits) (hits ??= []).push(...shifted.hits);
+		if (block.copyFrames) {
+			for (const frame of block.copyFrames) (frames ??= []).push({ ...frame, top: top + frame.top });
+		}
+		if (block.copyRows) placeCopyRows((copyRows ??= []), block.copyRows, top);
 		rows.push(...block.rows);
 		if (open) {
 			const head = Math.min(block.stable ?? 0, block.rows.length);
@@ -77,6 +84,8 @@ export function stack(blocks: readonly Block[], gap: number): Block {
 		...(covering > 0 ? { covering } : {}),
 		...(cursor ? { cursor } : {}),
 		...(hits ? { hits } : {}),
+		...(copyRows ? { copyRows } : {}),
+		...(frames ? { copyFrames: frames } : {}),
 	};
 }
 

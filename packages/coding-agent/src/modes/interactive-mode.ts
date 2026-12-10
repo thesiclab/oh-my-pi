@@ -13,7 +13,7 @@ import type { AutocompleteProvider, SlashCommand } from "../autocomplete/autocom
 import type { KeyId } from "../config/keybindings/key-id";
 import type { ModelSpeed } from "../config/service-tier";
 
-import type { AsyncJobManagerApi } from "../async/job-manager";
+import type { AsyncJob, AsyncJobManagerApi } from "../async/job-manager";
 import { stopAgentRun } from "../async/job-control";
 import { IrcBus } from "../irc/bus";
 import { AgentLifecycleManager } from "../registry/agent-lifecycle";
@@ -128,7 +128,7 @@ import { type AiuTotals, sessionAiu } from "../session/aiu-billing";
 import { formatScheduledStatus, scheduledStatusRefreshMs } from "../session/scheduled-prompts";
 import type { TranscriptEntryLike } from "../session/transcript/transcript-entry";
 import type { BashExecutionMessage, PythonExecutionMessage } from "../session/transcript/messages";
-import type { CompactMode } from "../session/compact-modes";
+import type { CompactMode, ShakeMode } from "../session/compaction";
 import type { ForeignSessionSource } from "../session/foreign-session-store";
 import { HistoryStorage } from "../session/history-storage";
 import { syncTextPrediction, textPredictionBackend } from "../predict/client";
@@ -147,7 +147,6 @@ import {
 	type WorktreeExitPlan,
 } from "../session/session-worktree";
 import type { SessionWorktree } from "../worktree/backend";
-import type { ShakeMode } from "../session/shake-types";
 import { BUILTIN_SLASH_COMMAND_RESERVED_NAMES, buildTuiBuiltinSlashCommands } from "../slash-commands/builtin-registry";
 import { buildStaticInlineHint } from "../slash-commands/builtin-completions";
 import { formatCoarseDuration } from "./view-model/chrome/format";
@@ -178,7 +177,7 @@ import {
 import { replaceTabs, truncateToWidth } from "../utils/text-width";
 import { type AutoQaGrievance, setAutoQaConsentHandler } from "../tools/report-tool-issue";
 import { type CfgApproval, type CfgChangeRequest, setCfgApprovalHost } from "../internal-urls/cfg-protocol";
-import { createTodoHudStateData, getTodoHudVisibility, TODO_HUD_STATE_CUSTOM_TYPE } from "../tools/todo";
+import { createTodoHudStateData, getTodoHudVisibility, phasesToMarkdown, TODO_HUD_STATE_CUSTOM_TYPE } from "../tools/todo";
 import { isClosedTodo, type TodoItem, type TodoPhase } from "../tools/details/todo";
 import type { SpotlightDetails } from "../tools/details/spotlight";
 import { readArtifactText } from "../spotlight/sink";
@@ -188,6 +187,7 @@ import { vocalizer } from "../tts/vocalizer";
 import type { StartupChangelogSelection } from "../utils/changelog";
 import { copyToClipboard, readTextFromClipboard } from "../utils/clipboard";
 import type { EventBus } from "../utils/event-bus";
+import { reportTextView } from "./controllers/command-views";
 import { getEditorCommand, openInEditor } from "../utils/external-editor";
 
 import { resumeCommand } from "../utils/resume-command";
@@ -306,6 +306,7 @@ import type {
 } from "./types";
 import type { ConversationPosition } from "./utils/conversation-position";
 import { DEFAULT_FIGURE_CELL, type FigureCell, figureMaxRows } from "../ui/transcript/figures/svg";
+import { ToolDetails } from "../ui/transcript/tool-details";
 import { setImageBlobWriter } from "../ui/transcript/image-links";
 import { followInlineImageLimits } from "../ui/transcript/messages/image";
 import type { SentPrompt } from "../ui/transcript/messages/user-message";
@@ -323,6 +324,8 @@ import {
 	cfgDisplayCacheMissMarker,
 	cfgDisplayCollapseCompacted,
 	cfgDisplayPinnedAgents,
+	cfgDisplayMessageFrames,
+	cfgDisplaySplitToolDetails,
 	cfgDisplayShellVisualization,
 	cfgDisplayShowTokenUsage,
 	cfgDisplayShowTurnTime,
@@ -421,12 +424,12 @@ import { cfgStreamRedactPatterns } from "../stream/settings";
 import { cfgSttEnabled } from "../stt/settings";
 import { meterValue, voiceEnergy } from "../ui/apps/live-visualizer";
 import { presentRawSseViewer } from "../ui/apps/raw-sse";
-import { resolveRawSseDebugBuffer } from "../debug/raw-sse-buffer";
 import { combine, type SettingValueOf } from "../config/registry";
 import { cfgAdvisorEnabled, cfgAdvisorMaxNotesPerUpdate } from "../advisor/settings";
 import {
 	cfgCompactionEnabled,
 	cfgCompactionIdleEnabled,
+	cfgCompactionIdleMethodOrder,
 	cfgCompactionIdleThresholdTokens,
 	cfgCompactionIdleTimeoutSeconds,
 	cfgCompactionMethodOrder,
@@ -460,7 +463,15 @@ import type { TurnAct } from "../session/transcript/transcript-actions";
 import type { Composer } from "../ui/composer";
 import type { DialogVim } from "../ui/composer/vim-editor";
 import { enabledMagicKeywords } from "../ui/composer/magic-keywords";
-import { deferredMaxRows, subagentEntries, Tape, TODO_COMPACT_ROWS, type WorkingSpec } from "../ui/dock";
+import {
+	deferredMaxRows,
+	jobLines,
+	sameJobLines,
+	subagentEntries,
+	Tape,
+	TODO_COMPACT_ROWS,
+	type WorkingSpec,
+} from "../ui/dock";
 import { markdownFenceFor } from "@oh-my-pi/pi-utils/template";
 import { CodexResetFireworks, FIREWORKS_SHEET } from "../ui/overlays/panels/codex-reset-fireworks";
 import { ErrorBanner, type ErrorBannerAction } from "../ui/overlays/panels/error-banner";
@@ -523,6 +534,7 @@ const cfgLiveUiSettings = combine({
 	"display.subagentLivePreview": cfgDisplaySubagentLivePreview,
 	"compaction.idleEnabled": cfgCompactionIdleEnabled,
 	"compaction.idleThresholdTokens": cfgCompactionIdleThresholdTokens,
+	"compaction.idleMethodOrder": cfgCompactionIdleMethodOrder,
 	"compaction.idleTimeoutSeconds": cfgCompactionIdleTimeoutSeconds,
 	"recap.enabled": cfgRecapEnabled,
 	"recap.idleSeconds": cfgRecapIdleSeconds,
@@ -530,6 +542,8 @@ const cfgLiveUiSettings = combine({
 	"composer.predictionAlternatives": cfgComposerPredictionAlternatives,
 	"compaction.enabled": cfgCompactionEnabled,
 	"compaction.methodOrder": cfgCompactionMethodOrder,
+	"display.messageFrames": cfgDisplayMessageFrames,
+	"display.splitToolDetails": cfgDisplaySplitToolDetails,
 	"display.toolActivity": cfgDisplayToolActivity,
 	"display.shellVisualization": cfgDisplayShellVisualization,
 	"terminal.showImages": cfgTerminalShowImages,
@@ -781,6 +795,7 @@ export class InteractiveMode implements InteractiveModeContext {
 	historyStorage?: HistoryStorage;
 
 	/** Shell, composer, welcome card and dock models (adopted from the CLI's prepaint when it built one). */
+	readonly #details: ToolDetails;
 	readonly #frame: AppFrame;
 	get shell(): Shell {
 		return this.#frame.shell;
@@ -826,6 +841,9 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 	set toolOutputExpanded(expanded: boolean) {
 		this.#display.toolOutputExpanded.set(expanded);
+	}
+	get splitToolDetails(): boolean {
+		return !this.shell.native() && cfgDisplaySplitToolDetails.get(this.settings);
 	}
 	get toolActivity(): ToolActivityMode {
 		return this.#display.toolActivity();
@@ -988,10 +1006,36 @@ export class InteractiveMode implements InteractiveModeContext {
 		pills.jobsRunning.set(background.size);
 		pills.jobWidgets.set(this.session.getRunningJobWidgets().filter(entry => background.has(entry.id)));
 		this.statusLine.refreshJobs();
+		this.#syncJobLines();
+	}
+	/** Feed the job lines: the main session's live background jobs that run no agent (an agent's job is its card's). */
+	#syncJobLines(): void {
+		const manager = this.session.asyncJobManager;
+		const jobs: AsyncJob[] = [];
+		for (const entry of this.session.getAsyncJobSnapshot()?.running ?? []) {
+			const job = entry.agentId === undefined ? manager?.getJob(entry.id) : undefined;
+			if (job && !job.foreground) jobs.push(job);
+		}
+		const lines = jobLines(jobs, job => manager?.widgets?.view(job));
+		if (!sameJobLines(this.hud.jobs.lines.peek(), lines)) this.hud.jobs.lines.set(lines);
+	}
+	#jobLinesSyncTimer?: NodeJS.Timeout;
+	/** A job printed, started or ended: redraw the job lines once the burst is over. */
+	#scheduleJobLinesSync(): void {
+		if (this.#jobLinesSyncTimer) return;
+		this.#jobLinesSyncTimer = setTimeout(() => {
+			this.#jobLinesSyncTimer = undefined;
+			this.#syncJobLines();
+		}, SUBAGENT_OBSERVER_UI_COALESCE_MS);
+		this.#jobLinesSyncTimer.unref?.();
 	}
 	#jobWidgetsListener: { registry: JobWidgetRegistry; unsubscribe: () => void } | undefined;
 	#jobSettleListener: { manager: AsyncJobManagerApi; unsubscribe: () => void } | undefined;
-	/** Follow the root job manager's widget registry and settled jobs (the pills, the status line's job count). */
+	#jobLinesListener: { manager: AsyncJobManagerApi; unsubscribe: () => void } | undefined;
+	/**
+	 * Follow the root job manager's widget registry and settled jobs (the pills, the status line's job
+	 * count) and every change to its jobs (the job lines' newest output).
+	 */
 	#syncJobWidgetsListener(): void {
 		const manager = this.session.asyncJobManager;
 		const registry = manager?.widgets;
@@ -1005,6 +1049,12 @@ export class InteractiveMode implements InteractiveModeContext {
 			this.#jobSettleListener?.unsubscribe();
 			this.#jobSettleListener = manager
 				? { manager, unsubscribe: manager.onJobSettled(() => this.#queueHudPillsSync()) }
+				: undefined;
+		}
+		if (this.#jobLinesListener?.manager !== manager) {
+			this.#jobLinesListener?.unsubscribe();
+			this.#jobLinesListener = manager
+				? { manager, unsubscribe: manager.onJobsChanged(() => this.#scheduleJobLinesSync()) }
 				: undefined;
 		}
 	}
@@ -1264,13 +1314,6 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.#syncTray();
 		this.#tray.act("fleet.tape", "on");
 		return true;
-	}
-
-	/** `/jobs` on a tray host: move the keys into the glance; false elsewhere or with nothing on it. */
-	focusFleet(): boolean {
-		if (!this.#trayShown()) return false;
-		this.#syncTray();
-		return this.hud.tray.focusTray();
 	}
 
 	/** Kill agent `id` from the tray (`tray.kill`), as cancelling its task job from the jobs sheet does. */
@@ -1663,6 +1706,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			frame ??
 			new AppFrame({
 				version,
+				workshop: this.settings.workshopProfile,
 				shape: cfgComposerShape.get(settings),
 				quiet: cfgStartupQuiet.get(settings),
 				intro: true,
@@ -1778,6 +1822,16 @@ export class InteractiveMode implements InteractiveModeContext {
 				return host.#fleet;
 			},
 		};
+		this.#details = new ToolDetails(this.shell.transcript.nodes);
+		this.shell.sidePane.set(columns => (this.splitToolDetails ? this.#details.pane(columns) : undefined));
+		this.#eventBusUnsubscribers.push(
+			this.shell.addGlobalKeyHandler(
+				key =>
+					this.splitToolDetails &&
+					!this.shell.overlays.nodes().length &&
+					this.#details.key(key, this.shell.size().columns),
+			),
+		);
 		this.#presenter = new TranscriptPresenter({
 			shell: this.shell,
 			get viewSession() {
@@ -1787,6 +1841,8 @@ export class InteractiveMode implements InteractiveModeContext {
 				return host.#fleet;
 			},
 			display: this.#display,
+			details: () => (this.splitToolDetails ? this.#details : undefined),
+			messageFrames: () => cfgDisplayMessageFrames.get(this.settings),
 			pendingShellRuns: this.#frame.pendingShellRuns,
 			linkTargets: () => getAssistantMessageLinkTargets(this),
 			obfuscator: () => {
@@ -1849,6 +1905,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		});
 		this.hud.pills.onOpenAgents = () => this.showAgentHub();
 		this.hud.pills.onOpenJobs = () => this.showJobsSheet();
+		this.hud.jobs.onOpen = id => this.showJobsSheet(id);
 		this.hud.subagents.onFocus = id => this.#focusSubagentFromHud(id);
 		this.hud.subagents.onToggle = () => this.#togglePinnedHudExpanded();
 		this.hud.queue.onEdit = () => this.handleDequeue();
@@ -1926,6 +1983,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		const observers = this.#observerRegistry;
 		this.#fleet = new FleetThreads({
 			items: this.hud.tray.items,
+			fleetJobs: this.hud.tray.jobs,
 			observers: {
 				getSession: id => observers.getSession(id),
 				onChange: listener => observers.onChange(() => listener()),
@@ -2085,7 +2143,8 @@ export class InteractiveMode implements InteractiveModeContext {
 		const motion = cfgMotionResolved.get(this.settings);
 		this.#frame.spinnerInterval.set(motion.spinnerInterval);
 		this.#frame.reduceMotion.set(!motion.effects);
-		this.#frame.screen.set(cfgTuiScreen.get(this.settings));
+		this.#frame.splitDetails.set(this.splitToolDetails);
+		this.#frame.screen.set(this.splitToolDetails ? "fullscreen" : cfgTuiScreen.get(this.settings));
 		this.#frame.copyOnSelect.set(cfgTuiCopyOnSelect.get(this.settings));
 		this.#frame.wheelLines.set(cfgTuiWheelLines.get(this.settings));
 		this.#frame.scrollbar.set(cfgTuiScrollbar.get(this.settings));
@@ -2107,6 +2166,9 @@ export class InteractiveMode implements InteractiveModeContext {
 		};
 		const host = this.shell.host;
 		if (!host) return;
+		if (this.settings.workshopProfile && !host.native) {
+			this.#eventBusUnsubscribers.push(this.#frame.startCredentialBadge());
+		}
 		host.driver.images.setBudget(cfgTuiMaxInlineImages.get(this.settings));
 		const updateFigureCell = (): void => {
 			const caps = host.driver.capabilities;
@@ -2152,6 +2214,10 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.#effect(() => {
 			this.#trayShown();
 			untrack(() => this.#syncTrayHost());
+		});
+		// A Tern that predates the job lines (or has such a window attached) leaves `jobs` out of its features.
+		this.#effect(() => {
+			this.hud.jobs.hosted.set(!this.shell.native() || this.shell.host?.feature("jobs") === true);
 		});
 		// Tern reads and shows this session's checkout itself: nothing to read here while it does.
 		this.#effect(() => {
@@ -2333,6 +2399,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.#dialogLifetime = new AbortController();
 
 		this.keybindings = logger.time("InteractiveMode.init:keybindings", () => KeybindingsManager.create());
+		this.hud.subagents.hubKey.set(actionKey("app.agents.hub", this.keybindings) || undefined);
 		// Before first paint, so hints the user already learned never flash on.
 		await logger.time("InteractiveMode.init:hintUsage", () => hintUsage.load());
 
@@ -2399,6 +2466,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		}
 		this.#observerRegistry.setMainSession(this.sessionManager.getSessionFile() ?? undefined);
 		this.syncRunningSubagentBadge();
+		if (this.splitToolDetails) this.#renderSubagentList();
 		this.#observerRegistry.onChange(() => this.#scheduleObserverUiSync());
 		// Resuming from `/pause` repaints so elapsed markers catch up immediately.
 		this.#eventBusUnsubscribers.push(
@@ -2521,8 +2589,12 @@ export class InteractiveMode implements InteractiveModeContext {
 			await this.#quiesceVibeForSessionSwitch();
 		});
 		this.session.setSessionSwitchReconciler?.(() => this.#reconcileModeFromSession({ preserveActiveGoal: true }));
-		await logger.time("InteractiveMode.init:reconcileMode", () => this.#reconcileModeFromSession());
-		this.#modesRestored = true;
+		{
+			// Readiness precedes the restored modes' broadcast: a `mode_changed` handler may act on them.
+			using _hold = this.#holdModeChanges();
+			await logger.time("InteractiveMode.init:reconcileMode", () => this.#reconcileModeFromSession());
+			this.#modesRestored = true;
+		}
 
 		// Brand-new sessions (no context, no explicit mode) may start in plan mode. Not part of the switch
 		// reconciler: plan-approval handoffs and loop resets must never be dragged back into plan mode.
@@ -2553,6 +2625,10 @@ export class InteractiveMode implements InteractiveModeContext {
 			this.#jobWidgetsListener = undefined;
 			this.#jobSettleListener?.unsubscribe();
 			this.#jobSettleListener = undefined;
+			this.#jobLinesListener?.unsubscribe();
+			this.#jobLinesListener = undefined;
+			clearTimeout(this.#jobLinesSyncTimer);
+			this.#jobLinesSyncTimer = undefined;
 		});
 
 		this.#eventBusUnsubscribers.push(this.#runScheduledPrompts());
@@ -3610,7 +3686,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		if (any("spelling.autocomplete")) this.#wordCompletion.setMethod(cfgSpellingAutocomplete.get(this.settings));
 		if (anyPrefixed("tui.vim")) this.#applyVimModeSetting();
 		if (any("display.pinnedAgents")) this.applyPinnedAgentsSetting();
-		if (any("display.subagentLivePreview")) this.#renderSubagentList();
+		if (any("display.subagentLivePreview", "display.splitToolDetails")) this.#renderSubagentList();
 		const composerPrediction = this.#eventController.composerPrediction;
 		if (
 			(any("composer.predictions") && !next["composer.predictions"]) ||
@@ -3657,6 +3733,8 @@ export class InteractiveMode implements InteractiveModeContext {
 		if (
 			any(
 				"display.advisorCollapsedLines",
+				"display.messageFrames",
+				"display.splitToolDetails",
 				"display.shellVisualization",
 				"display.cacheMissMarker",
 				"display.collapseCompacted",
@@ -3696,6 +3774,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		if (
 			any(
 				"tui.screen",
+				"display.splitToolDetails",
 				"tui.copyOnSelect",
 				"tui.wheelLines",
 				"tui.scrollbar",
@@ -3985,7 +4064,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			return keys === undefined ? ASK_COMPOSER_HINT : [{ t: keys, s: "dim" }];
 		}
 		return resolveComposerHint({
-			runningAgents: this.#runningSubagentCount,
+			runningAgents: this.#frame.splitDetails() && this.hud.subagents.entries().length ? 0 : this.#runningSubagentCount,
 			focusedOnAgent: this.focusedAgentId !== undefined,
 			conversationStarted: this.viewSession.messages.length > 0,
 			keybindings: this.keybindings,
@@ -4238,15 +4317,19 @@ export class InteractiveMode implements InteractiveModeContext {
 	#renderSubagentList(): void {
 		const hud = this.hud.subagents;
 		const mode = cfgDisplayPinnedAgents.get(settings);
-		const entries =
-			mode === "off"
-				? []
-				: subagentEntries(this.#observerRegistry.getSessions(), cfgTaskShowResolvedModelBadge.get(settings));
+		const shelf = this.splitToolDetails;
+		const sessions = mode === "off" && !shelf ? [] : this.#observerRegistry.getSessions();
+		const entries = subagentEntries(sessions, cfgTaskShowResolvedModelBadge.get(settings));
 		batch(() => {
+			if (shelf) {
+				const root = this.collabGuest ? undefined : this.sessionManager.getSessionFile();
+				const refs = getRunningSubagentBadgeRegistry(this.collabGuest, AgentRegistry.global()).list()
+					.filter(ref => ref.kind === "sub" && !this.#trayReviving.has(ref.id) && isSessionTreeRef(ref, root));
+				this.#frame.workShelf.updateRoster(sessions, entries, refs);
+			}
 			hud.entries.set(entries);
 			hud.expanded.set(this.#pinnedHudOverride ?? mode === "full");
 			hud.livePreview.set(cfgDisplaySubagentLivePreview.get(settings) && !agentPauseGate.paused);
-			hud.hubKey.set(actionKey("app.agents.hub", this.keybindings) || undefined);
 		});
 	}
 
@@ -5974,6 +6057,7 @@ export class InteractiveMode implements InteractiveModeContext {
 							const next = choicesAt(index);
 							request.options = next.options;
 							this.#planReview?.setChoices(next.choices);
+							refreshGuestReview();
 						},
 					}
 				: undefined;
@@ -6005,6 +6089,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		const helpText = `${actionKey("tui.select.cancel", this.keybindings)} cancel`;
 		// In-overlay edits (mirrored to disk) and the annotation feedback Refine re-prompts with.
 		let editedContent: string | undefined;
+		let editWrite: Promise<number> | undefined;
 		let feedback = "";
 		const annotationStateKey = this.#resolvePlanFilePath(planFilePath);
 
@@ -6055,6 +6140,76 @@ export class InteractiveMode implements InteractiveModeContext {
 				: undefined,
 		};
 		const pending = this.#pendingPlanReview;
+		// Bind the mirror to this room and review, not a successor. Replacing its request ID on an
+		// edit or tier change prevents a guest approving a plan or set of choices it hasn't seen.
+		const host = this.collabHost;
+		let guestReview: AbortController | undefined;
+		let guestApprovedContent: string | undefined;
+		const refreshGuestReview = (): void => {
+			guestReview?.abort();
+			const model = this.#planReview;
+			if (!host || !model || this.#pendingPlanReview !== pending || this.#planReviewOwner !== pending) return;
+			guestReview = new AbortController();
+			const { signal } = guestReview;
+			const entries = model
+				.entries()
+				.filter(entry => entry.kind !== "approve" || entry.choice.disabled === undefined);
+			const choices = entries.map(entry => {
+				const { label, meta } = model.entryLabel(entry);
+				return { label, description: entry.kind === "approve" ? (entry.choice.detail ?? meta) : undefined };
+			});
+			const tier = slider?.segments[selectedTierIndex];
+			const heading = tier ? `${details.title} (${tier.label}: ${tier.detail})` : details.title;
+			const body = editedContent === undefined ? model.source() : model.content();
+			const result = host.requestGuestUi(
+				{
+					kind: "select",
+					title: `Review plan: ${heading}\n\n${body}${feedback ? `\n\n${feedback}` : ""}`,
+					options: choices,
+					approval: true,
+				},
+				signal,
+				{ retainOnReconnect: true },
+			);
+			const current = (): boolean => !signal.aborted && this.#pendingPlanReview === pending;
+			void result?.then(async answer => {
+				if (!current() || answer.kind === "unavailable") return;
+				if (answer.value === undefined) {
+					this.#hidePlanReview(pending);
+					return;
+				}
+				const entry = entries[choices.findIndex(choice => choice.label === answer.value)];
+				if (entry?.kind === "save") pending.save();
+				else if (entry?.kind === "approve") {
+					// Read after the overlay's write, and pin these bytes: finalization must
+					// not re-read a different revision after the guest's pick settles.
+					let latest: string | null;
+					try {
+						if (editWrite) await editWrite;
+						latest = await this.#readPlanFile(planFilePath);
+						if (!latest) throw new Error(`Plan file empty or missing at ${planFilePath}`);
+					} catch (error) {
+						if (current()) {
+							this.showError(`Failed to read plan: ${errorMessage(error)}`);
+							this.#hidePlanReview(pending);
+						}
+						return;
+					}
+					if (!current()) return;
+					if (latest !== body) {
+						editedContent = undefined;
+						model.setPlanContent(latest);
+						return; // setPlanContent refreshes the mirror along with the annotations.
+					}
+					if (model.selectOption(entry.choice.id)) {
+						guestApprovedContent = body;
+						return;
+					}
+				} else if (entry && model.selectOption(entry.id)) return;
+				// Save doesn't settle a review. An unknown answer doesn't select a default, either.
+				refreshGuestReview();
+			});
+		};
 		const extensionRunner = this.session.extensionRunner;
 		// `plan_review_resolved` reports the overlay closing (not the pick), after `plan_review_requested` was delivered.
 		const requestDelivered = Promise.withResolvers<void>();
@@ -6069,9 +6224,12 @@ export class InteractiveMode implements InteractiveModeContext {
 				onExternalEditor: () => void this.#openPlanInExternalEditor(planFilePath),
 				onPlanEdited: content => {
 					editedContent = content;
-					void Bun.write(this.#resolvePlanFilePath(planFilePath), content);
+					editWrite = Bun.write(this.#resolvePlanFilePath(planFilePath), content);
 				},
-				onFeedbackChange: value => (feedback = value),
+				onFeedbackChange: value => {
+					feedback = value;
+					refreshGuestReview();
+				},
 				annotationState: this.#planReviewAnnotationState.get(annotationStateKey),
 				onAnnotationStateChange: state => {
 					if (state.annotations.length > 0) this.#planReviewAnnotationState.set(annotationStateKey, state);
@@ -6091,6 +6249,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			},
 			{ slider },
 		);
+		refreshGuestReview();
 		options?.onOpened?.();
 		// Handlers get their own copy so mutating the event cannot re-enable a refused choice.
 		const requestedDelivery = extensionRunner?.emit(structuredClone(request));
@@ -6099,7 +6258,10 @@ export class InteractiveMode implements InteractiveModeContext {
 			() => requestDelivered.resolve(),
 		);
 		const release = holdBlockedStatus({ state: "blocked", kind: "permission", msg: `Review plan: ${details.title}` });
-		const choice = await choicePromise.finally(release);
+		const choice = await choicePromise.finally(() => {
+			guestReview?.abort();
+			release();
+		});
 		if (this.#pendingPlanReview === pending) this.#pendingPlanReview = undefined;
 		const remote = pending.remote;
 		const closePlanReview = (): void => this.#hidePlanReview(pending);
@@ -6107,8 +6269,8 @@ export class InteractiveMode implements InteractiveModeContext {
 		if (choice === "execute" || choice === "compact" || choice === "keep") {
 			try {
 				// In-overlay edits win; one final write makes the plan file and the prompt carry the same text.
-				const latestPlanContent = editedContent ?? (await this.#readPlanFile(planFilePath));
-				if (editedContent !== undefined) {
+				const latestPlanContent = guestApprovedContent ?? editedContent ?? (await this.#readPlanFile(planFilePath));
+				if (guestApprovedContent === undefined && editedContent !== undefined) {
 					await Bun.write(this.#resolvePlanFilePath(planFilePath), editedContent);
 				}
 				if (!latestPlanContent) {
@@ -6694,8 +6856,8 @@ export class InteractiveMode implements InteractiveModeContext {
 		) {
 			this.ensureWorkingRow();
 		}
-		// A yielded run still waiting on outside work gets its row back naming the wait.
-		if (cleared) this.#eventController.restoreAsyncWait();
+		// A run still waiting on outside work or its advisors gets its row back naming the wait.
+		if (cleared) this.#eventController.restoreWaitLabel();
 		// Synced regardless: Stop also follows `session.isStreaming`, which clears after the submission returns.
 		this.#syncComposerState();
 		return cleared;
@@ -6876,7 +7038,7 @@ export class InteractiveMode implements InteractiveModeContext {
 
 	/** Show the viewed session's raw provider stream (a connection line's Open raw stream). */
 	async #openRawStream(): Promise<void> {
-		await presentRawSseViewer(this.shell, resolveRawSseDebugBuffer(this.viewSession), message =>
+		await presentRawSseViewer(this.shell, this.viewSession.rawSseDebugBuffer, message =>
 			this.showStatus(message, { dim: true }),
 		);
 	}
@@ -6986,12 +7148,17 @@ export class InteractiveMode implements InteractiveModeContext {
 
 	showPinnedError(message: string, actions?: readonly ErrorBannerAction[]): void {
 		this.#hidePlanReview();
+		if (this.splitToolDetails && !actions?.length) {
+			this.#frame.pinnedError.set(sanitizeStatusText(message.split("\n", 1)[0] ?? message));
+			return;
+		}
 		this.shell.dock
 			.slot("errorBanner")
 			.set(() => jsx(ErrorBanner, { message, actions, onDismiss: () => this.clearPinnedError() }));
 	}
 
 	clearPinnedError(): void {
+		this.#frame.pinnedError.set(undefined);
 		this.shell.dock.slot("errorBanner").set(undefined);
 	}
 
@@ -7490,6 +7657,15 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	showAgentHub(options?: AgentHubOpenOptions): void {
+		if (options?.trayFirst && this.splitToolDetails) {
+			const shelf = this.#frame.workShelf;
+			if (shelf.active() || shelf.summary()) {
+				this.#commandController.showCommandReport({
+					title: "Work review", body: () => () => reportTextView(shelf.report()), toggle: "app.agents.hub",
+				});
+				return;
+			}
+		}
 		// On a tray host the key goes into the tray (or nothing); with its agents off it opens the hub.
 		if (options?.trayFirst && this.#trayShown()) {
 			if (this.hud.tray.focusTray() || cfgDisplayPinnedAgents.get(settings) !== "off") return;
@@ -7845,6 +8021,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			const owner = this.#todoPhasesOwner ?? this.viewSession;
 			this.#cancelTodoAutoClearTimer();
 			this.#todoHudHidden = false;
+			if (this.splitToolDetails && this.todoPhases.length) this.showStatus(phasesToMarkdown(this.todoPhases).trimEnd());
 			const appendReveal = (): boolean => {
 				const data = createTodoHudStateData(owner.sessionManager.getBranch(), this.todoPhases, "revealed");
 				if (data) owner.sessionManager.appendCustomEntry(TODO_HUD_STATE_CUSTOM_TYPE, data);

@@ -105,6 +105,7 @@ export interface TerminalSize {
 export class Shell {
 	readonly transcript = new Transcript();
 	readonly dock = new Dock();
+	readonly sidePane = signal<HostOptions["sidePane"]>(undefined);
 	readonly overlays: Overlays;
 	readonly surface: Surface;
 	readonly #native: Signal<boolean> = signal(false);
@@ -234,6 +235,7 @@ export class Shell {
 			...(options.spinnerInterval !== undefined ? { spinnerInterval: options.spinnerInterval } : {}),
 			...(options.reduceMotion ? { reduceMotion: options.reduceMotion } : {}),
 			...(options.screen ? { screen: options.screen } : {}),
+			sidePane: columns => this.sidePane()?.(columns),
 			copySelection: text =>
 				void copyToClipboard(text, { terminalOnly: !isClipboardTerminalLocal(), passthrough: true }),
 			isPrompt: node => this.transcript.blockOf(node)?.prompt === true,

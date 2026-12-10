@@ -940,6 +940,31 @@ export const cfgDisplaySmoothStreaming = register({
 	},
 });
 
+export const cfgDisplaySplitToolDetails = register({
+	id: "display.splitToolDetails",
+	type: "boolean",
+	default: false,
+	ui: {
+		tab: "appearance",
+		group: "Display",
+		label: "Split Tool Details",
+		description:
+			"Fullscreen chat with tool details beside it. F6 toggles details, F7/F8 select a call, F9 follows live.",
+	},
+});
+
+export const cfgDisplayMessageFrames = register({
+	id: "display.messageFrames",
+	type: "boolean",
+	default: false,
+	ui: {
+		tab: "appearance",
+		group: "Display",
+		label: "Message Frames",
+		description: "Outline visible messages with direction arrows and speaker labels",
+	},
+});
+
 /** How the transcript shows model-initiated tool calls, in `app.tools.toggleVisibility` cycle order. */
 export const TOOL_ACTIVITY_MODES = ["detailed", "concise", "hidden"] as const;
 
@@ -1505,6 +1530,46 @@ export const cfgComposerPredictionAlternatives = register({
 	},
 });
 
+/** Below this a prediction has no time to arrive before the request is abandoned. */
+const PREDICTION_TIMEOUT_MIN_MS = 1_000;
+
+/** Fails the load on a typo or a value `AbortSignal.timeout` would throw on, instead of silently reading the default. */
+function validatePredictionTimeoutMs(value: unknown): void {
+	if (value === undefined || value === null) return;
+	if (
+		typeof value !== "number" ||
+		!Number.isFinite(value) ||
+		value < PREDICTION_TIMEOUT_MIN_MS ||
+		value > Number.MAX_SAFE_INTEGER
+	) {
+		throw new Error(
+			`composer.predictionTimeoutMs must be a number of milliseconds from ${PREDICTION_TIMEOUT_MIN_MS} up, got ${JSON.stringify(value)}`,
+		);
+	}
+}
+
+export const cfgComposerPredictionTimeoutMs = register({
+	id: "composer.predictionTimeoutMs",
+	type: "number",
+	default: 15_000,
+	validate: validatePredictionTimeoutMs,
+	ui: {
+		tab: "interaction",
+		group: "Input",
+		label: "Prediction Timeout",
+		get description() {
+			return "How long to wait for a prediction; one that has not arrived by then is no longer shown. Raise it on slow providers where predictions regularly time out";
+		},
+		condition: "composerPredictionsEnabled",
+		options: [
+			{ value: "5000", label: "5 seconds" },
+			{ value: "15000", label: "15 seconds" },
+			{ value: "30000", label: "30 seconds" },
+			{ value: "60000", label: "1 minute" },
+		],
+	},
+});
+
 export const cfgSpellingAutocorrect = register({
 	id: "spelling.autocorrect",
 	type: "boolean",
@@ -1609,7 +1674,7 @@ export const cfgStartupCheckUpdate = register({
 		tab: "interaction",
 		group: "Startup & Updates",
 		label: "Check for Updates",
-		description: "Check for omp updates on startup",
+		description: "Check daily for Trailcam updates on interactive startup",
 	},
 });
 
@@ -1618,16 +1683,6 @@ export const cfgUpdateChannel = register({
 	type: "enum",
 	values: ["stable", "canary"] as const,
 	default: "stable",
-	ui: {
-		tab: "interaction",
-		group: "Startup & Updates",
-		label: "Update Channel",
-		description: "Update channel used by omp update and the startup update check",
-		options: [
-			{ value: "stable", label: "Stable" },
-			{ value: "canary", label: "Canary" },
-		],
-	},
 });
 
 /**
@@ -1640,19 +1695,13 @@ export const cfgUpdateAuto = register({
 	id: "update.auto",
 	type: "boolean",
 	default: false,
-	ui: {
-		tab: "interaction",
-		group: "Startup & Updates",
-		label: "Auto Update",
-		description: "Install omp updates in the background on startup; the next launch runs the new version",
-	},
 });
 
 export const cfgMarketplaceAutoUpdate = register({
 	id: "marketplace.autoUpdate",
 	type: "enum",
 	values: ["off", "notify", "auto"] as const,
-	default: "notify",
+	default: "off",
 	ui: {
 		tab: "interaction",
 		group: "Startup & Updates",

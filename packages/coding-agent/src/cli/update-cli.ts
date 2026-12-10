@@ -10,7 +10,6 @@ import * as path from "node:path";
 import { applyBinaryPatch } from "@oh-my-pi/pi-natives";
 import {
 	$which,
-	APP_NAME,
 	compareVersions,
 	formatBytes,
 	getProjectDir,
@@ -27,6 +26,7 @@ import chalk from "@oh-my-pi/pi-utils/chalk";
 import { type FileLockHandle, tryAcquireFileLock, withFileLock } from "@oh-my-pi/pi-utils/file-lock";
 import { $ } from "bun";
 import { Settings, settings } from "../config/settings";
+import { isTrailcamEntry } from "../trailcam/environment";
 import {
 	isTimeoutError,
 	isUnsupportedProxyError,
@@ -56,6 +56,8 @@ import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
 
 export { isSourceCheckout };
 
+// This updater installs upstream OMP, not the Trailcam release.
+const APP_NAME = "omp";
 const PACKAGE = "@oh-my-pi/pi-coding-agent";
 const HOMEBREW_FORMULA = "can1357/tap/omp";
 const MISE_TOOL = "github:can1357/oh-my-pi";
@@ -304,6 +306,7 @@ function tryRealpath(p: string): string | undefined {
  * package-manager probes `omp update` runs.
  */
 export async function canSelfUpdate(): Promise<boolean> {
+	if (isTrailcamEntry) return false;
 	if (isSourceCheckout()) return false;
 	if (isPathInDirectory(isCompiledBinary() ? process.execPath : import.meta.dir, NIX_STORE_DIR)) return false;
 	return (await managedInstallName(process.execPath)) === undefined;
@@ -2296,6 +2299,7 @@ async function runManagedUpdate(
  * fails, or when another update holds the install lock.
  */
 export async function runUpdateCommand(opts: UpdateOptions): Promise<UpdateOutcome> {
+	if (isTrailcamEntry) return { kind: "unsupported", reason: "The upstream updater does not manage Trailcam." };
 	const ompPath = resolveOmpPath();
 	const manager = ompPath ? await managedInstallName(ompPath) : undefined;
 	if (manager) {

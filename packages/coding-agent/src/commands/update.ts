@@ -1,14 +1,10 @@
-/**
- * Check for and install updates.
- */
-
-import chalk from "@oh-my-pi/pi-utils/chalk";
+import type * as SqliteLocks from "@oh-my-pi/pi-natives/sqlite-locks";
 import { Command, Flags } from "@oh-my-pi/pi-utils/cli";
+import { $which } from "@oh-my-pi/pi-utils/which";
 import { updateHelp as commandHelp } from "../cli/command-help";
-import * as pluginCli from "../cli/plugin-cli";
-import * as updateCli from "../cli/update-cli";
-import { CliUsageError } from "../cli/usage-error";
-import { initTheme } from "../ui/theme/service";
+import type * as PluginCli from "../cli/plugin-cli";
+import { fetchTrailcamVersion, TRAILCAM_REGISTRY, trailcamUpdateMessage } from "../trailcam/update-notice";
+import type * as ThemeService from "../ui/theme/service";
 
 export default class Update extends Command {
 	static description = commandHelp.description;
@@ -16,29 +12,41 @@ export default class Update extends Command {
 		force: Flags.boolean({ char: "f", description: "Force update", default: false }),
 		check: Flags.boolean({ char: "c", description: "Check for updates without installing", default: false }),
 		plugins: Flags.boolean({ char: "l", description: "Update installed plugins", default: false }),
-		canary: Flags.boolean({ description: "Switch to the canary channel and update", default: false }),
-		stable: Flags.boolean({ description: "Switch back to the stable channel", default: false }),
 	};
 
-	static examples = ["omp update", "omp update --check", "omp update --canary"];
+	static examples = ["trailcam update", "trailcam update --check", "trailcam update --plugins --check"];
 
 	async run(): Promise<void> {
 		const { flags } = await this.parse(Update);
-		initTheme();
-		if (flags.canary && flags.stable) throw new CliUsageError("--canary and --stable are mutually exclusive");
 		if (flags.plugins) {
-			await pluginCli.runPluginCommand({ action: "upgrade", args: [], flags: flags.check ? { dryRun: true } : {} });
-		} else {
-			try {
-				await updateCli.runUpdateCommand({
-					force: flags.force,
-					check: flags.check,
-					channel: flags.canary ? "canary" : flags.stable ? "stable" : undefined,
-				});
-			} catch (err) {
-				console.error(chalk.red(err instanceof Error ? err.message : String(err)));
-				process.exit(1);
+			const { installSqliteLockShim }: typeof SqliteLocks = require("@oh-my-pi/pi-natives/sqlite-locks");
+			installSqliteLockShim();
+			// The package exports utils/* for import only; require() cannot resolve it (Trailcam #23 follow-up).
+			const { installGlobalProxyFetch } = await import("@oh-my-pi/pi-ai/utils/proxy");
+			installGlobalProxyFetch();
+			const { initTheme }: typeof ThemeService = require("../ui/theme/service");
+			initTheme();
+			const { runPluginCommand }: typeof PluginCli = require("../cli/plugin-cli");
+			await runPluginCommand({ action: "upgrade", args: [], flags: flags.check ? { dryRun: true } : {} });
+			return;
+		}
+
+		try {
+			if (flags.check) {
+				const latest = await fetchTrailcamVersion();
+				process.stdout.write(`${trailcamUpdateMessage(latest) ?? "No newer Trailcam release."}\n`);
+				return;
 			}
+
+			const npm = $which("npm");
+			if (!npm) throw new Error("npm not found in PATH; install npm to update Trailcam.");
+			const args = [npm, "install", "--global", "trailcam@latest", "--registry", TRAILCAM_REGISTRY];
+			if (flags.force) args.push("--force");
+			const child = Bun.spawn(args, { stdin: "inherit", stdout: "inherit", stderr: "inherit" });
+			process.exitCode = await child.exited;
+		} catch (error) {
+			process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+			process.exitCode = 1;
 		}
 	}
 }

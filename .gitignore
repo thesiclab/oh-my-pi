@@ -68,6 +68,8 @@ pi-*.html
 .close_issue.sh
 
 # Generated files
+/docs/trailcam/licenses.md
+/docs/trailcam/licenses.json
 *.d.md.ts
 packages/coding-agent/export-assets/
 packages/coding-agent/src/export/html/viewer.generated.json

@@ -47,4 +47,35 @@ function paintActivity(node: UiNode, cx: PaintContext): Block {
 	};
 }
 
+/** Fill exactly one terminal row. Only the bar has pointer targets; move those with its cells. */
+export function paintActivityFooter(
+	cx: PaintContext,
+	status: UiNode,
+	trailer: string | undefined,
+	tasks: string,
+	badge: string,
+	bar?: UiNode,
+): Block {
+	const right = truncate(badge, cx.width, "");
+	const badgeWidth = visibleWidth(right);
+	let room = Math.max(0, cx.width - badgeWidth - (right ? 1 : 0));
+	const working = status.children().length > 0;
+	// Keep room for the working label; a narrow terminal may abbreviate the task count.
+	const todo = truncate(tasks, Math.max(0, room - (working ? 13 : 0)), "");
+	room = Math.max(0, room - visibleWidth(todo) - (todo ? 1 : 0));
+	const leftRoom = bar ? Math.min(room, Math.max(13, Math.ceil(room / 2))) : room;
+	const left = leftRoom === 0 ? "" : working
+		? (cx.paint(status, leftRoom).rows.at(-1) ?? "")
+		: truncate(trailer ?? "", leftRoom, "");
+	const prefix = left && todo ? `${left} ${todo}` : left || todo;
+	const start = visibleWidth(prefix) + (prefix && bar ? 1 : 0);
+	const barRoom = cx.width - start - badgeWidth - (right ? 1 : 0);
+	const middle = bar && barRoom > 0 ? cx.paint(bar, barRoom) : EMPTY_BLOCK;
+	const body = prefix + (middle.rows.length && prefix ? " " : "") + (middle.rows[0] ?? "");
+	return {
+		rows: [body + (right ? " ".repeat(Math.max(0, cx.width - visibleWidth(body) - badgeWidth)) + right : "")],
+		...(middle.hits && { hits: middle.hits.map(hit => ({ ...hit, col: hit.col + start })) }),
+	};
+}
+
 defineRolePainter("row", "omp.hud.activity", paintActivity);

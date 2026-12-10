@@ -98,7 +98,7 @@ function compactGlyph(node: UiNode, props: ToolProps, cx: PaintContext, allocate
 }
 
 function oneLine(text: string): string {
-	return text.replace(/[\r\n\t]+/g, " ").replace(/\x1b\[[0-9;]*m/g, "");
+	return Bun.stripANSI(text).replace(/[\r\n\t]+/g, " ");
 }
 
 /** The block at a fixed number of rows (the transcript's viewport allocation). */
@@ -132,7 +132,9 @@ function paintConcise(props: ToolProps, line: HubRecentLine, cx: PaintContext): 
 			? `${Math.max(0, Math.floor((cx.now() - term.startedAt) / 1000))}s`
 			: props.took !== undefined
 				? formatDuration(props.took)
-				: undefined;
+				: term?.alwaysDuration
+					? "—"
+					: undefined;
 	const tail = elapsed ? cx.theme.fg("dim", ` ${elapsed}`) : "";
 	const row = recentActivityRow(cx.theme, line, Math.max(1, cx.width - visibleWidth(tail)));
 	return { rows: cx.height === 0 ? [] : [truncate(`${row}${tail}`, cx.width)] };

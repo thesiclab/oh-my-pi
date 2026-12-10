@@ -98,7 +98,9 @@ export function resolveModelTokenizer(modelId: string, provider = ""): ModelToke
 	const exact = rules.behavior.modelTokenizers;
 	if (Object.hasOwn(exact, key)) return exact[key];
 	const identity = classifyModel(provider, bare, { lenient: true });
+	const estimated = identity.class === "gemma" || identity.class === "gemini";
 	const tokenizer =
+		(estimated ? "o200k-estimate" : undefined) ??
 		claudeTokenizer(identity) ??
 		qwenTokenizer(identity) ??
 		deepSeekTokenizer(identity) ??

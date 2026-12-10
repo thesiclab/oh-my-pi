@@ -674,6 +674,8 @@ export interface OpenAICompat {
 	nativeKimiK3Reasoning?: boolean;
 	/** GLM-5.2 accepts Z.ai's `reasoning_effort` dialect alongside binary thinking. */
 	zaiReasoningEffortDialect?: boolean;
+	/** Send `thinking.clear_thinking: false` so Z.ai keeps earlier assistant reasoning in context. */
+	zaiPreservedThinking?: boolean;
 	/** Clamp the requested max output tokens to the model's advertised ceiling. */
 	clampOutputToModelMax?: boolean;
 	/** Strip image inputs before encoding (text-only serving of a multimodal id). */
@@ -1670,8 +1672,8 @@ export interface PriorityLane {
 
 /**
  * Local raw-text counters exclude chat framing and provider-side multimodal
- * tokens. Google's SDK selects Gemma 3 or 4 for specific Gemini IDs;
- * gemini4 is reconstructed from billed counts and approximate.
+ * tokens. `o200k-estimate` uses the generic o200k_base vocabulary without
+ * treating it as the model's own tokenizer.
  */
 export const MODEL_TOKENIZERS = [
 	"claude-v3",
@@ -1687,9 +1689,7 @@ export const MODEL_TOKENIZERS = [
 	"llama4",
 	"cl100k",
 	"o200k",
-	"gemma3",
-	"gemma4",
-	"gemini4",
+	"o200k-estimate",
 ] as const;
 export type ModelTokenizer = (typeof MODEL_TOKENIZERS)[number];
 

@@ -1,18 +1,7 @@
-# Trailcam deviations
+# Trailcam issue #11 deviations
 
-## Issue #9: dependency license scan
-
-- This checkout has no installed Rust toolchain, Cargo registry cache, or
-  `cargo-deny` binary. Offline `cargo metadata` fails in rustup before Cargo
-  starts. Bun's local cache supplies only a subset of locked dependencies;
-  there is no `node_modules` tree. Dependencies could not be fetched.
-- The checked-in audit uses exact-version manifest data where available and
-  labels additional evidence from existing upstream notices. Unknown and
-  non-allowed licenses remain flagged for Dan. No unknown license was guessed
-  or approved, and no dependency was removed. A clean full scan and a real
-  release `THIRD-PARTY-NOTICES` require provisioned dependency metadata and
-  resolution of the remaining flags. The offline gate fails closed meanwhile.
-- CI workflow wiring is intentionally not part of this patch, per issue #7.
-  The command and exit codes are documented in
-  [the scanner guide](docs/trailcam/license-scan.md). The upstream Rust
-  cargo-deny job and allow list were left intact.
+- The base has no separate Trailcam preload or bundled extension directory. The new `trailcam` source launcher is opt-in by entry point; it does not rename or alter the default behavior of upstream package or release binaries. It requires Bun and an installed source checkout for ordinary agent commands. `trust` itself needs no installed dependencies. Invoke the source launcher directly from the checkout or put the checkout in `PATH` (not a symlink to the launcher).
+- No standalone Trailcam release artifact is produced by the unchanged upstream build command. A fork build can use the existing compiler with `trailcam-entry.ts` as its entrypoint; that packaging was not verified here.
+- Existing, eagerly admitted factories and MCP connections are not revoked in place. Restart to apply an allowlist removal to them. Entry checks are not a sandbox, dependency graph verifier, or atomic open-and-execute operation.
+- The small upstream patch does not mediate separate readers that bypass extension/module and capability discovery: examples include direct config overlays and command-backed `models.yml` or auth-broker settings, auto-selected LSP/DAP/Python binaries, git/worktree hooks, shell rc/direnv, and plugin install lifecycle scripts. A source hook whose binary or dependencies are started by another interpreter is only admitted by its recorded source path, not transitively. This is not full coverage of the first attempt's broader inventory.
+- The offline verification checkout lacks the workspace install, generated assets and native addon. The 1,160-pass baseline and the integrated session-level trust test need a prepared checkout; see the verification summary for actual results.

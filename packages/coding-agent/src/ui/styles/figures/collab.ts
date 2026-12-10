@@ -11,7 +11,11 @@ function paintCollabPrompt(node: UiNode, cx: PaintContext): Block {
 	const sender = termOf<CollabPromptTerm>(node).sender ?? "guest";
 	const head = ` ${theme.fg("accent", `\x1b[1m«${sender}»\x1b[22m ›`)}`;
 	const prompt = node.children().find(child => child.kind === "md");
-	return { rows: [truncate(head, cx.width), ...(prompt ? bubbleRows(cx, prompt, cx.width) : [])] };
+	const block = prompt && bubbleRows(cx, prompt, cx.width);
+	return {
+		rows: [truncate(head, cx.width), ...(block?.rows ?? [])],
+		copyRows: block?.copyRows && [undefined, ...block.copyRows],
+	};
 }
 
 const QR_OPEN = "\x1b[47m\x1b[30m";

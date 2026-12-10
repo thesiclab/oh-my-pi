@@ -17,7 +17,7 @@
  * - In a text terminal (`src/ui/styles/dock/status.ts`): the status row's
  *   rows; on a short terminal the todo HUD folds into it, docked right.
  */
-import { type Accessor, computed, type JSXNode, signal } from "@oh-my-pi/pi-tui";
+import { type Accessor, computed, type JSXNode, signal, type UiNode } from "@oh-my-pi/pi-tui";
 import "../styles/dock";
 import { TodoChecklist, type TodoHudModel } from "./todo";
 import { RetryHint, WorkingRow, type WorkingSpec } from "./working";
@@ -88,22 +88,28 @@ export class StatusHudModel {
 		(this.todo?.compact() === true && this.todo.window() !== undefined);
 }
 
-/** See the module docs. */
-export function StatusHud(props: { readonly model: StatusHudModel }): JSXNode {
+/** The same working/retry control in the dock or the composer's fixed activity slot. */
+export function StatusContent(props: { readonly model: StatusHudModel; readonly now?: () => number }): UiNode {
 	const model = props.model;
-	const status = (
+	return (
 		<col key="status" role="omp.hud.status">
 			{() => {
 				const row = model.current();
 				if (!row) return undefined;
 				return row.kind === "working" ? (
-					<WorkingRow spec={row.spec} onInterrupt={() => model.onInterrupt?.()} />
+					<WorkingRow spec={row.spec} now={props.now} onInterrupt={() => model.onInterrupt?.()} />
 				) : (
 					<RetryHint retryKey={row.retryKey} />
 				);
 			}}
 		</col>
-	);
+	) as UiNode;
+}
+
+/** See the module docs. */
+export function StatusHud(props: { readonly model: StatusHudModel; readonly now?: () => number }): JSXNode {
+	const model = props.model;
+	const status = StatusContent(props);
 	const caption = (): JSXNode => {
 		const text = model.current() ? undefined : model.trayCaption();
 		return (

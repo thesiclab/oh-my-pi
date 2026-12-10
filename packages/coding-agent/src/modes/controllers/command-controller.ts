@@ -57,7 +57,13 @@ import { buildToolsMarkdown } from "../../slash-commands/helpers/tools-markdown"
 import type { AsyncJobSnapshotItem } from "../../session/agent-session";
 import { buildJobTree, jobTreeGuide, jobTreeIndent } from "../view-model/overlays/job-tree";
 import type { AuthStorage, OAuthAccountIdentity } from "../../session/auth-storage";
-import { type CompactMode, findCompactMode } from "../../session/compact-modes";
+import {
+	type CompactMode,
+	findCompactMode,
+	formatShakeSummary,
+	type ShakeMode,
+	type ShakeResult,
+} from "../../session/compaction";
 import {
 	currentRuntimeIdentity,
 	formatRuntimeIdentity,
@@ -73,7 +79,6 @@ import {
 	runSessionWorktreeHook,
 } from "../../session/session-worktree";
 import type { SessionWorktree } from "../../worktree/backend";
-import { formatShakeSummary, type ShakeMode, type ShakeResult } from "../../session/shake-types";
 import {
 	codexUsagePlan,
 	formatActiveAccountLabel,
@@ -104,6 +109,7 @@ import {
 	bindExhaustedUsageWindows,
 	collapseSharedUsageReports,
 	formatLimitTitle,
+	shownWindowLabel,
 	summarizeUsageResetCredits,
 } from "../../session/usage-display";
 import { formatAiuCredits } from "../../session/aiu-billing";
@@ -126,6 +132,7 @@ import {
 } from "../../subprocess/terminal-launch";
 import { resolveCliEntryCmd } from "../../subprocess/worker-client";
 import { appInterruptKeys } from "../../config/keybindings/matchers";
+import type { Keybinding } from "../../config/keybindings/app-keybindings";
 import { buildHotkeysMarkdown } from "../../ui/keys/hotkeys";
 import { actionKey } from "../../ui/keys/hints";
 import { ContextViewerModel, contextHead } from "../../ui/overlays/panels/context-viewer";
@@ -303,9 +310,10 @@ export class CommandController {
 	 * `/usage`, its body scrolled by the terminal once it is long, closed by
 	 * Esc or Close.
 	 */
-	showCommandReport(options: { title: string; head?: TspText; body: () => JSXNode }): void {
+	showCommandReport(options: { title: string; head?: TspText; body: () => JSXNode; toggle?: Keybinding }): void {
 		this.#clearReport();
 		this.#closeReportSheet();
+		const toggle = options.toggle;
 		const native = this.ctx.shell.native();
 		const size = this.ctx.shell.size;
 		/** `measure` sizes the report at its natural height before it is placed. */
@@ -316,6 +324,7 @@ export class CommandController {
 				title: options.title,
 				body: options.body(),
 				closeKey: actionKey("app.interrupt", this.ctx.keybindings),
+				toggle: toggle && (key => key.kind !== "release" && this.ctx.keybindings.matches(key, toggle)),
 				focused: () => placement() === "page" || placement() === "sheet",
 				maxRows: () => {
 					const at = placement();
@@ -2276,7 +2285,11 @@ export class CommandController {
 
 		const dropped =
 			result.toolResultsDropped +
+			(result.toolResultsCompacted ?? 0) +
 			result.blocksDropped +
+			(result.blocksCompacted ?? 0) +
+			(result.proseDropped ?? 0) +
+			(result.proseCompacted ?? 0) +
 			(result.imagesDropped ?? 0) +
 			(result.thinkingBlocksDropped ?? 0) +
 			(result.interruptedThinkingNotesDropped ?? 0);
@@ -2455,11 +2468,8 @@ function resolveProviderUsageTotal(reports: UsageReport[]): number {
 }
 
 function formatWindowSuffix(label: string, windowLabel: string, uiTheme: Theme): string {
-	const normalizedLabel = label.toLowerCase();
-	const normalizedWindow = windowLabel.toLowerCase();
-	if (normalizedWindow === "quota window") return "";
-	if (normalizedLabel.includes(normalizedWindow)) return "";
-	return uiTheme.fg("dim", `(${windowLabel})`);
+	const shown = shownWindowLabel(label, windowLabel);
+	return shown ? uiTheme.fg("dim", `(${shown})`) : "";
 }
 
 /** ` (org · plan)` suffix for providers whose orgName is an organization. */

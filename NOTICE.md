@@ -16,12 +16,11 @@ Oh My Pi is itself a fork of [Pi](https://github.com/badlogic/pi-mono) by Mario 
   - [python/robomp/THIRD-PARTY-NOTICES.txt](python/robomp/THIRD-PARTY-NOTICES.txt)
   - [crates/shell/NOTICE](crates/shell/NOTICE)
   - [packages/coding-agent/src/markit/NOTICE](packages/coding-agent/src/markit/NOTICE)
-- Gemma is provided under and subject to the Gemma Terms of Use found at gemma.ai/resources/terms.
-  The Gemma 3 tokenizer data is embedded in `crates/natives/data/gemma3.bin.zst`; see
-  [gemma3-NOTICE.txt](crates/natives/data/gemma3-NOTICE.txt) and
-  [gemma3-TERMS.txt](crates/natives/data/gemma3-TERMS.txt). The Gemma 4 tokenizer data is under Apache-2.0.
+- Trailcam bundles the MIT adapter derived from [Essence](https://github.com/thesiclab/essence)'s `adapters/omp/essence-hooks.ts`, relicensed by its author. The rest of Essence is a separate AGPL-3.0-or-later package.
+
+Trailcam does not ship Gemma or Gemini tokenizer data; Gemma/Gemini models are counted with o200k_base as an estimate.
 
 ## Rule for changes in this fork
 
-Never remove or edit a LICENSE, NOTICE or THIRD-PARTY-NOTICES file, or a copyright line, that came from
-upstream. Changes made in this fork are marked in the commit history.
+Preserve upstream licenses, notices, and copyright lines for material this fork ships. Remove
+notices specific to material that is removed. Changes made in this fork are marked in the commit history.

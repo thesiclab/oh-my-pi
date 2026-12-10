@@ -62,7 +62,7 @@ export interface BuildProduct {
 /** omp's standalone binary, named like its GitHub release asset: `omp-darwin-arm64`, `omp-windows-x64.exe`. */
 export const OMP_BUILD: BuildProduct = {
 	id: "omp",
-	fileName: host => `${APP_NAME}-${host.asset}${host.windows ? ".exe" : ""}`,
+	fileName: host => `omp-${host.asset}${host.windows ? ".exe" : ""}`,
 };
 
 /** Service target OS and release file OS per platform (Linux depends on libc). */
@@ -257,7 +257,10 @@ export async function fetchBuild(selector: BuildSelector, options: FetchBuildOpt
 	let body: unknown;
 	try {
 		response = await (options.fetchImpl ?? fetch)(url, {
-			headers: { Accept: "application/json", "User-Agent": `${APP_NAME}/${VERSION}` },
+			headers: {
+				Accept: "application/json",
+				"User-Agent": `${product === OMP_BUILD ? product.id : APP_NAME}/${VERSION}`,
+			},
 			signal: withTimeoutSignal(timeoutMs),
 		});
 		try {
@@ -271,7 +274,7 @@ export async function fetchBuild(selector: BuildSelector, options: FetchBuildOpt
 	}
 
 	if (response.status === 404 && isRecord(body) && body.error === "no_build") {
-		const hint = product === OMP_BUILD && channel === "canary" ? ` Try \`${APP_NAME} update --stable\`.` : "";
+		const hint = product === OMP_BUILD && channel === "canary" ? " Try `omp update --stable`." : "";
 		throw new Error(`No ${what} is published on ${origin} yet.${hint}`);
 	}
 	if (!response.ok) throw new Error(`${origin} answered ${response.status} ${response.statusText} for the ${what}`);

@@ -41,14 +41,13 @@ import type { AgentSession } from "../session/agent-session";
 import type { RequestTrace } from "../session/request-trace";
 import type { AgentViewSession } from "../session/agent-session-handle";
 import type { DroppedPrompt, PromptFollowUp } from "../session/agent-session-types";
-import type { CompactMode } from "../session/compact-modes";
+import type { CompactMode, ShakeMode } from "../session/compaction";
 import type { ToolActivityMode } from "./settings";
 import type { ForeignSessionSource } from "../session/foreign-session-store";
 import type { HistoryStorage } from "../session/history-storage";
 import type { SessionContext } from "../session/session-context";
 import type { SessionContinuation } from "../session/session-listing";
 import type { SessionManager } from "../session/session-manager";
-import type { ShakeMode } from "../session/shake-types";
 import type { CacheInvalidation } from "../session/transcript/cache-invalidation-marker";
 import type { BashExecutionMessage, PythonExecutionMessage } from "../session/transcript/messages";
 import type { ServedModelMismatch, ServedModelTracker } from "../session/transcript/served-model-marker";
@@ -61,6 +60,7 @@ import type {
 	DeferredCommandModel,
 	HookWidgetsModel,
 	HudPillsModel,
+	JobLinesModel,
 	ModelCycleModel,
 	ProgressHudModel,
 	QueueModel,
@@ -163,6 +163,8 @@ export interface DockModels {
 	 *  background compaction (`status.background.run`), the idle tok/s trailer. Prefer the
 	 *  context's working-row methods ({@link InteractiveModeContext.showWorking}) over `status.row`. */
 	readonly status: StatusHudModel;
+	/** `jobs` slot: the main session's live background jobs, one line each under the working row. */
+	readonly jobs: JobLinesModel;
 	/** `todo` slot (and natively the activity line): the plan. Fed through {@link InteractiveModeContext.setTodos}. */
 	readonly todo: TodoHudModel;
 	/** `subagents` slot: running agents. `onFocus`/`onToggle` are wired by the interactive mode. */
@@ -179,7 +181,7 @@ export interface DockModels {
 	readonly deferred: DeferredCommandModel;
 	/** Native only, `pills` slot: agents/jobs pills and job widgets. */
 	readonly pills: HudPillsModel;
-	/** Native only, `tray` slot: background agent and job cards. */
+	/** Native only, `tray` slot: background agent cards. */
 	readonly tray: TrayModel;
 }
 
@@ -332,6 +334,8 @@ export interface PendingTool {
 	readonly call?: ToolCall;
 	readonly group?: ReadGroup;
 	readonly reply?: AssistantView;
+	/** An independently selectable activity row; later polls or todo updates must not replace it. */
+	readonly keepActivityRow?: boolean;
 	/** Streamed (or final) args; `timestamp` dates a read joining a group (wall-clock ms, default now). */
 	updateArgs(args: unknown, toolCallId: string, timestamp?: number): void;
 	/** The edit preview a streaming edit-like call pushes. */
@@ -471,7 +475,7 @@ export interface InteractiveModeContext {
 	 * title, notifications; `host.replayHistory()` rebuilds terminal scrollback).
 	 * Rendering is reactive: there is no render request; changing a signal repaints.
 	 *
-	 * Slots the interactive mode owns (do not `set` them): `composer`, `status`, `todo`,
+	 * Slots the interactive mode owns (do not `set` them): `composer`, `status`, `jobs`, `todo`,
 	 * `subagents`, `pendingMessages`, `pendingShell`, `modelCycle`, `deferredCommand`, `progress`,
 	 * `attachments`, `editorGap`, `widgetsAbove`, `widgetsBelow`, `pills`, `tray` (feed {@link hud}
 	 * instead). Slots controllers fill: `ask`, `btw`, `omfg`, `cleanse`, `errorBanner` (via
@@ -559,6 +563,8 @@ export interface InteractiveModeContext {
 		/** `dims`: the pasted image's size, for its `[Image #N, WxH]` marker. */
 		attachImage(image: ImageContent, dims?: { readonly width: number; readonly height: number }): void;
 		setText(text: string): void;
+		/** Type `text` at the caret as it is, never read as a pasted path: how a refused path paste lands. */
+		insertText(text: string): void;
 	};
 	/** Focus the main view on an agent's live session (delegates to SessionFocusController.focusAgent). */
 	focusAgentSession(id: string): Promise<void>;
@@ -670,6 +676,7 @@ export interface InteractiveModeContext {
 	toolOutputExpanded: boolean;
 	/** How tool activity shows: `display.toolActivity` (reactive, see {@link toolOutputExpanded}). */
 	toolActivity: ToolActivityMode;
+	readonly splitToolDetails?: boolean;
 	todoExpanded: boolean;
 	planModeEnabled: boolean;
 	vibeModeEnabled: boolean;
@@ -1172,8 +1179,6 @@ export interface InteractiveModeContext {
 	showJobsSheet(selected?: string): void;
 	/** On a native host with the tray: open the Tape (the fleet over time); false elsewhere. */
 	openFleetTape(): boolean;
-	/** On a native host with the tray: move the keys into its glance; false elsewhere or with nothing on it. */
-	focusFleet(): boolean;
 	/** Clear the docked command report; false when none was shown (Esc falls through). */
 	dismissCommandReport(): boolean;
 	/**

@@ -153,21 +153,28 @@ describe("countTokens", () => {
 		expect(counted).toBeGreaterThan(natives.countTokens(text, natives.Encoding.O200kBase));
 	});
 
-	test("uses the bundled Gemini model's raw-text vocabulary, not a family-wide guess", () => {
-		const legacy = new Tokenizer(getBundledModel("google", "gemini-2.5-flash"));
-		const flash = new Tokenizer(getBundledModel("google", "gemini-3.5-flash"));
-		// Control spellings are ordinary text in the cleaned SentencePiece model,
-		// but explicit added tokens in Gemma 4 E4B's tokenizer.json.
-		const text = "<bos><eos>";
-		expect(legacy.countTokens(text, "strict")).toBe(5);
-		expect(flash.countTokens(text, "strict")).toBe(2);
-		expect(flash.countTokens(["<bos>", "", "<eos>"], "strict")).toBe(2);
-		for (const id of ["gemini-4-argon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-neon"]) {
-			const estimated = new Tokenizer(getBundledModel("google", id));
-			expect(estimated.countTokens(text, "strict")).toBe(natives.countTokens(text, natives.Encoding.Gemini4));
-			expect(estimated.checkTokenBudget(text, 9)).toEqual({ fits: false, tokens: 10, exact: false });
-			expect(estimated.checkTokenBudget(text, 10)).toEqual({ fits: true, tokens: 10, exact: false });
-		}
+	test.each([
+		["google", "gemini-2.5-flash"],
+		["google", "gemini-3.5-flash"],
+		["google", "gemini-4-neon"],
+		["openrouter", "google/gemma-4-31b-it"],
+	] as const)(
+		"counts bundled %s/%s with o200k_base without using the estimate to certify a hard budget",
+		(provider, id) => {
+			const tokenizer = new Tokenizer(bundled(provider, id));
+			const text = "<bos><eos>";
+			const estimated = natives.countTokens(text, natives.Encoding.O200kBase);
+			expect(estimated).toBeLessThan(10);
+			expect(tokenizer.countTokens(text, "strict")).toBe(estimated);
+			expect(tokenizer.countTokens(text, "upperbound")).toBe(10);
+			expect(tokenizer.checkTokenBudget(text, estimated)).toEqual({ fits: false, tokens: 10, exact: false });
+			expect(tokenizer.checkTokenBudget(text, 10)).toEqual({ fits: true, tokens: 10, exact: false });
+		},
+	);
+
+	test("does not reuse a tokenizer across an exact count and an estimate with the same encoding", () => {
+		const tokenizer = new Tokenizer({ tokenizer: "o200k" });
+		expect(tokenizer.countsAlike({ tokenizer: "o200k-estimate" })).toBe(false);
 	});
 
 	test("counts current fragment values without merging boundaries or retaining mutable arrays", () => {

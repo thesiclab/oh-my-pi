@@ -6,7 +6,8 @@ import { parseArgs } from "node:util";
 const EXAMPLE = "packages/coding-agent/examples/extensions/with-deps";
 const SDK = "sdk/rust/omp-rpc";
 const CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index";
-const REPORT = "docs/trailcam/licenses.md";
+const CRATES_IO_SPARSE = "sparse+https://index.crates.io/";
+const REPORT = "docs/trailcam/licenses";
 const NOTICES = "THIRD-PARTY-NOTICES";
 
 type Ecosystem = "npm" | "Rust";
@@ -19,9 +20,11 @@ type Row = {
 	dir?: string;
 	licenseFile?: string;
 	evidence: string;
+	noticeLicense?: string;
 };
 type Decision = Pick<Row, "ecosystem" | "name" | "version" | "source"> & { license: string; reason: string };
 type Result = Row & { allowed: boolean; reason: string };
+type Summary = Record<Ecosystem, { total: number; flagged: number; unknown: number }>;
 type Manifest = { name: string; version: string; license?: unknown };
 type BunLock = {
 	lockfileVersion: number;
@@ -39,7 +42,6 @@ type CargoToml = {
 	};
 	workspace?: { members?: string[]; package?: { version: string; license?: string } };
 };
-type LicensePolicy = { allow: string[]; exceptions?: { crate: string; allow: string[] }[] };
 
 function missing(error: unknown): boolean {
 	return error instanceof Error && "code" in error && error.code === "ENOENT";
@@ -72,7 +74,8 @@ function key(row: Pick<Row, "ecosystem" | "name" | "version" | "source">): strin
 }
 
 function licenseField(value: unknown): string | undefined {
-	return typeof value === "string" ? value.trim() || undefined : undefined;
+	const license = typeof value === "string" ? value.trim() : "";
+	return license && !/^unknown$/i.test(license) ? license : undefined;
 }
 
 async function scanNpm(root: string): Promise<Row[]> {
@@ -142,7 +145,7 @@ async function scanNpm(root: string): Promise<Row[]> {
 		const { name, version } = row;
 		for (const dir of installed) {
 			const manifest = await npmManifest(dir, name, version);
-			if (manifest) return { ...row, dir, license: licenseField(manifest.license), evidence: "installed package.json" };
+			if (manifest) return withNpmManifest(row, manifest, dir, "installed package.json");
 		}
 		if (canUseCache) {
 			const parent = path.join(cache, path.dirname(name));
@@ -156,30 +159,47 @@ async function scanNpm(root: string): Promise<Row[]> {
 				if (!file.startsWith(prefix)) continue;
 				const dir = path.join(parent, file);
 				const manifest = await npmManifest(dir, name, version);
-				if (manifest) return { ...row, dir, license: licenseField(manifest.license), evidence: "Bun cache package.json" };
+				if (manifest) return withNpmManifest(row, manifest, dir, "Bun cache package.json");
 			}
 		}
 		return row;
 	}));
 }
 
+function withNpmManifest(row: Row, manifest: Manifest, dir: string, evidence: string): Row {
+	const license = licenseField(manifest.license);
+	return license || !row.license ? { ...row, dir, license, evidence } : { ...row, dir };
+}
+
+function crateSource(pkg: Crate): string | null {
+	return pkg.source === CRATES_IO_SPARSE ? CRATES_IO : pkg.source ?? null;
+}
+
 function crateId(pkg: Crate): string {
-	return JSON.stringify([pkg.name, pkg.version, pkg.source ?? null]);
+	// Cargo's package IDs are opaque, and path entries have no source in the lockfile.
+	return JSON.stringify([pkg.name, pkg.version, crateSource(pkg)]);
 }
 
 async function scanCargo(root: string): Promise<{ rows: Row[]; errors: string[] }> {
 	const errors: string[] = [];
 	const rows = new Map<string, Row>();
-	const metadata = new Map<string, CargoPackage>();
-	const local = new Map<string, CargoPackage>();
 	const registry = path.join(Bun.env.CARGO_HOME || path.join(os.homedir(), ".cargo"), "registry/src");
-	const registryDirs = (await names(registry)).filter(name => name.startsWith("index.crates.io-") || name === "github.com-1ecc6299db9ec823");
-	const locks: Crate[] = [];
+	const registryDirs = (await names(registry)).filter(
+		name => name.startsWith("index.crates.io-") || name === "github.com-1ecc6299db9ec823",
+	);
 	for (const project of ["", SDK]) {
 		const dir = path.join(root, project);
+		// Resolve source-less packages within their own workspace before deduplicating reports.
+		const metadata = new Map<string, CargoPackage>();
+		const local = new Map<string, CargoPackage>();
 		const args = ["cargo", "metadata", "--locked", "--offline", "--all-features", "--format-version", "1"];
 		try {
-			const child = Bun.spawn(args, { cwd: dir, stdout: "pipe", stderr: "pipe" });
+			const child = Bun.spawn(args, {
+				cwd: dir,
+				env: { ...Bun.env, RUSTUP_AUTO_INSTALL: "0" },
+				stdout: "pipe",
+				stderr: "pipe",
+			});
 			const [stdout, stderr, code] = await Promise.all([
 				new Response(child.stdout).text(),
 				new Response(child.stderr).text(),
@@ -193,7 +213,6 @@ async function scanCargo(root: string): Promise<{ rows: Row[]; errors: string[] 
 		}
 		const lock = await toml<{ version: number; package?: Crate[] }>(path.join(dir, "Cargo.lock"));
 		if (lock.version !== 4) throw new Error(`Unsupported Cargo.lock version in ${dir}`);
-		if (lock.package) locks.push(...lock.package);
 		const manifest = await toml<CargoToml>(path.join(dir, "Cargo.toml"));
 		const workspace = manifest.workspace?.package;
 		for (const member of [...(manifest.workspace?.members ?? []), ...(manifest.package ? ["."] : [])]) {
@@ -212,38 +231,49 @@ async function scanCargo(root: string): Promise<{ rows: Row[]; errors: string[] 
 			};
 			local.set(crateId(record), record);
 		}
-	}
-	for (const pkg of locks) {
-		const id = crateId(pkg);
-		if (rows.has(id)) continue;
-		let manifest = metadata.get(id);
-		let evidence = "cargo metadata";
-		if (!manifest) {
-			manifest = local.get(id);
-			evidence = "workspace Cargo.toml";
-		}
-		if (!manifest && pkg.source === CRATES_IO) {
-			// Some lockfile entries are not selected even by --all-features.
-			for (const sourceDir of registryDirs) {
-				const file = path.join(registry, sourceDir, `${pkg.name}-${pkg.version}`, "Cargo.toml");
-				try {
-					const data = (await toml<CargoToml>(file)).package;
-					if (data?.name !== pkg.name || data.version !== pkg.version) continue;
-					manifest = {
-						...pkg,
-						license: licenseField(data.license),
-						license_file: licenseField(data["license-file"]),
-						manifest_path: file,
-					};
-					evidence = "registry Cargo.toml";
-					break;
-				} catch (error) {
-					if (!missing(error)) throw error;
+		for (const pkg of lock.package ?? []) {
+			const id = crateId(pkg);
+			const source = crateSource(pkg);
+			let manifest = metadata.get(id);
+			let evidence = "cargo metadata";
+			if (!manifest) {
+				manifest = local.get(id);
+				evidence = "workspace Cargo.toml";
+			}
+			if (!manifest && source === CRATES_IO) {
+				// Some lockfile entries are not selected even by --all-features.
+				for (const sourceDir of registryDirs) {
+					const file = path.join(registry, sourceDir, `${pkg.name}-${pkg.version}`, "Cargo.toml");
+					try {
+						const data = (await toml<CargoToml>(file)).package;
+						if (data?.name !== pkg.name || data.version !== pkg.version) continue;
+						manifest = {
+							...pkg,
+							license: licenseField(data.license),
+							license_file: licenseField(data["license-file"]),
+							manifest_path: file,
+						};
+						evidence = "registry Cargo.toml";
+						break;
+					} catch (error) {
+						if (!missing(error)) throw error;
+					}
 				}
 			}
+			const dir = manifest ? path.dirname(manifest.manifest_path) : undefined;
+			const row: Row = {
+				ecosystem: "Rust",
+				name: pkg.name,
+				version: pkg.version,
+				source: source ?? `workspace:${dir ? path.relative(root, dir) || "." : `${project || "."} (unresolved)`}`,
+				dir,
+				license: licenseField(manifest?.license),
+				licenseFile: manifest?.license_file ?? undefined,
+				evidence: manifest ? evidence : "Cargo manifest unavailable",
+			};
+			const reportId = key(row);
+			if (!rows.get(reportId)?.license) rows.set(reportId, row);
 		}
-		const dir = manifest ? path.dirname(manifest.manifest_path) : undefined;
-		rows.set(id, { ecosystem: "Rust", name: pkg.name, version: pkg.version, source: pkg.source ?? (dir ? `workspace:${path.relative(root, dir)}` : "workspace"), dir, license: licenseField(manifest?.license), licenseFile: manifest?.license_file ?? undefined, evidence: manifest ? evidence : "Cargo manifest unavailable" });
 	}
 	return { rows: [...rows.values()], errors };
 }
@@ -309,48 +339,58 @@ async function addNoticeEvidence(root: string, rows: Row[]): Promise<void> {
 		const licenses = row.source === CRATES_IO ? rust.get(id) : undefined;
 		// Multiple Rust notice blocks may represent cumulative obligations, not alternatives.
 		const license = licenses ? [...licenses].sort().join(" AND ") : row.source === "npm registry" ? npm.get(id) : undefined;
-		if (license) Object.assign(row, { license, evidence: "upstream notices only; manifest unverified" });
+		if (license) row.noticeLicense = license;
 	}
 }
 
-function evaluate(row: Row, policy: LicensePolicy, decisions: Map<string, Decision>): Result {
+function evaluate(row: Row, allowed: Set<string>, decisions: Map<string, Decision>): Result {
 	const { license } = row;
 	if (!license) return { ...row, allowed: false, reason: "Unknown license" };
-	const allowed = new Set(policy.allow);
 	if (permits(license, allowed, row.ecosystem === "Rust")) return { ...row, allowed: true, reason: "Allow list" };
-	if (row.ecosystem === "Rust" && row.source === CRATES_IO) {
-		const exception = policy.exceptions?.find(item => item.crate === `${row.name}@${row.version}`);
-		if (exception && permits(license, new Set([...allowed, ...exception.allow]), true)) {
-			return { ...row, allowed: true, reason: "Exact-version deny.toml exception" };
-		}
-	}
 	const decision = decisions.get(key(row));
 	if (decision?.license === license) return { ...row, allowed: true, reason: decision.reason };
-	return { ...row, allowed: false, reason: "Needs Dan’s decision" };
+	return { ...row, allowed: false, reason: "Not on allow list" };
 }
 
 function displayLicense(row: Row): string {
 	return row.license ?? (row.licenseFile ? `Unknown (license file: ${row.licenseFile})` : "Unknown");
 }
 
-function renderReport(rows: Result[]): string {
-	const cell = (value: string) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll("|", "&#124;").replace(/\s+/g, " ");
+function summarize(rows: Result[]): Summary {
+	const summary: Summary = {
+		npm: { total: 0, flagged: 0, unknown: 0 },
+		Rust: { total: 0, flagged: 0, unknown: 0 },
+	};
+	for (const row of rows) {
+		const group = summary[row.ecosystem];
+		++group.total;
+		if (!row.allowed) ++group.flagged;
+		if (!row.license) ++group.unknown;
+	}
+	return summary;
+}
+
+function renderReport(rows: Result[], summary: Summary, errors: string[]): string {
+	const cell = (value: string) =>
+		value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll("|", "&#124;").replace(/\s+/g, " ");
 	const lines = [
 		"# Trailcam dependency licenses",
 		"",
-		"Generated by `bun scripts/trailcam/license-scan.ts --report`. See [scanner usage and policy](license-scan.md).",
-		"Rows based only on upstream notices are provisional and do not satisfy the CI gate.",
+		"Generated by `bun run license:scan --report`. See [scanner usage and policy](license-scan.md).",
+		"Upstream notice evidence is provisional and never satisfies the gate.",
 		"",
 	];
-	for (const ecosystem of ["npm", "Rust"]) {
-		const group = rows.filter(row => row.ecosystem === ecosystem);
-		const flagged = group.filter(row => !row.allowed).length;
-		lines.push(`- ${ecosystem}: ${group.length} packages, ${flagged} flagged (${group.filter(row => !row.license).length} unknown).`);
+	for (const [ecosystem, { total, flagged, unknown }] of Object.entries(summary)) {
+		lines.push(`- ${ecosystem}: ${total} packages, ${flagged} flagged (${unknown} unknown).`);
+	}
+	if (errors.length) {
+		lines.push("", "Offline metadata errors:", ...errors.map(error => `- ${cell(error)}`));
 	}
 	lines.push("", "| Ecosystem | Package | Version | License | Status | Source and evidence |", "| --- | --- | --- | --- | --- | --- |");
 	for (const row of rows) {
-		const columns = [row.ecosystem, row.name, row.version, displayLicense(row), row.allowed ? `allowed — ${row.reason}` : `flagged — ${row.reason}`, `${row.source}; ${row.evidence}`];
-		lines.push(`| ${columns.map(cell).join(" | ")} |`);
+		const evidence = `${row.source}; ${row.evidence}${row.noticeLicense ? `; upstream notice: ${row.noticeLicense}` : ""}`;
+		const status = `${row.allowed ? "allowed" : "flagged"} — ${row.reason}`;
+		lines.push(`| ${[row.ecosystem, row.name, row.version, displayLicense(row), status, evidence].map(cell).join(" | ")} |`);
 	}
 	return `${lines.join("\n")}\n`;
 }
@@ -383,7 +423,8 @@ async function renderNotices(rows: Result[]): Promise<string> {
 async function main(root: string): Promise<number> {
 	const { values } = parseArgs({ options: { report: { type: "boolean" }, notices: { type: "boolean" } } });
 	if (values.report && values.notices) throw new Error("Choose --report or --notices, not both");
-	const { licenses: policy } = await toml<{ licenses: LicensePolicy }>(path.join(root, "deny.toml"));
+	const policy = await toml<{ allow: string[] }>(path.join(root, "scripts/trailcam/license-policy.toml"));
+	const allowed = new Set(policy.allow);
 	const { decision } = await toml<{ decision: Decision[] }>(path.join(root, "scripts/trailcam/license-decisions.toml"));
 	const decisions = new Map<string, Decision>();
 	for (const entry of decision) {
@@ -403,13 +444,23 @@ async function main(root: string): Promise<number> {
 	}
 	const [npm, cargo] = await Promise.all([scanNpm(root), scanCargo(root)]);
 	const rows = [...npm, ...cargo.rows].sort((a, b) => key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0);
-	if (values.report) await addNoticeEvidence(root, rows);
-	const results = rows.map(row => evaluate(row, policy, decisions));
+	const results = rows.map(row => evaluate(row, allowed, decisions));
+	const summary = summarize(results);
 	const flagged = results.filter(row => !row.allowed);
-	if (values.report) await Bun.write(path.join(root, REPORT), renderReport(results));
+	if (values.report) {
+		await addNoticeEvidence(root, results);
+		const packages = results.map(({ dir: _dir, ...row }) => ({ ...row, license: row.license ?? null }));
+		await Promise.all([
+			Bun.write(path.join(root, `${REPORT}.md`), renderReport(results, summary, cargo.errors)),
+			Bun.write(path.join(root, `${REPORT}.json`), `${JSON.stringify({ summary, errors: cargo.errors, packages }, null, 2)}\n`),
+		]);
+	}
 	for (const error of cargo.errors) console.error(error);
-	for (const row of flagged.slice(0, 20)) console.error(`${row.ecosystem} ${row.name}@${row.version}: ${displayLicense(row)} — ${row.reason}`);
-	console.log(`Scanned ${npm.length} npm packages and ${cargo.rows.length} Rust crates; ${flagged.length} flagged (${flagged.filter(row => !row.license).length} unknown).`);
+	for (const row of flagged.slice(0, 20)) {
+		console.error(`${row.ecosystem} ${row.name}@${row.version}: ${displayLicense(row)} — ${row.reason}`);
+	}
+	console.log(`Scanned ${npm.length} npm packages and ${cargo.rows.length} Rust crates; ${flagged.length} flagged (${summary.npm.unknown + summary.Rust.unknown} unknown).`);
+	if (values.report) console.log(`Full inventory: ${REPORT}.md and ${REPORT}.json`);
 	if (flagged.length || cargo.errors.length) return 1;
 	if (values.notices) await Bun.write(path.join(root, NOTICES), await renderNotices(results));
 	return 0;

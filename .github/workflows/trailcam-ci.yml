@@ -1,0 +1,62 @@
+name: Trailcam CI
+
+'on':
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-smoke:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Install verified Bun 1.4.5
+        working-directory: ${{ runner.temp }}
+        run: |
+          asset=bun-linux-x64.zip
+          curl --fail --silent --show-error --location --output "$asset" \
+            "https://github.com/oven-sh/bun/releases/download/bun-v1.4.5/$asset"
+          # GitHub release asset digest for oven-sh/bun, tag bun-v1.4.5.
+          printf '%s  %s\n' '94559b3b528995a49452f9f2404cec74f2efd7d06e0a000a8cd214b02c3666eb' "$asset" | sha256sum --check --strict
+          unzip -q "$asset"
+          test "$(./bun-linux-x64/bun --version)" = '1.4.5'
+          printf '%s\n' "$PWD/bun-linux-x64" >> "$GITHUB_PATH"
+      - name: Check repository Rust toolchain and CMake
+        run: |
+          rustc --version
+          cmake --version
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+      - name: Build native addon
+        run: OMP_NATIVE_CARGO_PROFILE=ci bun run build:native
+      - name: Smoke-test CLI entrypoints
+        run: bun run ci:test:smoke
+      - name: Test updater
+        run: bun test packages/coding-agent/test/update-cli.test.ts
+      - name: Prepare locked dependency metadata
+        run: |
+          bun install --frozen-lockfile --ignore-scripts --linker hoisted --os='*' --cpu='*'
+          (cd site && bun install --frozen-lockfile --ignore-scripts --linker hoisted --os='*' --cpu='*')
+          (cd .omp/tools && bun install --frozen-lockfile --ignore-scripts --linker hoisted --os='*' --cpu='*')
+          cargo fetch --locked
+          cargo fetch --locked --manifest-path sdk/rust/omp-rpc/Cargo.toml
+      - name: Test the license gate
+        run: bun test scripts/trailcam/license-scan.test.ts
+      - name: Scan dependency licenses offline
+        id: license-scan
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: bun run license:scan --report
+      - name: Upload license reports
+        if: ${{ !cancelled() && (steps.license-scan.outcome == 'success' || steps.license-scan.outcome == 'failure') }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: trailcam-dependency-licenses
+          path: |
+            docs/trailcam/licenses.md
+            docs/trailcam/licenses.json

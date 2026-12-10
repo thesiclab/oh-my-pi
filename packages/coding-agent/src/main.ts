@@ -5,7 +5,7 @@ import type { ThinkingLevel } from "@oh-my-pi/pi-agent-core/thinking";
 import type { ImageContent, Model } from "@oh-my-pi/pi-ai";
 import { getModelPricingStatus, modelsAreEqual, routedModelsAreEqual } from "@oh-my-pi/pi-catalog/models";
 import type { ModelKind } from "@oh-my-pi/pi-catalog/types";
-import { ensureSqliteLockShim, errorMessage, isEnoent, isEnotdir } from "@oh-my-pi/pi-utils";
+import { ensureSqliteLockShim, errorMessage, isEnoent, isEnotdir, prompt } from "@oh-my-pi/pi-utils";
 import { bindAgentMesh } from "./irc/mesh";
 import {
 	APP_NAME,
@@ -17,7 +17,8 @@ import {
 	setProjectDir,
 	VERSION,
 } from "@oh-my-pi/pi-utils/dirs";
-import { $env, isBunTestRuntime, isCompiledBinary, setInteractiveHost } from "@oh-my-pi/pi-utils/env";
+import { $env, getLaunchShellEnv, isBunTestRuntime, setInteractiveHost } from "@oh-my-pi/pi-utils/env";
+import { tryAcquireFileLock } from "@oh-my-pi/pi-utils/file-lock";
 import * as logger from "@oh-my-pi/pi-utils/logger";
 import * as postmortem from "@oh-my-pi/pi-utils/postmortem";
 import { fuzzyFilter } from "./utils/fuzzy";
@@ -40,11 +41,11 @@ import { buildInitialMessage } from "./cli/initial-message";
 import { KeybindingsManager } from "./config/keybindings/keybindings";
 import { formatKeyHint } from "./ui/keys/hints";
 import type { SessionPickerOptions } from "./modes/view-model/apps/session-picker";
-import type * as BuildService from "./cli/build-service";
-import type * as AutoUpdate from "./cli/auto-update";
-import type * as UpdateCli from "./cli/update-cli";
+import { isTrailcamEntry } from "./trailcam/environment";
+import { workshopTaskEnabled, workshopWorkerWarning } from "./trailcam/workshop-launch";
+import workshopPrompt from "./prompts/system/workshop.md" with { type: "text" };
+import { cfgTaskEager } from "./task/settings";
 import { applyStartupCwd } from "./cli/startup-cwd";
-import { isSourceCheckout, managedInstallName } from "./cli/managed-install";
 import { findConfigFile } from "./config";
 import { cfgNoJudge, cfgNoSpotlight, cfgOffline } from "./config/auxiliary-model-policy";
 import { type HydrateStartupModelCaches, ModelRegistry } from "./config/model-registry";
@@ -79,6 +80,7 @@ import {
 	resolveActiveProjectRegistryPath,
 } from "./discovery/helpers";
 import { injectOmpExtensionCliRoots } from "./discovery/omp-extension-roots";
+import { productCliEntry } from "./extensibility/executable-policy";
 import { aggregateExtensionFlags } from "./extensibility/extensions/flags";
 import { formatExtensionLoadNotifications } from "./extensibility/extensions/load-errors";
 import {
@@ -151,7 +153,11 @@ import { createTelemetryExportConfig, initTelemetryExport, isTelemetryExportEnab
 import { cfgTelemetryOtlpExportEnabled } from "./telemetry-settings";
 import { registerLocalInferenceApi } from "./tiny/local-inference-api";
 import { automaticThinkingLevel, concreteThinkingLevel, parseConfiguredThinkingLevel } from "./thinking/levels";
+import { activateEssence } from "./trailcam/essence/setup";
+import { checkTrailcamUpdate } from "./trailcam/update-notice";
+import { formatTrailcamVersion } from "./trailcam/version";
 import type { LspStartupServerInfo } from "./tools";
+import { writeFileAtomically } from "./utils/atomic-file";
 import { getChangelogPath, readLastChangelogVersion, resolveStartupChangelogForDisplay } from "./utils/changelog";
 import { EventBus } from "./utils/event-bus";
 import { resolveFirstLaunchPythonEvalWarning } from "./eval/startup-warning";
@@ -164,8 +170,6 @@ import { cfgPlanDefaultOnStartup, cfgPlanEnabled } from "./plan-mode/settings";
 import { cfgAdvisorEnabled } from "./advisor/settings";
 import { syncRelayInstallsOnStartup } from "./tools/browser/relay/installs";
 import { claimTerminal } from "./tools/browser/terminal-owner";
-import { cfgEvalAutoBackgroundEnabled } from "./eval/settings";
-import { cfgBashAutoBackgroundEnabled, cfgBashReapBackground } from "./exec/settings";
 import { cfgAsyncPrintWake, cfgLaunchPersist, cfgToolsApprovalMode } from "./tools/settings";
 import {
 	cfgAutocompleteMaxVisible,
@@ -192,8 +196,6 @@ import {
 	cfgTuiVimMode,
 	cfgTuiMaxFps,
 	cfgTuiMotion,
-	cfgUpdateAuto,
-	cfgUpdateChannel,
 } from "./modes/settings";
 import {
 	cfgDefaultThinkingLevel,
@@ -293,29 +295,6 @@ function unknownErrorMessage(error: unknown): string {
 
 function isRpcMode(mode: Args["mode"]): mode is "rpc" | "rpc-ui" {
 	return mode === "rpc" || mode === "rpc-ui";
-}
-
-async function checkForNewVersion(currentVersion: string): Promise<string | undefined> {
-	if (!cfgStartupCheckUpdate.get(settings) && !cfgUpdateAuto.get(settings)) {
-		return;
-	}
-	try {
-		// Checkouts update through git and a manager (Tern) updates its own omp.
-		if (isSourceCheckout() || (await managedInstallName(process.execPath))) return;
-		const channel = cfgUpdateChannel.get(settings);
-		// Naming the running version lets the build service prepare the patch `omp update` will use.
-		let version: string;
-		if (isCompiledBinary()) {
-			const { fetchBuild } = require("./cli/build-service") as typeof BuildService;
-			({ version } = await fetchBuild({ channel }, { timeoutMs: 5_000, fromVersion: currentVersion }));
-		} else {
-			const { getLatestRelease } = require("./cli/update-cli") as typeof UpdateCli;
-			({ version } = await getLatestRelease({ timeoutMs: 5_000, channel }));
-		}
-		return Bun.semver.order(version, currentVersion) > 0 ? version : undefined;
-	} catch {
-		return undefined;
-	}
 }
 
 // Protocol hosts pin OMP's neutral `protocolDefault`s instead of the user's interactive preferences,
@@ -687,7 +666,7 @@ async function runInteractiveMode(
 	session: AgentSession,
 	version: string,
 	notifs: (InteractiveModeNotify | null)[],
-	versionCheckPromise: Promise<string | undefined>,
+	finishUpdateCheck: () => Promise<string | undefined>,
 	initialMessages: string[],
 	setExtensionUIContext: (uiContext: ExtensionUIContext, hasUI: boolean) => void,
 	lspServers: LspStartupServerInfo[] | undefined,
@@ -801,24 +780,12 @@ async function runInteractiveMode(
 		if (setupWizard && playStartupSplash) await setupWizard.runStartupSplash(mode);
 		if (setupWizard && setupScenes.length > 0) await setupWizard.runSetupWizard(mode, setupScenes);
 
-		const checkedVersionPromise = versionCheckPromise.catch(() => undefined);
 		await logger.time("InteractiveMode.renderInitialMessages", () =>
 			mode.renderInitialMessages({ preserveExistingChat: true }),
 		);
-		const notifyNewVersion = (newVersion: string): void => {
-			if (cfgStartupCheckUpdate.get(settings)) mode.showNewVersionNotification(newVersion);
-		};
-		if (cfgUpdateAuto.get(settings)) {
-			const { runAutoUpdate } = require("./cli/auto-update") as typeof AutoUpdate;
-			void runAutoUpdate(checkedVersionPromise, {
-				show: update => mode.showVersionUpdate(update),
-				notify: notifyNewVersion,
-			});
-		} else {
-			checkedVersionPromise.then(newVersion => {
-				if (newVersion) notifyNewVersion(newVersion);
-			});
-		}
+		void finishUpdateCheck().then(notice => {
+			if (notice && !session.isDisposed) mode.showStatus(notice, { toast: false, collapse: false });
+		});
 
 		const advisorConfigWarnings = session.getAdvisorConfigWarnings();
 		if (advisorConfigWarnings.length > 0) {
@@ -1563,6 +1530,7 @@ export async function buildSessionOptions(
 			parsed.systemPrompt !== undefined ||
 			parsed.systemPromptTemplate !== undefined ||
 			parsed.appendSystemPrompt !== undefined ||
+			parsed.workshop === true ||
 			parsed.tools !== undefined ||
 			parsed.noTools === true;
 		if (!forkCacheShapeChanged && header?.providerPromptCacheKey) {
@@ -1709,6 +1677,12 @@ export async function buildSessionOptions(
 	applyStartupScopedModels(options, parsed, scopedModels, activeSettings, restoringSession);
 
 	applyResolvedSystemPromptInputs(options, resolvedSystemPrompt, resolvedAppendPrompt);
+	if (activeSettings.workshopProfile) {
+		const preference = prompt.render(workshopPrompt, {
+			delegate: workshopTaskEnabled(parsed, activeSettings) && cfgTaskEager.get(activeSettings) !== "default",
+		});
+		options.appendSystemPrompt = resolvedAppendPrompt ? `${preference}\n\n${resolvedAppendPrompt}` : preference;
+	}
 	if (resolvedSystemPromptTemplate !== undefined) options.systemPromptTemplate = resolvedSystemPromptTemplate;
 	// First-input titling and replan-driven title refresh both read this one field.
 	if (titleSystemPrompt) options.titleSystemPrompt = titleSystemPrompt;
@@ -1769,6 +1743,7 @@ export async function runRootCommand(
 ): Promise<void> {
 	logger.startTiming();
 	startStartupWatchdog();
+	const launchCwd = getProjectDir();
 	try {
 		// Non-prepaint commands still need a default theme; an existing Composer already initialized one.
 		logger.time("initTheme:initial", ensureTheme);
@@ -1782,7 +1757,7 @@ export async function runRootCommand(
 		const notifs: (InteractiveModeNotify | null)[] = [];
 
 		if (parsedArgs.version) {
-			writeStartupNotice(parsedArgs, `${VERSION}\n`);
+			writeStartupNotice(parsedArgs, `${formatTrailcamVersion()}\n`);
 			process.exit(0);
 		}
 
@@ -1838,6 +1813,9 @@ export async function runRootCommand(
 		let cwd = getProjectDir();
 		// Classified before opening storage so database connections pick the right busy timeout.
 		const isProtocolMode = isRpcMode(mode) || mode === "acp";
+		if (parsedArgs.workshop && isProtocolMode) {
+			exitWithError("--workshop is a chat profile; it does not change RPC or ACP approvals.");
+		}
 		// Protocol modes own stdin; reading it as a prompt would consume JSON-RPC frames.
 		const pipedInput = isProtocolMode ? undefined : await logger.time("readPipedInput", readPipedInput);
 		// Without a terminal on stdin the TUI cannot run: such a launch is always headless.
@@ -1869,7 +1847,11 @@ export async function runRootCommand(
 		try {
 			settingsInstance =
 				deps.settings ??
-				(await logger.time("settings:init", Settings.init, { cwd, configFiles: parsedArgs.config }));
+				(await logger.time("settings:init", Settings.init, {
+					cwd,
+					configFiles: parsedArgs.config,
+					workshopProfile: parsedArgs.workshop,
+				}));
 			authStorage = await logger.time(
 				"discoverAuthStorage",
 				deps.discoverAuthStorage ?? discoverAuthStorage,
@@ -1930,18 +1912,10 @@ export async function runRootCommand(
 			cfgOmitThinking.override(settingsInstance, false);
 		}
 		// Print, RPC and ACP callers outlive the session and use the servers a run leaves, as `nohup cmd &` does.
-		if (!isInteractive) {
-			cfgLaunchPersist.override(settingsInstance, true);
-			cfgBashReapBackground.override(settingsInstance, false);
-		}
+		if (!isInteractive) cfgLaunchPersist.override(settingsInstance, true);
 		if (parsedArgs.hideThinking) cfgHideThinkingBlock.override(settingsInstance, true);
 		if (parsedArgs.advisor) cfgAdvisorEnabled.override(settingsInstance, true);
 		if (parsedArgs.waitAsync) cfgAsyncPrintWake.override(settingsInstance, true);
-		// Without print wake, a promoted job's follow-up never arrives: keep long calls in the foreground (#20971).
-		if (!isInteractive && !isProtocolMode && !cfgAsyncPrintWake.get(settingsInstance)) {
-			cfgBashAutoBackgroundEnabled.override(settingsInstance, false);
-			cfgEvalAutoBackgroundEnabled.override(settingsInstance, false);
-		}
 		if (parsedArgs.externalThinking) cfgExternalThinking.override(settingsInstance, true);
 		if (parsedArgs.spinnerInterval !== undefined) {
 			cfgTuiSpinnerInterval.override(settingsInstance, parsedArgs.spinnerInterval);
@@ -2169,6 +2143,11 @@ export async function runRootCommand(
 
 		let startupTelemetry: CreateAgentSessionOptions["telemetry"];
 		let startupTopLevelExtensions: CreateAgentSessionOptions["topLevelExtensions"];
+		if (productCliEntry && !parsedArgs.noExtensions && !parsedArgs.noTools && !parsedArgs.trustedExtensions?.length) {
+			const env = getLaunchShellEnv();
+			const essence = env && await activateEssence(launchCwd, env, startupWarning);
+			if (essence) startupTopLevelExtensions = [essence];
+		}
 		// SQLite runs on OFD locks; without them reading a live store in-process can corrupt it (#15586).
 		if (process.platform === "linux" && !ensureSqliteLockShim()) {
 			startupWarning(
@@ -2194,6 +2173,7 @@ export async function runRootCommand(
 				allowSessionModelFallback: isInteractive,
 				settingsApproval: isInteractive,
 				tuiTranscript: isInteractive,
+				backgroundLifecycle: isInteractive ? "interactive" : "externalHost",
 				printMode: !isInteractive && !isProtocolMode,
 				autoTitle: isInteractive,
 				showsTitle: isProtocolMode,
@@ -2451,6 +2431,15 @@ export async function runRootCommand(
 			hydrateDeferredModelCaches,
 			startDeferredInteractiveWork,
 		} = createdSession;
+		if (settingsInstance.workshopProfile) {
+			startupNotice(
+				`Workshop profile · routine tool approvals: ${cfgToolsApprovalMode.get(settingsInstance)}. Explicit policies and external approval gates still apply.`,
+			);
+			if (workshopTaskEnabled(parsedArgs, settingsInstance)) {
+				const warning = workshopWorkerWarning(settingsInstance, modelRegistry);
+				if (warning) startupWarning(warning);
+			}
+		}
 		// Long-lived hosts join the agent mesh; an RPC client (e.g. a web UI) stands in for the user.
 		if (isInteractive || isRpcMode(mode)) {
 			session.addDisposer(bindAgentMesh(sessionOptions.cwd ?? getProjectDir(), settingsInstance, session));
@@ -2638,7 +2627,18 @@ export async function runRootCommand(
 				input: rpcInput,
 			});
 		} else if (isInteractive) {
-			const versionCheckPromise = checkForNewVersion(VERSION).catch(() => undefined);
+			let startupComplete = false;
+			const updateNotice = checkTrailcamUpdate({
+				interactive: isTrailcamEntry && process.stdin.isTTY === true && process.stdout.isTTY === true,
+				enabled: cfgStartupCheckUpdate.get(settingsInstance),
+				startupComplete: () => startupComplete,
+				tryLock: tryAcquireFileLock,
+				writeState: writeFileAtomically,
+			});
+			const finishUpdateCheck = () => {
+				startupComplete = true;
+				return updateNotice;
+			};
 			// Routed through the TUI: the startup capture owns the terminal, and the first paint would wipe stdout.
 			notifs.push(
 				buildModelScopeNotification(
@@ -2661,7 +2661,7 @@ export async function runRootCommand(
 					session,
 					VERSION,
 					notifs,
-					versionCheckPromise,
+					finishUpdateCheck,
 					initialArgs.messages,
 					setToolUIContext,
 					lspServers,

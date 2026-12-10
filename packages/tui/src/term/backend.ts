@@ -88,6 +88,13 @@ const SMOOTH_TICK_MS = 1000 / 20;
  */
 export type ScreenMode = "inline" | "fullscreen";
 
+/** A read-only companion to the fullscreen transcript. Full width covers chat, not its composer. */
+export interface FullscreenSidePane {
+	readonly width: number;
+	rows(width: number, height: number, paint: (node: UiNode, width: number) => Block): readonly string[];
+	scroll(by: number): void;
+}
+
 /** Adjust the active transcript selection from the keyboard. */
 export type SelectionMotion = "left" | "right" | "up" | "down" | "line-start" | "line-end" | "clear";
 
@@ -174,6 +181,7 @@ export interface TermBackendOptions {
 	readonly images?: PaintImages;
 	/** Where the session draws (may change at runtime: frames follow it). Default `inline`. */
 	readonly screen?: Accessor<ScreenMode>;
+	readonly sidePane?: (columns: number) => FullscreenSidePane | undefined;
 	/** Copy plain transcript text through the host's clipboard service. */
 	readonly copySelection?: (text: string) => void;
 	/** Copy non-empty fullscreen selections on release (default true). */
@@ -556,6 +564,7 @@ export class TermBackend {
 	#search: TranscriptSearch | undefined;
 	/** The fullscreen transcript window the last frame drew; undefined when none is on screen. */
 	#window: SessionWindow | undefined;
+	#side: { pane: FullscreenSidePane; left: number; height: number } | undefined;
 	#index: TranscriptIndex | undefined;
 	#pointer: TranscriptPointer | undefined;
 	#pointerFocused = true;
@@ -1133,6 +1142,7 @@ export class TermBackend {
 		const fullscreenAt = layer.findLastIndex(isFullscreen);
 		const screen = this.#options.screen?.() ?? "inline";
 		if (this.#search && (flush || !this.#searchable())) this.#closeSearch();
+		this.#side = undefined;
 		if (fullscreenAt !== -1) {
 			this.#leavePointerWindow();
 			const block = this.#paint(layer[fullscreenAt]!, width, height);
@@ -1617,6 +1627,7 @@ export class TermBackend {
 			wheelLines: options.wheelLines ?? (() => 0),
 			copyOnSelect: options.copyOnSelect ?? (() => true),
 			copy: options.copySelection,
+			block: node => this.#paint(node, this.#window!.width),
 		}));
 	}
 
@@ -1664,9 +1675,13 @@ export class TermBackend {
 			dockRows += block.rows.length - skip;
 		}
 		const room = Math.max(0, height - dockRows);
+		const pane = search ? undefined : this.#options.sidePane?.(screenWidth);
+		const left = pane ? Math.max(0, screenWidth - pane.width) : screenWidth;
+		// A narrow details view covers chat without unmounting its document or losing its anchor.
+		const chatWidth = left || screenWidth;
 		const main = this.#surface.main();
-		const lane = screenWidth > 1 && (this.#options.scrollbar?.() ?? true);
-		const width = lane ? screenWidth - 1 : screenWidth;
+		const lane = chatWidth > 1 && (this.#options.scrollbar?.() ?? true);
+		const width = lane ? chatWidth - 1 : chatWidth;
 		const doc = this.#document(width);
 		const size = (i: number): number => doc.entry(main[i]!)?.size ?? 0;
 
@@ -1745,6 +1760,18 @@ export class TermBackend {
 			window,
 			this.#options.theme(),
 		);
+		if (pane) {
+			const details = pane.rows(screenWidth - left, room, (node, cols) => this.#paint(node, cols));
+			if (!left) {
+				hits.length = 0;
+				cursor = null;
+			}
+			for (let y = 0; y < room; y++) {
+				const prefix = left ? `${padTo(window[y]!, left)}\x1b[0m` : "";
+				window[y] = prefix + (details[y] ?? "");
+			}
+			this.#side = { pane, left, height: room };
+		}
 		const rows = window;
 		if (search) {
 			const bar = search.bar(this.#driver.columns, room);
@@ -1854,6 +1881,11 @@ export class TermBackend {
 				rect =>
 					viewportRow >= rect.top && viewportRow < rect.bottom && mouse.col >= rect.left && mouse.col < rect.right,
 			);
+		const side = this.#side;
+		if (side && pointer && !cover && viewportRow < side.height && mouse.col >= side.left) {
+			pointer.wheel(mouse, side.pane.scroll);
+			return;
+		}
 		const firstHit = cover ? cover.firstHit : 0;
 		this.#trackHover(viewportRow, mouse.col, firstHit);
 		for (let i = this.#hits.length - 1; i >= firstHit; i--) {

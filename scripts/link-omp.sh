@@ -1,5 +1,5 @@
 #!/bin/sh
-# Install the dev `omp` wrapper into Bun's global bin directory.
+# Install the dev `trailcam` wrapper into Bun's global bin directory.
 #
 # Replaces the bun-shebang symlink that `bun --cwd=packages/coding-agent link`
 # creates (pointing at `src/cli.ts`) with the safer wrapper at
@@ -9,7 +9,7 @@
 # We resolve Bun's global bin path defensively because `bun pm -g bin` aborts
 # (`No package.json was found for directory "$HOME/.bun/install/global"`) on
 # fresh hosts where the global install has not been initialized. Falling
-# through that error would expand `$(bun pm -g bin)/omp` to `/omp` and try to
+# through that error would expand `$(bun pm -g bin)/trailcam` to `/trailcam` and try to
 # write under `/` — see https://github.com/can1357/oh-my-pi/issues/3701.
 set -e
 
@@ -27,5 +27,5 @@ if [ -z "$global_bin" ]; then
 fi
 
 mkdir -p "$global_bin"
-ln -sfn "$target" "$global_bin/omp"
-echo "link-omp: linked $global_bin/omp -> $target"
+ln -sfn "$target" "$global_bin/trailcam"
+echo "linked $global_bin/trailcam -> $target"
