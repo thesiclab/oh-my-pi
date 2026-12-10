@@ -35,31 +35,7 @@ Open an issue when you are reporting a problem or proposing work that you are
 not already turning into a pull request. If a relevant issue already exists,
 link it from your pull request instead of creating another one.
 
-## AI-assisted contributions
-
-AI agents are welcome as tools, not as unattended contributors. Do not give an
-agent a vague goal and submit whatever it produces.
-
-Before opening a pull request, you must:
-
-- constrain the agent to the agreed scope and reject unrelated changes;
-- review every changed file and understand the resulting behavior;
-- run the relevant checks and exercise the changed behavior yourself; and
-- submit the pull request only after that review, rather than letting an agent
-  publish it autonomously.
-
-You are responsible for the code, regardless of who or what generated it.
-
 ## Pull request requirements
-
-Every pull request body **MUST include at least one sentence written by you, in
-your own words**, explaining what changed and why. A generated summary, pasted
-agent transcript, or checklist alone does not satisfy this requirement.
-
-One honest line is enough:
-
-> I reviewed the full diff; this change fixes duplicate PR reviews by reusing
-> the existing delivery guard.
 
 You **MUST verify that the change works as intended**. `bun check` and automated
 tests are expected where relevant, but they are not proof that the behavior
@@ -96,6 +72,5 @@ Maintainers review the submitted behavior and the contributor's understanding
 of it—not the volume of generated code. Respond to review feedback yourself,
 and only apply suggestions you have checked.
 
-Pull requests may be closed when they skip required prior discussion, lack the
-human-written explanation, contain unreviewed agent output, or mix unrelated
-changes.
+Pull requests may be closed when they skip required prior discussion or mix
+unrelated changes.
