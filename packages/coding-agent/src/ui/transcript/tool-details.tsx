@@ -14,6 +14,11 @@ interface Activity {
 	readonly visible: Accessor<boolean>;
 }
 
+interface ReadingRow {
+	entry: Activity;
+	row: number;
+}
+
 // Only this row is a pointer target. A click pins it without focusing a widget or expanding chat.
 defineRolePainter("col", "trailcam.activity", (node, cx) => {
 	const child = node.children()[0];
@@ -34,12 +39,15 @@ defineRolePainter("col", "trailcam.activity", (node, cx) => {
 export class ToolDetails {
 	readonly #activity = new WeakMap<UiNode, Activity>();
 	readonly #entries: Accessor<Activity[]>;
+	readonly #stream: Accessor<readonly Activity[]>;
 	readonly #pin = signal<Accessor<string> | undefined>(undefined);
 	readonly latest = signal<Accessor<string> | undefined>(undefined);
 	readonly #openNarrow = signal(false);
 	readonly #hideWide = signal(false);
 	readonly #offset = signal(0);
 	#maxOffset = 0;
+	#top?: ReadingRow;
+	#reading = false;
 
 	constructor(main: Accessor<readonly UiNode[]>) {
 		this.#entries = computed(() => {
@@ -50,6 +58,17 @@ export class ToolDetails {
 					if (entry?.visible()) out.push(entry);
 				}
 			return out;
+		});
+		this.#stream = computed(() => {
+			const entries = this.#entries();
+			// A parallel call can stream again after a newer call finished. Put it at the live tail.
+			const latest = this.latest();
+			const at = latest ? entries.findIndex(entry => entry.id === latest) : -1;
+			if (at < 0 || at === entries.length - 1) return entries;
+			const ordered = entries.slice();
+			ordered.copyWithin(at, at + 1);
+			ordered[ordered.length - 1] = entries[at]!;
+			return ordered;
 		});
 	}
 
@@ -98,6 +117,8 @@ export class ToolDetails {
 	}
 
 	#select(entry: Activity): void {
+		this.#reading = false;
+		this.#top = undefined;
 		this.#pin.set(entry.id);
 		this.#offset.set(0);
 		this.#openNarrow.set(true);
@@ -127,6 +148,7 @@ export class ToolDetails {
 				return true;
 			}
 			case "f9":
+				this.#reading = false;
 				this.#pin.set(undefined);
 				this.#openNarrow.set(true);
 				this.#hideWide.set(false);
@@ -142,14 +164,14 @@ export class ToolDetails {
 	}
 
 	readonly #scroll = (by: number): void => {
-		if (!this.#pin.peek()) {
-			const entries = this.#entries();
-			const last = entries.find(entry => entry.id === this.latest.peek()) ?? entries.at(-1);
-			if (!last || by >= 0) return;
-			this.#select(last);
-			this.#offset.set(this.#maxOffset);
+		if (this.#top) {
+			if (this.#reading || by < 0) {
+				this.#reading = true;
+				this.#top.row += by;
+			}
+		} else if (this.#pin.peek()) {
+			this.#offset.update(row => Math.min(this.#maxOffset, Math.max(0, Math.min(row, this.#maxOffset) + by)));
 		}
-		this.#offset.update(row => Math.min(this.#maxOffset, Math.max(0, row + by)));
 	};
 
 	pane(columns: number): FullscreenSidePane | undefined {
@@ -164,33 +186,60 @@ export class ToolDetails {
 		const entries = this.#entries();
 		const selected = this.#pin();
 		const pin = selected && entries.find(entry => entry.id === selected);
-		const rows = [truncate(pin ? `Pinned: ${pin.name} · F9 Follow live` : "Tool details · Following live", width)];
+		const rows = [""];
 		const room = Math.max(0, height - 2);
 		if (pin) {
+			this.#top = undefined;
 			const body = paint(pin.detail, width).rows;
 			this.#maxOffset = Math.max(0, body.length - room);
 			const start = Math.min(this.#maxOffset, this.#offset());
 			rows.push(...body.slice(start, start + room));
-		} else {
-			// A parallel call can stream again after a newer call finished. Its newest output belongs
-			// at the tail of the live pane, without moving either call's row in chat.
-			const latest = this.latest();
-			const active = latest && entries.find(entry => entry.id === latest);
-			let remaining = room;
-			const chunks: string[][] = [];
-			const append = (entry: Activity) => {
-				const body = paint(entry.detail, width).rows;
-				if (remaining === room) this.#maxOffset = Math.max(0, body.length - room);
-				chunks.push(body.slice(-remaining));
-				remaining -= body.length;
-			};
-			if (active && remaining) append(active);
-			for (let i = entries.length - 1; i >= 0 && remaining > 0; i--) {
-				if (entries[i] !== active) append(entries[i]!);
+		} else if (entries.length && room) {
+			const stream = this.#stream();
+			const body = (i: number) => paint(stream[i]!.detail, width).rows;
+			const last = stream.length - 1;
+			// Resolve the requested bottom edge, then walk back one window. This clamps either end
+			// without laying out the entire history, and keeps an entry/row anchor as output arrives.
+			const anchor = this.#reading ? this.#top : undefined;
+			let i = anchor ? stream.indexOf(anchor.entry) : -1;
+			let end: number;
+			if (!anchor || i < 0) {
+				i = last;
+				end = body(i).length;
+			} else {
+				end = anchor.row + room;
+				while (i < last) {
+					const length = body(i).length;
+					if (end < length) break;
+					end -= length;
+					i++;
+				}
+				end = Math.min(end, body(i).length);
 			}
-			for (let i = chunks.length - 1; i >= 0; i--) rows.push(...chunks[i]!);
-			if (!entries.length && room) rows.push("No visible tool calls");
+			let row = end - room;
+			while (i > 0 && row < 0) row += body(--i).length;
+			row = Math.max(0, row);
+			this.#top = { entry: stream[i]!, row };
+			for (; i <= last && rows.length <= room; i++) {
+				const lines = body(i);
+				const stop = Math.min(lines.length, row + room + 1 - rows.length);
+				for (; row < stop; row++) rows.push(lines[row]!);
+				if (i === last && row === lines.length) this.#reading = false;
+				row = 0;
+			}
+		} else if (!entries.length) {
+			this.#top = undefined;
+			this.#reading = false;
+			if (room) rows.push("No visible tool calls");
 		}
+		rows[0] = truncate(
+			pin
+				? `Pinned: ${pin.name} · F9 Follow live`
+				: this.#reading
+					? "Tool details · F9 Follow live"
+					: "Tool details · Following live",
+			width,
+		);
 		dropCutImages(rows, 1);
 		while (rows.length < height - 1) rows.push("");
 		if (height > 1) rows.push(truncate("F6 view · F7/F8 call · F9 live · Shift+Pg scroll", width));

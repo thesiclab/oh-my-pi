@@ -374,16 +374,20 @@ export class TranscriptPointer {
 		return true;
 	}
 
+	/** Apply the terminal's wheel speed to the viewport under the pointer. */
+	wheel(mouse: MouseEvent, scroll = this.host.scroll): boolean {
+		if (mouse.action !== "press" || (mouse.button !== "wheel-up" && mouse.button !== "wheel-down")) return false;
+		const direction = mouse.button === "wheel-up" ? -1 : 1;
+		const lines = this.#wheel.lines(direction, this.host.now(), this.host.wheelLines());
+		scroll(direction * lines * (mouse.mods.includes("alt") ? 5 : 1));
+		return true;
+	}
+
 	/** A report not consumed by a widget or layer. Only unmodified left presses start a drag. */
 	input(mouse: MouseEvent, row: number): void {
 		const view = this.#view;
 		if (!view || mouse.action !== "press") return;
-		if (mouse.button === "wheel-up" || mouse.button === "wheel-down") {
-			const direction = mouse.button === "wheel-up" ? -1 : 1;
-			const lines = this.#wheel.lines(direction, this.host.now(), this.host.wheelLines());
-			this.host.scroll(direction * lines * (mouse.mods.includes("alt") ? 5 : 1));
-			return;
-		}
+		if (this.wheel(mouse)) return;
 		if (mouse.button !== "left" || mouse.mods.length) return;
 		if (view.scrollbar && mouse.col === view.width && row >= 0 && row < view.rows) {
 			this.reset();

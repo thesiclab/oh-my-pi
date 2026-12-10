@@ -306,6 +306,50 @@ describe("extension transcript presenters", () => {
 		expectText(screen(), [], ["Second body", "Second read", "private-token", "Hidden body"]);
 	});
 
+	it("routes wheel reports to the hovered pane without pinning short calls or moving the draft", async () => {
+		cfgDisplaySplitToolDetails.set(mode.settings, true);
+		term.resize(120, 18);
+		for (let i = 0; i < 24; i++)
+			appendCall("read", `call-${i}`, { path: `file-${i}`, i: `Chat ${i}` }, `Body ${i}`, i * 2);
+		await startRendered();
+		term.type("draft");
+		await term.waitFor(rows => rows.some(row => row.includes("Body 23")) && rows.some(row => row.includes("draft")));
+		const focus = mode.shell.surface.focused();
+		const wheel = (x: number, down: boolean, n = 1) => term.feed(`\x1b[<${down ? 65 : 64};${x};3M`.repeat(n));
+		const pane = (side: "left" | "right") => {
+			const rows = term.screen();
+			return rows
+				.slice(0, rows.findIndex(row => row.includes("F6 view")))
+				.map(row => (side === "left" ? row.slice(0, 60) : row.slice(60)))
+				.join("\n");
+		};
+		const chatTail = pane("left");
+		expect(chatTail).not.toContain("Chat 0");
+		wheel(61, false, 200); // First column of details, past the top.
+		await term.waitFor(() => pane("right").includes("Body 0"));
+		expect(pane("right")).not.toContain("Pinned:");
+		expect(pane("left")).toBe(chatTail);
+		const detailsTop = pane("right");
+		wheel(60, false, 200); // Last column of chat.
+		await term.waitFor(() => pane("left").includes("Chat 0"));
+		expect(pane("right")).toBe(detailsTop);
+		const chatTop = pane("left");
+		wheel(61, true, 200);
+		await term.waitFor(() => pane("right").includes("Following live") && pane("right").includes("Body 23"));
+		expect(pane("left")).toBe(chatTop);
+		// Column 56 used to belong to chat; after resizing to 101 columns it belongs to details.
+		term.resize(101, 18);
+		await term.waitFor(rows => rows[0]?.indexOf("│Tool details") === 51);
+		wheel(56, false, 200);
+		await term.waitFor(rows => rows.some(row => row.slice(51).includes("Body 0")));
+		term.feed("\x1b[20~"); // F9 resumes following without requiring a pin.
+		await term.waitFor(rows => rows.some(row => row.slice(51).includes("Body 23")));
+		expect(term.screen()[0]).toContain("Following live");
+		expect(mode.shell.surface.focused()).toBe(focus);
+		term.type("!");
+		await term.waitFor(() => mode.composer.text() === "draft!");
+	});
+
 	it("keeps the whole completion menu and input unchanged when wide details are hidden", async () => {
 		cfgDisplaySplitToolDetails.set(mode.settings, true);
 		await start();

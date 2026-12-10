@@ -1882,9 +1882,8 @@ export class TermBackend {
 					viewportRow >= rect.top && viewportRow < rect.bottom && mouse.col >= rect.left && mouse.col < rect.right,
 			);
 		const side = this.#side;
-		if (side && !cover && this.#window?.wheel && viewportRow < side.height && mouse.col >= side.left) {
-			if (mouse.action === "press" && (mouse.button === "wheel-up" || mouse.button === "wheel-down"))
-				side.pane.scroll(mouse.button === "wheel-up" ? -3 : 3);
+		if (side && pointer && !cover && viewportRow < side.height && mouse.col >= side.left) {
+			pointer.wheel(mouse, side.pane.scroll);
 			return;
 		}
 		const firstHit = cover ? cover.firstHit : 0;
