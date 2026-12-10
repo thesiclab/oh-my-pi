@@ -227,13 +227,24 @@ function paintBar(node: UiNode, cx: PaintContext): Block {
 function paintPanel(node: UiNode, cx: PaintContext): Block {
 	const props = node.props() as { term?: StatusPanelLook };
 	const placement = props.term?.placement;
+	const footer = props.term?.footer;
 	const blocks: Block[] = [];
-	for (const child of node.children()) {
+	const children = node.children();
+	let shared: UiNode | undefined;
+	for (const child of children) {
+		if (child === shared) continue;
 		if (child.kind === "status") {
-			if (!placement || placement.bar === "none" || placement.autocomplete) continue;
+			const showBar = placement && placement.bar !== "none" && !placement.autocomplete;
+			if (footer) {
+				// Box composers keep their bar in the top border. Reuse the first hook line below
+				// the editor, if present, instead of introducing another status row above it.
+				if (!showBar) shared = children.find(node => node.kind === "text");
+				blocks.push(footer(cx, showBar && !placement.gap ? child : shared));
+				if (!showBar || !placement.gap) continue;
+			} else if (!showBar) continue;
 			const bar = cx.paint(child, cx.width);
 			if (bar.rows.length === 0) continue;
-			if (placement.gap) blocks.push({ rows: [""] });
+			if (placement.gap && !footer) blocks.push({ rows: [""] });
 			blocks.push(bar);
 		} else blocks.push(cx.paint(child, cx.width));
 	}
