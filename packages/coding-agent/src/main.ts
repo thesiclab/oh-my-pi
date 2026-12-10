@@ -17,7 +17,7 @@ import {
 	setProjectDir,
 	VERSION,
 } from "@oh-my-pi/pi-utils/dirs";
-import { $env, isBunTestRuntime, setInteractiveHost } from "@oh-my-pi/pi-utils/env";
+import { $env, getLaunchShellEnv, isBunTestRuntime, setInteractiveHost } from "@oh-my-pi/pi-utils/env";
 import { tryAcquireFileLock } from "@oh-my-pi/pi-utils/file-lock";
 import * as logger from "@oh-my-pi/pi-utils/logger";
 import * as postmortem from "@oh-my-pi/pi-utils/postmortem";
@@ -80,6 +80,7 @@ import {
 	resolveActiveProjectRegistryPath,
 } from "./discovery/helpers";
 import { injectOmpExtensionCliRoots } from "./discovery/omp-extension-roots";
+import { productCliEntry } from "./extensibility/executable-policy";
 import { aggregateExtensionFlags } from "./extensibility/extensions/flags";
 import { formatExtensionLoadNotifications } from "./extensibility/extensions/load-errors";
 import {
@@ -152,6 +153,7 @@ import { createTelemetryExportConfig, initTelemetryExport, isTelemetryExportEnab
 import { cfgTelemetryOtlpExportEnabled } from "./telemetry-settings";
 import { registerLocalInferenceApi } from "./tiny/local-inference-api";
 import { automaticThinkingLevel, concreteThinkingLevel, parseConfiguredThinkingLevel } from "./thinking/levels";
+import { activateEssence } from "./trailcam/essence/setup";
 import { checkTrailcamUpdate } from "./trailcam/update-notice";
 import { formatTrailcamVersion } from "./trailcam/version";
 import type { LspStartupServerInfo } from "./tools";
@@ -1741,6 +1743,7 @@ export async function runRootCommand(
 ): Promise<void> {
 	logger.startTiming();
 	startStartupWatchdog();
+	const launchCwd = getProjectDir();
 	try {
 		// Non-prepaint commands still need a default theme; an existing Composer already initialized one.
 		logger.time("initTheme:initial", ensureTheme);
@@ -2140,6 +2143,11 @@ export async function runRootCommand(
 
 		let startupTelemetry: CreateAgentSessionOptions["telemetry"];
 		let startupTopLevelExtensions: CreateAgentSessionOptions["topLevelExtensions"];
+		if (productCliEntry && !parsedArgs.noExtensions && !parsedArgs.noTools && !parsedArgs.trustedExtensions?.length) {
+			const env = getLaunchShellEnv();
+			const essence = env && await activateEssence(launchCwd, env, startupWarning);
+			if (essence) startupTopLevelExtensions = [essence];
+		}
 		// SQLite runs on OFD locks; without them reading a live store in-process can corrupt it (#15586).
 		if (process.platform === "linux" && !ensureSqliteLockShim()) {
 			startupWarning(

@@ -16,6 +16,7 @@ Oh My Pi is itself a fork of [Pi](https://github.com/badlogic/pi-mono) by Mario 
   - [python/robomp/THIRD-PARTY-NOTICES.txt](python/robomp/THIRD-PARTY-NOTICES.txt)
   - [crates/shell/NOTICE](crates/shell/NOTICE)
   - [packages/coding-agent/src/markit/NOTICE](packages/coding-agent/src/markit/NOTICE)
+- Trailcam bundles the MIT adapter derived from [Essence](https://github.com/thesiclab/essence)'s `adapters/omp/essence-hooks.ts`, relicensed by its author. The rest of Essence is a separate AGPL-3.0-or-later package.
 
 Trailcam does not ship Gemma or Gemini tokenizer data; Gemma/Gemini models are counted with o200k_base as an estimate.
 

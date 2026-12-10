@@ -136,6 +136,14 @@ function readLaunchEnv(): ReadonlyMap<string, string> | undefined {
 const launchEnvValues = readLaunchEnv();
 const projectEnvNamesLoadedByOmp = new Set<string>();
 
+/** Environment for trusted startup commands. Never reconstruct it from mutable project files. */
+export function getLaunchShellEnv(): Record<string, string> | undefined {
+	if (!launchEnvValues) return undefined;
+	const env = Object.fromEntries(launchEnvValues);
+	stripGitRepoLocationEnv(env);
+	return env;
+}
+
 function expandDotenvValues(values: Record<string, string>, env: Record<string, string>): Record<string, string> {
 	const expanded: Record<string, string> = {};
 	for (const key in values) {

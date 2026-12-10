@@ -21,12 +21,13 @@ Run `./trailcam` to start a session. To work in another project, invoke the chec
 - **Your settings and sessions:** Trailcam defaults to `~/.trailcam`. You can start fresh or [import an existing Oh My Pi home](docs/trailcam/home.md).
 - **Extensions:** Review and [approve executable extensions](docs/trailcam/extension-trust.md) before loading them. Approval controls what loads; it does not sandbox the code afterward.
 - **Network access:** Trailcam uses a bundled model catalog. See the [network defaults](docs/trailcam/network.md) for what it contacts at startup and when you use a provider.
+- **Identity and memory:** Trailcam includes the MIT [Essence adapter](docs/trailcam/essence.md). The npm package installs the AGPL companion as a separate optional dependency. A source checkout can use an existing local Essence install. Set `TRAILCAM_NO_ESSENCE=1` to turn it off.
 
 See the [fork documentation](docs/trailcam/) for Trailcam-specific behavior and the [Oh My Pi manual](https://github.com/can1357/oh-my-pi/blob/v19.4.10/README.md) for shared tools and commands. The upstream installers install Oh My Pi, not Trailcam.
 
 ## In the workshop
 
-The lab is developing a [work shelf](https://github.com/thesiclab/trailcam/issues/40) to show tasks and background agents above the chat input. It is not on `main`. [Essence](https://github.com/thesiclab/trailcam/pull/33), the lab’s companion for identity and memory, runs separately. Neither the Essence sidecar nor [Item 17](https://github.com/thesiclab/trailcam/issues/12), the lab’s credential and approval system, comes with this checkout. Follow [Trailcam issues](https://github.com/thesiclab/trailcam/issues) for current work.
+The lab is developing a [work shelf](https://github.com/thesiclab/trailcam/issues/40) to show tasks and background agents above the chat input. It is not on `main`. [Item 17](https://github.com/thesiclab/trailcam/issues/12), the lab’s credential and approval system, does not come with this checkout. Follow [Trailcam issues](https://github.com/thesiclab/trailcam/issues) for current work.
 
 ## Attribution
 
