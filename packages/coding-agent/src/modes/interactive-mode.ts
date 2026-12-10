@@ -177,7 +177,7 @@ import {
 import { replaceTabs, truncateToWidth } from "../utils/text-width";
 import { type AutoQaGrievance, setAutoQaConsentHandler } from "../tools/report-tool-issue";
 import { type CfgApproval, type CfgChangeRequest, setCfgApprovalHost } from "../internal-urls/cfg-protocol";
-import { createTodoHudStateData, getTodoHudVisibility, TODO_HUD_STATE_CUSTOM_TYPE } from "../tools/todo";
+import { createTodoHudStateData, getTodoHudVisibility, phasesToMarkdown, TODO_HUD_STATE_CUSTOM_TYPE } from "../tools/todo";
 import { isClosedTodo, type TodoItem, type TodoPhase } from "../tools/details/todo";
 import type { SpotlightDetails } from "../tools/details/spotlight";
 import { readArtifactText } from "../spotlight/sink";
@@ -2141,6 +2141,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		const motion = cfgMotionResolved.get(this.settings);
 		this.#frame.spinnerInterval.set(motion.spinnerInterval);
 		this.#frame.reduceMotion.set(!motion.effects);
+		this.#frame.splitDetails.set(this.splitToolDetails);
 		this.#frame.screen.set(this.splitToolDetails ? "fullscreen" : cfgTuiScreen.get(this.settings));
 		this.#frame.copyOnSelect.set(cfgTuiCopyOnSelect.get(this.settings));
 		this.#frame.wheelLines.set(cfgTuiWheelLines.get(this.settings));
@@ -2163,6 +2164,9 @@ export class InteractiveMode implements InteractiveModeContext {
 		};
 		const host = this.shell.host;
 		if (!host) return;
+		if (this.settings.workshopProfile && !host.native) {
+			this.#eventBusUnsubscribers.push(this.#frame.startCredentialBadge());
+		}
 		host.driver.images.setBudget(cfgTuiMaxInlineImages.get(this.settings));
 		const updateFigureCell = (): void => {
 			const caps = host.driver.capabilities;
@@ -7136,12 +7140,17 @@ export class InteractiveMode implements InteractiveModeContext {
 
 	showPinnedError(message: string, actions?: readonly ErrorBannerAction[]): void {
 		this.#hidePlanReview();
+		if (this.splitToolDetails && !actions?.length) {
+			this.#frame.pinnedError.set(sanitizeStatusText(message.split("\n", 1)[0] ?? message));
+			return;
+		}
 		this.shell.dock
 			.slot("errorBanner")
 			.set(() => jsx(ErrorBanner, { message, actions, onDismiss: () => this.clearPinnedError() }));
 	}
 
 	clearPinnedError(): void {
+		this.#frame.pinnedError.set(undefined);
 		this.shell.dock.slot("errorBanner").set(undefined);
 	}
 
@@ -7995,6 +8004,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			const owner = this.#todoPhasesOwner ?? this.viewSession;
 			this.#cancelTodoAutoClearTimer();
 			this.#todoHudHidden = false;
+			if (this.splitToolDetails && this.todoPhases.length) this.showStatus(phasesToMarkdown(this.todoPhases).trimEnd());
 			const appendReveal = (): boolean => {
 				const data = createTodoHudStateData(owner.sessionManager.getBranch(), this.todoPhases, "revealed");
 				if (data) owner.sessionManager.appendCustomEntry(TODO_HUD_STATE_CUSTOM_TYPE, data);

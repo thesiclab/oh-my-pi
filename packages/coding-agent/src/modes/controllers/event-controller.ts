@@ -2603,7 +2603,8 @@ export class EventController {
 				const recoverableEmptyOutput =
 					!event.message.errorMessage.startsWith("Retry budget exhausted") &&
 					AIError.is(AIError.classifyMessage(event.message), AIError.Flag.EmptyResponse);
-				lastAssistant.errorPinned.set(true);
+				// Split view pins only the headline in the fixed footer; leave the complete error in chat.
+				lastAssistant.errorPinned.set(recoverableEmptyOutput || !this.ctx.splitToolDetails);
 				this.#pinnedErrorComponent = lastAssistant;
 				this.#pinnedErrorMessage = event.message;
 				this.#restorePinnedErrorInline = !recoverableEmptyOutput;
@@ -3498,6 +3499,7 @@ export class EventController {
 					? `Retry failed after ${event.attempt} attempts: ${event.finalError || pinnedError || "Unknown error"}`
 					: (pinnedError ?? event.finalError);
 				if (terminalError) this.ctx.showPinnedError(terminalError);
+				if (this.ctx.splitToolDetails) this.#pinnedErrorComponent?.errorPinned.set(false);
 				this.#restorePinnedErrorInline = true;
 			} else {
 				this.ctx.showError(`Retry failed after ${event.attempt} attempts: ${event.finalError || "Unknown error"}`);

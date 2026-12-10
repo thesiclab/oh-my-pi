@@ -31,6 +31,8 @@ import { setTerminalSymbolPreset } from "../../ui/theme/service";
 import type { Keybinding } from "../../config/keybindings/app-keybindings";
 import { getKeybindings } from "../../config/keybindings/keybindings";
 import { configuredProviderIcon, PROVIDER_ICON_SIDE, ternLogo } from "../../config/provider-icons";
+import chalk from "@oh-my-pi/pi-utils/chalk";
+import { formatCredentialBadge, watchCredentialBadge } from "../../ui/status/credential-badge";
 import { Composer, ComposerChips } from "../../ui/composer";
 import {
 	DeferredCommand,
@@ -49,6 +51,7 @@ import {
 	ProgressHudModel,
 	QueuedMessages,
 	QueueModel,
+	StatusContent,
 	StatusHud,
 	StatusHudModel,
 	SubagentHud,
@@ -67,7 +70,8 @@ import {
 	isComposerBarAction,
 } from "../../ui/status/composer-facts";
 import type { StatusContext } from "../../ui/status/facts";
-import { createStatusLine, shapePlacement } from "../../ui/status/status-line";
+import { type ActivityFooter, createStatusLine, shapePlacement } from "../../ui/status/status-line";
+import { paintActivityFooter } from "../../ui/styles/dock/status";
 import { composerShape, type StatusAttachment } from "../../ui/styles/composer/shapes";
 import { welcomeTip } from "../../ui/welcome/tips";
 import { Welcome, WelcomeModel } from "../../ui/welcome/welcome";
@@ -122,6 +126,8 @@ export interface AppFrameOptions {
 	readonly terminal?: {
 		readonly driver?: TerminalDriverOptions;
 		readonly native?: boolean;
+		/** Read-only status feed for embedded/test terminals; never a project setting. */
+		readonly watchCredentials?: typeof watchCredentialBadge;
 		/** The terminal clock painters read (scripted replays); default the wall clock. */
 		readonly clock?: Accessor<number>;
 	};
@@ -176,6 +182,18 @@ export class AppFrame {
 	readonly textSizing: Signal<boolean> = signal(false);
 	/** `tui.screen`: where the terminal renderer draws the session. */
 	readonly screen: Signal<ScreenMode> = signal<ScreenMode>("inline");
+	readonly splitDetails = signal(false);
+	readonly pinnedError = signal<string | undefined>(undefined);
+	/** Undefined outside the workshop; even an unavailable source has a visible badge. */
+	readonly #credentialBadge = signal<string | undefined>(undefined);
+	readonly #fixedActivity = computed(
+		() => !this.shell.native() && (this.splitDetails() || this.#credentialBadge() !== undefined),
+	);
+
+	startCredentialBadge(): () => void {
+		const watch = this.#terminal?.watchCredentials ?? watchCredentialBadge;
+		return watch(badge => this.#credentialBadge.set(formatCredentialBadge(badge, chalk.level > 0)));
+	}
 	readonly copyOnSelect: Signal<boolean> = signal(true);
 	readonly wheelLines: Signal<number> = signal(0);
 	readonly scrollbar: Signal<boolean> = signal(true);
@@ -241,14 +259,14 @@ export class AppFrame {
 		this.hud = {
 			status,
 			jobs: new JobLinesModel(() =>
-				status.current()?.kind === "working" ? "working" : status.occupied() ? "other" : "none",
+				this.#fixedActivity() ? "none" : status.current()?.kind === "working" ? "working" : status.occupied() ? "other" : "none",
 			),
 			todo,
 			subagents: new SubagentHudModel(),
 			queue: new QueueModel(),
 			modelCycle: new ModelCycleModel(),
 			widgets: new HookWidgetsModel(),
-			progress: new ProgressHudModel(status.background, () => status.row() !== undefined),
+			progress: new ProgressHudModel(status.background, () => !this.#fixedActivity() && status.row() !== undefined),
 			deferred: new DeferredCommandModel(),
 			pills: new HudPillsModel(),
 			tray: new TrayModel(),
@@ -338,7 +356,18 @@ export class AppFrame {
 		const shown = (this.#barLine = signal(statusLine));
 		const view: StatusLineView = { settings: () => shown().settings(), facts: () => shown().facts() };
 		const placement = computed(() => shapePlacement(composerShape(this.#shape()), this.composer.completing()));
-		const line = createStatusLine({ settings: view.settings, facts: view.facts, placement });
+		const status = StatusContent({ model: this.hud.status });
+		const footer: ActivityFooter = (cx, bar) => {
+			const todo = this.splitDetails() || this.hud.todo.compact() ? this.hud.todo.window() : undefined;
+			const compacting = this.hud.status.row() && this.hud.status.background.visible();
+			const details = todo ? `TODO ${todo.closed}/${todo.total}` : "";
+			const error = this.pinnedError();
+			return paintActivityFooter(
+				cx, status, error ? cx.theme.fg("error", `Error: ${error}`) : this.hud.status.idleTrailer(),
+				compacting ? `Compacting… ${details}`.trimEnd() : details, this.#credentialBadge() ?? "", bar,
+			);
+		};
+		const line = createStatusLine({ settings: view.settings, facts: view.facts, placement, footer: () => this.#fixedActivity() ? footer : undefined });
 		this.composer.setStatus(line.chrome.composerStatus);
 		this.#statusPreview = line.preview;
 		this.#statusPanel.set(line.panel);
@@ -599,12 +628,12 @@ export class AppFrame {
 		const hud = this.hud;
 		dock.slot("pendingShell").set(() => <PendingShellRuns runs={this.pendingShellRuns} />);
 		dock.slot("pendingMessages").set(() => <QueuedMessages model={hud.queue} />);
-		dock.slot("todo").set(() => <TodoHud model={hud.todo} />);
+		dock.slot("todo").set(() => () => this.splitDetails() && !this.shell.native() ? undefined : <TodoHud model={hud.todo} />);
 		dock.slot("subagents").set(() => <SubagentHud model={hud.subagents} />);
 		dock.slot("modelCycle").set(() => <ModelCycleTrack model={hud.modelCycle} />);
 		dock.slot("deferredCommand").set(() => <DeferredCommand model={hud.deferred} />);
 		dock.slot("progress").set(() => <ProgressHud model={hud.progress} />);
-		dock.slot("status").set(() => <StatusHud model={hud.status} />);
+		dock.slot("status").set(() => () => this.#fixedActivity() ? undefined : <StatusHud model={hud.status} />);
 		dock.slot("jobs").set(() => <JobLines model={hud.jobs} />);
 		dock
 			.slot("attachments")
@@ -614,7 +643,7 @@ export class AppFrame {
 			.set(() => (
 				<EditorGap
 					widgets={hud.widgets}
-					statusOccupied={() => hud.status.occupied() || hud.jobs.visible().length > 0}
+					statusOccupied={() => (!this.#fixedActivity() && hud.status.occupied()) || hud.jobs.visible().length > 0}
 					band={() => composerShape(this.#shape()).id === "band"}
 				/>
 			));
