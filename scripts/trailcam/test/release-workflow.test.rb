@@ -34,6 +34,9 @@ tag_step = steps.find { |step| step['name'] == 'Check release tag' }
 pack_step = steps.find { |step| step['run'] == 'bash scripts/trailcam/build-check.sh bun scripts/trailcam/pack.ts' }
 check.call('verify the release tag, then run the verified build and the shared packer, then publish',
   tag_step && pack_step && steps.index(tag_step) < steps.index(pack_step) && pack_step != steps.last)
+check.call('only the verified build step receives the GitHub token',
+  pack_step.dig('env', 'GITHUB_TOKEN') == '${{ github.token }}' &&
+    [workflow, job, *(steps - [pack_step])].none? { |entry| entry.fetch('env', {}).key?('GITHUB_TOKEN') })
 version = JSON.parse(File.read(File.join(root, 'trailcam.version.json'))).fetch('version')
 tag_guard = lambda do |tag|
   Open3.capture2e({ 'GITHUB_REF_NAME' => tag, 'GITHUB_ENV' => '/dev/stdout' },

@@ -8,9 +8,11 @@ release=bun-v$bun_version
 workspace=$(mktemp -d)
 trap 'rm -rf -- "$workspace"' EXIT
 
+# Read the optional header from stdin so the token stays out of curl's arguments.
 curl --fail --silent --show-error --location \
   "https://api.github.com/repos/oven-sh/bun/releases/tags/$release" \
-  --output "$workspace/release.json"
+  --header @- --output "$workspace/release.json" <<< "${GITHUB_TOKEN:+Authorization: Bearer $GITHUB_TOKEN}"
+unset GITHUB_TOKEN
 digest=$(jq -er --arg asset "$asset" '
   [.assets[] | select(.name == $asset) | .digest]
   | select(length == 1) | .[0] | strings | select(test("^sha256:[0-9a-f]{64}$"))
