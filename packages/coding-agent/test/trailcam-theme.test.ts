@@ -30,12 +30,13 @@ for (const theme of Object.values(trailcamThemes)) {
 	});
 }
 
-test("README identifies Trailcam CLI and links both upstreams in the fork banner", async () => {
+test("README identifies Trailcam CLI and credits both upstreams and their MIT license", async () => {
 	const readme = await Bun.file(new URL("../../../README.md", import.meta.url)).text();
-	const banner = readme.split("\n\n", 1)[0];
-	expect(banner).toMatch(/^> \*\*Trailcam CLI\*\*/);
-	expect(banner).toContain("built on [Oh My Pi](https://github.com/can1357/oh-my-pi) (MIT)");
-	expect(banner).toContain("](https://github.com/badlogic/pi-mono)");
+	expect(readme).toMatch(/^# Trailcam CLI\n/);
+	expect(readme).toContain("independent fork of [Oh My Pi](https://github.com/can1357/oh-my-pi)");
+	expect(readme).toContain("[Pi](https://github.com/badlogic/pi-mono)");
+	expect(readme).toContain("[MIT license](LICENSE)");
+	expect(readme).toContain("[NOTICE.md](NOTICE.md)");
 });
 
 test("the default launch uses the bundled extension and leaves literal flags in the prompt", async () => {
