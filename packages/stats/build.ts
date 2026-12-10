@@ -1,11 +1,12 @@
 import * as fs from "node:fs/promises";
+import { buildWithLicenseCheck } from "../../scripts/trailcam/release-inputs";
 
 // Clean dist
 await fs.rm("./dist/client", { recursive: true, force: true });
 
 // Bundle the React app. CSS imported from TSX modules is emitted alongside as index.css.
 console.log("Building dashboard client...");
-const result = await Bun.build({
+const result = await buildWithLicenseCheck({
 	entrypoints: ["./src/client/index.tsx"],
 	outdir: "./dist/client",
 	minify: true,

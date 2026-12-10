@@ -6936,61 +6936,61 @@ LICENSE: text 417
 -------------------------------------------------------------------------------
 npm: @img/sharp-libvips-darwin-arm64 1.2.4 (npm registry)
 Declared license: LGPL-3.0-or-later
-Policy: Distribution hold: Verify whether libvips binaries ship; before redistribution review linking, replacement, source and notice obligations per target.
+Policy: Not distributed. Site-only optional sharp libraries; no libvips input or binary in the CLI tarball.
 No package license/notice text collected; verify against the source before distribution.
 
 -------------------------------------------------------------------------------
 npm: @img/sharp-libvips-darwin-x64 1.2.4 (npm registry)
 Declared license: LGPL-3.0-or-later
-Policy: Distribution hold: Verify whether libvips binaries ship; before redistribution review linking, replacement, source and notice obligations per target.
+Policy: Not distributed. Site-only optional sharp libraries; no libvips input or binary in the CLI tarball.
 No package license/notice text collected; verify against the source before distribution.
 
 -------------------------------------------------------------------------------
 npm: @img/sharp-libvips-linux-arm 1.2.4 (npm registry)
 Declared license: LGPL-3.0-or-later
-Policy: Distribution hold: Verify whether libvips binaries ship; before redistribution review linking, replacement, source and notice obligations per target.
+Policy: Not distributed. Site-only optional sharp libraries; no libvips input or binary in the CLI tarball.
 No package license/notice text collected; verify against the source before distribution.
 
 -------------------------------------------------------------------------------
 npm: @img/sharp-libvips-linux-arm64 1.2.4 (npm registry)
 Declared license: LGPL-3.0-or-later
-Policy: Distribution hold: Verify whether libvips binaries ship; before redistribution review linking, replacement, source and notice obligations per target.
+Policy: Not distributed. Site-only optional sharp libraries; no libvips input or binary in the CLI tarball.
 No package license/notice text collected; verify against the source before distribution.
 
 -------------------------------------------------------------------------------
 npm: @img/sharp-libvips-linux-ppc64 1.2.4 (npm registry)
 Declared license: LGPL-3.0-or-later
-Policy: Distribution hold: Verify whether libvips binaries ship; before redistribution review linking, replacement, source and notice obligations per target.
+Policy: Not distributed. Site-only optional sharp libraries; no libvips input or binary in the CLI tarball.
 No package license/notice text collected; verify against the source before distribution.
 
 -------------------------------------------------------------------------------
 npm: @img/sharp-libvips-linux-riscv64 1.2.4 (npm registry)
 Declared license: LGPL-3.0-or-later
-Policy: Distribution hold: Verify whether libvips binaries ship; before redistribution review linking, replacement, source and notice obligations per target.
+Policy: Not distributed. Site-only optional sharp libraries; no libvips input or binary in the CLI tarball.
 No package license/notice text collected; verify against the source before distribution.
 
 -------------------------------------------------------------------------------
 npm: @img/sharp-libvips-linux-s390x 1.2.4 (npm registry)
 Declared license: LGPL-3.0-or-later
-Policy: Distribution hold: Verify whether libvips binaries ship; before redistribution review linking, replacement, source and notice obligations per target.
+Policy: Not distributed. Site-only optional sharp libraries; no libvips input or binary in the CLI tarball.
 No package license/notice text collected; verify against the source before distribution.
 
 -------------------------------------------------------------------------------
 npm: @img/sharp-libvips-linux-x64 1.2.4 (npm registry)
 Declared license: LGPL-3.0-or-later
-Policy: Distribution hold: Verify whether libvips binaries ship; before redistribution review linking, replacement, source and notice obligations per target.
+Policy: Not distributed. Site-only optional sharp libraries; no libvips input or binary in the CLI tarball.
 No package license/notice text collected; verify against the source before distribution.
 
 -------------------------------------------------------------------------------
 npm: @img/sharp-libvips-linuxmusl-arm64 1.2.4 (npm registry)
 Declared license: LGPL-3.0-or-later
-Policy: Distribution hold: Verify whether libvips binaries ship; before redistribution review linking, replacement, source and notice obligations per target.
+Policy: Not distributed. Site-only optional sharp libraries; no libvips input or binary in the CLI tarball.
 No package license/notice text collected; verify against the source before distribution.
 
 -------------------------------------------------------------------------------
 npm: @img/sharp-libvips-linuxmusl-x64 1.2.4 (npm registry)
 Declared license: LGPL-3.0-or-later
-Policy: Distribution hold: Verify whether libvips binaries ship; before redistribution review linking, replacement, source and notice obligations per target.
+Policy: Not distributed. Site-only optional sharp libraries; no libvips input or binary in the CLI tarball.
 No package license/notice text collected; verify against the source before distribution.
 
 -------------------------------------------------------------------------------
@@ -7044,25 +7044,25 @@ LICENSE: text 417
 -------------------------------------------------------------------------------
 npm: @img/sharp-wasm32 0.34.5 (npm registry)
 Declared license: Apache-2.0 AND LGPL-3.0-or-later AND MIT
-Policy: Distribution hold: Check how the Wasm module links libvips and what can be replaced; retain Apache and MIT notices if shipped.
+Policy: Not distributed. Optional site dependency; the CLI tarball contains no sharp Wasm module.
 LICENSE: text 417
 
 -------------------------------------------------------------------------------
 npm: @img/sharp-win32-arm64 0.34.5 (npm registry)
 Declared license: Apache-2.0 AND LGPL-3.0-or-later
-Policy: Distribution hold: Verify Windows binary distribution; review libvips source and replacement obligations and retain Apache notices.
+Policy: Not distributed. Optional Windows bindings occur only in site/bun.lock, not in the release bundle or sidecars.
 LICENSE: text 417
 
 -------------------------------------------------------------------------------
 npm: @img/sharp-win32-ia32 0.34.5 (npm registry)
 Declared license: Apache-2.0 AND LGPL-3.0-or-later
-Policy: Distribution hold: Verify Windows binary distribution; review libvips source and replacement obligations and retain Apache notices.
+Policy: Not distributed. Optional Windows bindings occur only in site/bun.lock, not in the release bundle or sidecars.
 LICENSE: text 417
 
 -------------------------------------------------------------------------------
 npm: @img/sharp-win32-x64 0.34.5 (npm registry)
 Declared license: Apache-2.0 AND LGPL-3.0-or-later
-Policy: Distribution hold: Verify Windows binary distribution; review libvips source and replacement obligations and retain Apache notices.
+Policy: Not distributed. Optional Windows bindings occur only in site/bun.lock, not in the release bundle or sidecars.
 LICENSE: text 417
 
 -------------------------------------------------------------------------------
@@ -7170,7 +7170,7 @@ LICENSE: text 419
 -------------------------------------------------------------------------------
 npm: @isaacs/nonrecursive-glob-match 1.1.0 (npm registry)
 Declared license: BlueOak-1.0.0
-Policy: Distribution hold: Approve these exact versions with the Blue Oak license text retained for recipients.
+Policy: Not distributed in the Trailcam tarball. These tooling, metaharness and optional-runtime dependencies contribute no bytes to the CLI, dashboard or relay bundle.
 LICENSE.md: text 420
 
 -------------------------------------------------------------------------------
@@ -9302,7 +9302,7 @@ license: text 446
 -------------------------------------------------------------------------------
 npm: argparse 3.0.4 (npm registry)
 Declared license: PSF-2.0
-Policy: Distribution hold: Approve with the license and copyright notices retained and any distributed modifications documented.
+Policy: Not distributed. js-yaml uses argparse in the native build CLI; it contributes no bytes to the release payload.
 LICENSE: text 457
 
 -------------------------------------------------------------------------------
@@ -9314,7 +9314,7 @@ LICENSE: text 458
 -------------------------------------------------------------------------------
 npm: axe-core 4.14.1 (npm registry)
 Declared license: MPL-2.0
-Policy: Distribution hold: Confirm build-only use or identify the shipped MPL files, retain their notices and provide their corresponding source.
+Policy: Bundled unmodified as axe.min.js text in the browser accessibility audit. Copyright (c) 2015 - 2026 Deque Systems, Inc. Retain the MPL-2.0 and third-party notices. Source for this version: https://github.com/dequelabs/axe-core/tree/c3f48c6357ceafa6677492091adbf89a72cad527 (v4.14.1).
 LICENSE: text 459
 LICENSE-3RD-PARTY.txt: text 460
 
@@ -9387,7 +9387,7 @@ No package license/notice text collected; verify against the source before distr
 -------------------------------------------------------------------------------
 npm: caniuse-lite 1.0.30001810 (npm registry)
 Declared license: CC-BY-4.0
-Policy: Distribution hold: Verify whether the data ships; if so, credit the data source, link the license and identify changes.
+Policy: Not distributed. Browserslist uses this data through Babel in the robomp-web development toolchain; the dataset is absent from the CLI and embedded clients.
 LICENSE: text 470
 
 -------------------------------------------------------------------------------
@@ -9435,7 +9435,7 @@ LICENSE: text 471
 -------------------------------------------------------------------------------
 npm: chownr 3.0.0 (npm registry)
 Declared license: BlueOak-1.0.0
-Policy: Distribution hold: Approve these exact versions with the Blue Oak license text retained for recipients.
+Policy: Not distributed in the Trailcam tarball. These tooling, metaharness and optional-runtime dependencies contribute no bytes to the CLI, dashboard or relay bundle.
 LICENSE.md: text 472
 
 -------------------------------------------------------------------------------
@@ -9838,7 +9838,7 @@ LICENSE.md: text 518
 -------------------------------------------------------------------------------
 npm: glob 14.0.7 (npm registry)
 Declared license: BlueOak-1.0.0
-Policy: Distribution hold: Approve these exact versions with the Blue Oak license text retained for recipients.
+Policy: Not distributed in the Trailcam tarball. These tooling, metaharness and optional-runtime dependencies contribute no bytes to the CLI, dashboard or relay bundle.
 LICENSE.md: text 472
 
 -------------------------------------------------------------------------------
@@ -10012,7 +10012,7 @@ LICENSE: text 535
 -------------------------------------------------------------------------------
 npm: kitty-vt-wasm 0.2.0 (npm registry)
 Declared license: GPL-3.0-only
-Policy: Distribution hold: Keep the terminal test tool out of distributed artifacts; verify that boundary or replace it before release.
+Policy: Not distributed. Used by terminal tests and .omp/tools; no release bundle input or Wasm sidecar.
 LICENSE: text 536
 
 -------------------------------------------------------------------------------
@@ -10024,145 +10024,145 @@ license: text 489
 -------------------------------------------------------------------------------
 npm: lightningcss 1.32.0 (npm registry)
 Declared license: MPL-2.0
-Policy: Distribution hold: Confirm build-only use or identify the shipped MPL files, retain their notices and provide their corresponding source.
+Policy: Not distributed. CSS tooling in the site and workspace lockfiles; neither the JavaScript package nor its platform binaries contribute to the release payload.
 LICENSE: text 537
 
 -------------------------------------------------------------------------------
 npm: lightningcss 1.33.0 (npm registry)
 Declared license: MPL-2.0
-Policy: Distribution hold: Confirm build-only use or identify the shipped MPL files, retain their notices and provide their corresponding source.
+Policy: Not distributed. CSS tooling in the site and workspace lockfiles; neither the JavaScript package nor its platform binaries contribute to the release payload.
 LICENSE: text 537
 
 -------------------------------------------------------------------------------
 npm: lightningcss-android-arm64 1.32.0 (npm registry)
 Declared license: MPL-2.0
-Policy: Distribution hold: Confirm build-only use or identify the shipped MPL files, retain their notices and provide their corresponding source.
+Policy: Not distributed. CSS tooling in the site and workspace lockfiles; neither the JavaScript package nor its platform binaries contribute to the release payload.
 LICENSE: text 537
 
 -------------------------------------------------------------------------------
 npm: lightningcss-android-arm64 1.33.0 (npm registry)
 Declared license: MPL-2.0
-Policy: Distribution hold: Confirm build-only use or identify the shipped MPL files, retain their notices and provide their corresponding source.
+Policy: Not distributed. CSS tooling in the site and workspace lockfiles; neither the JavaScript package nor its platform binaries contribute to the release payload.
 LICENSE: text 537
 
 -------------------------------------------------------------------------------
 npm: lightningcss-darwin-arm64 1.32.0 (npm registry)
 Declared license: MPL-2.0
-Policy: Distribution hold: Confirm build-only use or identify the shipped MPL files, retain their notices and provide their corresponding source.
+Policy: Not distributed. CSS tooling in the site and workspace lockfiles; neither the JavaScript package nor its platform binaries contribute to the release payload.
 LICENSE: text 537
 
 -------------------------------------------------------------------------------
 npm: lightningcss-darwin-arm64 1.33.0 (npm registry)
 Declared license: MPL-2.0
-Policy: Distribution hold: Confirm build-only use or identify the shipped MPL files, retain their notices and provide their corresponding source.
+Policy: Not distributed. CSS tooling in the site and workspace lockfiles; neither the JavaScript package nor its platform binaries contribute to the release payload.
 LICENSE: text 537
 
 -------------------------------------------------------------------------------
 npm: lightningcss-darwin-x64 1.32.0 (npm registry)
 Declared license: MPL-2.0
-Policy: Distribution hold: Confirm build-only use or identify the shipped MPL files, retain their notices and provide their corresponding source.
+Policy: Not distributed. CSS tooling in the site and workspace lockfiles; neither the JavaScript package nor its platform binaries contribute to the release payload.
 LICENSE: text 537
 
 -------------------------------------------------------------------------------
 npm: lightningcss-darwin-x64 1.33.0 (npm registry)
 Declared license: MPL-2.0
-Policy: Distribution hold: Confirm build-only use or identify the shipped MPL files, retain their notices and provide their corresponding source.
+Policy: Not distributed. CSS tooling in the site and workspace lockfiles; neither the JavaScript package nor its platform binaries contribute to the release payload.
 LICENSE: text 537
 
 -------------------------------------------------------------------------------
 npm: lightningcss-freebsd-x64 1.32.0 (npm registry)
 Declared license: MPL-2.0
-Policy: Distribution hold: Confirm build-only use or identify the shipped MPL files, retain their notices and provide their corresponding source.
+Policy: Not distributed. CSS tooling in the site and workspace lockfiles; neither the JavaScript package nor its platform binaries contribute to the release payload.
 LICENSE: text 537
 
 -------------------------------------------------------------------------------
 npm: lightningcss-freebsd-x64 1.33.0 (npm registry)
 Declared license: MPL-2.0
-Policy: Distribution hold: Confirm build-only use or identify the shipped MPL files, retain their notices and provide their corresponding source.
+Policy: Not distributed. CSS tooling in the site and workspace lockfiles; neither the JavaScript package nor its platform binaries contribute to the release payload.
 LICENSE: text 537
 
 -------------------------------------------------------------------------------
 npm: lightningcss-linux-arm-gnueabihf 1.32.0 (npm registry)
 Declared license: MPL-2.0
-Policy: Distribution hold: Confirm build-only use or identify the shipped MPL files, retain their notices and provide their corresponding source.
+Policy: Not distributed. CSS tooling in the site and workspace lockfiles; neither the JavaScript package nor its platform binaries contribute to the release payload.
 LICENSE: text 537
 
 -------------------------------------------------------------------------------
 npm: lightningcss-linux-arm-gnueabihf 1.33.0 (npm registry)
 Declared license: MPL-2.0
-Policy: Distribution hold: Confirm build-only use or identify the shipped MPL files, retain their notices and provide their corresponding source.
+Policy: Not distributed. CSS tooling in the site and workspace lockfiles; neither the JavaScript package nor its platform binaries contribute to the release payload.
 LICENSE: text 537
 
 -------------------------------------------------------------------------------
 npm: lightningcss-linux-arm64-gnu 1.32.0 (npm registry)
 Declared license: MPL-2.0
-Policy: Distribution hold: Confirm build-only use or identify the shipped MPL files, retain their notices and provide their corresponding source.
+Policy: Not distributed. CSS tooling in the site and workspace lockfiles; neither the JavaScript package nor its platform binaries contribute to the release payload.
 LICENSE: text 537
 
 -------------------------------------------------------------------------------
 npm: lightningcss-linux-arm64-gnu 1.33.0 (npm registry)
 Declared license: MPL-2.0
-Policy: Distribution hold: Confirm build-only use or identify the shipped MPL files, retain their notices and provide their corresponding source.
+Policy: Not distributed. CSS tooling in the site and workspace lockfiles; neither the JavaScript package nor its platform binaries contribute to the release payload.
 LICENSE: text 537
 
 -------------------------------------------------------------------------------
 npm: lightningcss-linux-arm64-musl 1.32.0 (npm registry)
 Declared license: MPL-2.0
-Policy: Distribution hold: Confirm build-only use or identify the shipped MPL files, retain their notices and provide their corresponding source.
+Policy: Not distributed. CSS tooling in the site and workspace lockfiles; neither the JavaScript package nor its platform binaries contribute to the release payload.
 LICENSE: text 537
 
 -------------------------------------------------------------------------------
 npm: lightningcss-linux-arm64-musl 1.33.0 (npm registry)
 Declared license: MPL-2.0
-Policy: Distribution hold: Confirm build-only use or identify the shipped MPL files, retain their notices and provide their corresponding source.
+Policy: Not distributed. CSS tooling in the site and workspace lockfiles; neither the JavaScript package nor its platform binaries contribute to the release payload.
 LICENSE: text 537
 
 -------------------------------------------------------------------------------
 npm: lightningcss-linux-x64-gnu 1.32.0 (npm registry)
 Declared license: MPL-2.0
-Policy: Distribution hold: Confirm build-only use or identify the shipped MPL files, retain their notices and provide their corresponding source.
+Policy: Not distributed. CSS tooling in the site and workspace lockfiles; neither the JavaScript package nor its platform binaries contribute to the release payload.
 LICENSE: text 537
 
 -------------------------------------------------------------------------------
 npm: lightningcss-linux-x64-gnu 1.33.0 (npm registry)
 Declared license: MPL-2.0
-Policy: Distribution hold: Confirm build-only use or identify the shipped MPL files, retain their notices and provide their corresponding source.
+Policy: Not distributed. CSS tooling in the site and workspace lockfiles; neither the JavaScript package nor its platform binaries contribute to the release payload.
 LICENSE: text 537
 
 -------------------------------------------------------------------------------
 npm: lightningcss-linux-x64-musl 1.32.0 (npm registry)
 Declared license: MPL-2.0
-Policy: Distribution hold: Confirm build-only use or identify the shipped MPL files, retain their notices and provide their corresponding source.
+Policy: Not distributed. CSS tooling in the site and workspace lockfiles; neither the JavaScript package nor its platform binaries contribute to the release payload.
 LICENSE: text 537
 
 -------------------------------------------------------------------------------
 npm: lightningcss-linux-x64-musl 1.33.0 (npm registry)
 Declared license: MPL-2.0
-Policy: Distribution hold: Confirm build-only use or identify the shipped MPL files, retain their notices and provide their corresponding source.
+Policy: Not distributed. CSS tooling in the site and workspace lockfiles; neither the JavaScript package nor its platform binaries contribute to the release payload.
 LICENSE: text 537
 
 -------------------------------------------------------------------------------
 npm: lightningcss-win32-arm64-msvc 1.32.0 (npm registry)
 Declared license: MPL-2.0
-Policy: Distribution hold: Confirm build-only use or identify the shipped MPL files, retain their notices and provide their corresponding source.
+Policy: Not distributed. CSS tooling in the site and workspace lockfiles; neither the JavaScript package nor its platform binaries contribute to the release payload.
 LICENSE: text 537
 
 -------------------------------------------------------------------------------
 npm: lightningcss-win32-arm64-msvc 1.33.0 (npm registry)
 Declared license: MPL-2.0
-Policy: Distribution hold: Confirm build-only use or identify the shipped MPL files, retain their notices and provide their corresponding source.
+Policy: Not distributed. CSS tooling in the site and workspace lockfiles; neither the JavaScript package nor its platform binaries contribute to the release payload.
 LICENSE: text 537
 
 -------------------------------------------------------------------------------
 npm: lightningcss-win32-x64-msvc 1.32.0 (npm registry)
 Declared license: MPL-2.0
-Policy: Distribution hold: Confirm build-only use or identify the shipped MPL files, retain their notices and provide their corresponding source.
+Policy: Not distributed. CSS tooling in the site and workspace lockfiles; neither the JavaScript package nor its platform binaries contribute to the release payload.
 LICENSE: text 537
 
 -------------------------------------------------------------------------------
 npm: lightningcss-win32-x64-msvc 1.33.0 (npm registry)
 Declared license: MPL-2.0
-Policy: Distribution hold: Confirm build-only use or identify the shipped MPL files, retain their notices and provide their corresponding source.
+Policy: Not distributed. CSS tooling in the site and workspace lockfiles; neither the JavaScript package nor its platform binaries contribute to the release payload.
 LICENSE: text 537
 
 -------------------------------------------------------------------------------
@@ -10180,7 +10180,7 @@ license: text 539
 -------------------------------------------------------------------------------
 npm: lru-cache 11.5.4 (npm registry)
 Declared license: BlueOak-1.0.0
-Policy: Distribution hold: Approve these exact versions with the Blue Oak license text retained for recipients.
+Policy: Not distributed in the Trailcam tarball. These tooling, metaharness and optional-runtime dependencies contribute no bytes to the CLI, dashboard or relay bundle.
 LICENSE.md: text 420
 
 -------------------------------------------------------------------------------
@@ -10558,19 +10558,19 @@ No package license/notice text collected; verify against the source before distr
 -------------------------------------------------------------------------------
 npm: minimatch 10.2.6 (npm registry)
 Declared license: BlueOak-1.0.0
-Policy: Distribution hold: Approve these exact versions with the Blue Oak license text retained for recipients.
+Policy: Not distributed in the Trailcam tarball. These tooling, metaharness and optional-runtime dependencies contribute no bytes to the CLI, dashboard or relay bundle.
 LICENSE.md: text 543
 
 -------------------------------------------------------------------------------
 npm: minimatch 11.0.10 (npm registry)
 Declared license: BlueOak-1.0.0
-Policy: Distribution hold: Approve these exact versions with the Blue Oak license text retained for recipients.
+Policy: Not distributed in the Trailcam tarball. These tooling, metaharness and optional-runtime dependencies contribute no bytes to the CLI, dashboard or relay bundle.
 LICENSE.md: text 543
 
 -------------------------------------------------------------------------------
 npm: minipass 7.1.3 (npm registry)
 Declared license: BlueOak-1.0.0
-Policy: Distribution hold: Approve these exact versions with the Blue Oak license text retained for recipients.
+Policy: Not distributed in the Trailcam tarball. These tooling, metaharness and optional-runtime dependencies contribute no bytes to the CLI, dashboard or relay bundle.
 LICENSE.md: text 420
 
 -------------------------------------------------------------------------------
@@ -10708,7 +10708,7 @@ LICENSE: text 556
 -------------------------------------------------------------------------------
 npm: path-scurry 3.0.3 (npm registry)
 Declared license: BlueOak-1.0.0
-Policy: Distribution hold: Approve these exact versions with the Blue Oak license text retained for recipients.
+Policy: Not distributed in the Trailcam tarball. These tooling, metaharness and optional-runtime dependencies contribute no bytes to the CLI, dashboard or relay bundle.
 LICENSE.md: text 420
 
 -------------------------------------------------------------------------------
@@ -11164,13 +11164,13 @@ LICENSE: text 587
 -------------------------------------------------------------------------------
 npm: tar 7.5.22 (npm registry)
 Declared license: BlueOak-1.0.0
-Policy: Distribution hold: Approve these exact versions with the Blue Oak license text retained for recipients.
+Policy: Not distributed in the Trailcam tarball. These tooling, metaharness and optional-runtime dependencies contribute no bytes to the CLI, dashboard or relay bundle.
 LICENSE.md: text 420
 
 -------------------------------------------------------------------------------
 npm: tar 7.5.24 (npm registry)
 Declared license: BlueOak-1.0.0
-Policy: Distribution hold: Approve these exact versions with the Blue Oak license text retained for recipients.
+Policy: Not distributed in the Trailcam tarball. These tooling, metaharness and optional-runtime dependencies contribute no bytes to the CLI, dashboard or relay bundle.
 LICENSE.md: text 420
 
 -------------------------------------------------------------------------------
@@ -11447,7 +11447,7 @@ LICENSE: text 419
 -------------------------------------------------------------------------------
 npm: yallist 5.0.0 (npm registry)
 Declared license: BlueOak-1.0.0
-Policy: Distribution hold: Approve these exact versions with the Blue Oak license text retained for recipients.
+Policy: Not distributed in the Trailcam tarball. These tooling, metaharness and optional-runtime dependencies contribute no bytes to the CLI, dashboard or relay bundle.
 LICENSE.md: text 472
 
 -------------------------------------------------------------------------------

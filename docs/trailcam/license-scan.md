@@ -22,6 +22,14 @@ When a lockfile or decision changes, run `bun scripts/trailcam/license-scan.ts -
 
 `THIRD-PARTY-NOTICES` associates each identity with its declaration and available license/notice texts. Identical texts appear once. If the published package has no top-level license or notice text, the entry says so: consult the component notices and original source for shipped material. The generated inventory does not certify that every distribution obligation has been met.
 
+## What the release contains
+
+The release workflow publishes an npm tarball, not a standalone compiled executable. Inspect it with `tar -tzf dist/trailcam-1.0.0.tgz` (substitute the packaged version). Its executable is bundled JavaScript. A package name in the all-lockfile notices is not evidence that its code ships.
+
+Of the 53 npm identities outside the general allow list in the audited lockfiles, only `axe-core@4.14.1` contributes code to the tarball. The browser audit embeds the publisher's `axe.min.js` as text. The inventory and shipped notices retain Deque's copyright, MPL-2.0, third-party notices and a link to the exact upstream source. The other 52 identities have `[[excluded]]` records with evidence for non-distribution, not blanket approvals.
+
+During `gen:bundle --trailcam`, Bun reports the inputs contributing bytes to the CLI, the embedded stats dashboard and the five embedded relay extension entrypoints. CI builds that payload and rejects excluded npm identities found in those inputs, including under aliases. The release packer stages only its declared sidecars and verifies the build receipt against their bytes and the policy. `--from-dist` requires the same receipt. Neither the hosted export-viewer JS nor development dependencies are staged in the npm tarball.
+
 ## Resolving a hold
 
 The scanner reads `deny.toml` for both ecosystems. `AND` requires all obligations; `OR` allows a permissive alternative; a `WITH` exception must match in full. The existing `uluru@3.1.0` MPL exception is Rust-only. No new license is globally allowed.

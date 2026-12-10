@@ -8,6 +8,7 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { $ } from "bun";
+import { buildWithLicenseCheck } from "../../../scripts/trailcam/release-inputs";
 import {
 	stampRelayExtensionManifest,
 	stampRelayExtensionScript,
@@ -120,7 +121,7 @@ async function buildId(extensionDir: string, files: readonly string[]): Promise<
 }
 
 async function bundle(outDir: string, entry: string, name: string, format: "iife" | "esm"): Promise<void> {
-	const result = await Bun.build({
+	const result = await buildWithLicenseCheck({
 		entrypoints: [path.join(source, entry)],
 		outdir: outDir,
 		target: "browser",

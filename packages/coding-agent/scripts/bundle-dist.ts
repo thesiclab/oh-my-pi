@@ -3,6 +3,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { isEnoent } from "@oh-my-pi/pi-utils";
+import { buildWithLicenseCheck, recordOrCheckBundle } from "../../../scripts/trailcam/release-inputs";
 import { BUNDLE_RUNTIME_DEPENDENCIES } from "./bundle-externals";
 import { embeddedRelayExtensionFiles } from "./embed-relay-extension";
 import { buildDocsIndexPayload } from "./generate-docs-index";
@@ -82,6 +83,21 @@ async function cleanBundleOutputs(outDir: string): Promise<void> {
 
 /** Builds the npm CLI bundle into `outDir`; release scripts use the package `dist` directory by default. */
 export async function bundleDist(outDir: string = defaultOutDir, trailcam = false): Promise<void> {
+	if (!trailcam) return buildBundle(outDir, false);
+	// The dashboard is generated in a child Bun process; the relay sub-builds
+	// and CLI run here. All contribute bytes to the same published artifact.
+	const previous = process.env.TRAILCAM_VERIFY_BUNDLE;
+	process.env.TRAILCAM_VERIFY_BUNDLE = "1";
+	try {
+		await buildBundle(outDir, true);
+		await recordOrCheckBundle(outDir, "record");
+	} finally {
+		if (previous === undefined) delete process.env.TRAILCAM_VERIFY_BUNDLE;
+		else process.env.TRAILCAM_VERIFY_BUNDLE = previous;
+	}
+}
+
+async function buildBundle(outDir: string, trailcam: boolean): Promise<void> {
 	const cliPath = path.join(outDir, "cli.js");
 	const start = Bun.nanoseconds();
 	await cleanBundleOutputs(outDir);
@@ -98,7 +114,7 @@ export async function bundleDist(outDir: string = defaultOutDir, trailcam = fals
 		// Build in-process: the docs embed payload is far larger than Linux's
 		// 128KiB per-argv-string cap, so it can never be passed as a CLI
 		// `--define` (posix_spawn fails with E2BIG).
-		const output = await Bun.build({
+		const output = await buildWithLicenseCheck({
 			entrypoints: [path.join(packageDir, trailcam ? "src/trailcam-entry.ts" : "src/cli.ts")],
 			naming: { entry: "cli.js" },
 			outdir: outDir,

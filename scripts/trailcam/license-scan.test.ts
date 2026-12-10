@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import { checkBundleInputs, recordOrCheckBundle } from "./release-inputs";
 
 const SOURCE = "registry+https://github.com/rust-lang/crates.io-index";
 const entry = (name: string, version = "1.0.0") => [name, version] as const;
@@ -395,6 +396,46 @@ offlineTest("a recorded hold passes CI but cannot ship, and stale notices fail C
 		expect((await f.run("--check")).stderr).toContain("Stale THIRD-PARTY-NOTICES");
 		await f.write("metadata.json", JSON.stringify({ packages: [{ ...pkg, license: "AGPL-3.0-only" }] }));
 		expect((await f.run("--write")).stderr).toContain("Stale holds");
+	} finally {
+		await f.dispose();
+	}
+});
+
+offlineTest("code from an excluded dependency cannot enter a release through an npm alias", async () => {
+	const f = await fixture();
+	try {
+		const dir = "node_modules/terminal-alias";
+		await f.manifest(dir, "terminal-tool", "GPL-3.0-only");
+		await f.write(`${dir}/index.js`, "export const message = 'Included from terminal-tool';");
+		await f.write("main.js", "import {message} from 'terminal-alias'; console.log(message);");
+		const build = await Bun.build({ entrypoints: [path.join(f.root, "main.js")], metafile: true });
+		await expect(
+			checkBundleInputs(
+				build.metafile!,
+				[
+					{
+						ecosystem: "npm",
+						source: "npm registry",
+						license: "GPL-3.0-only",
+						packages: ["terminal-tool@1.0.0"],
+						reason: "Test-only tool.",
+					},
+				],
+				process.cwd(),
+			),
+		).rejects.toThrow("Release includes excluded dependency terminal-tool@1.0.0");
+	} finally {
+		await f.dispose();
+	}
+});
+
+offlineTest("a prebuilt payload with an added native binary cannot reuse an earlier license check", async () => {
+	const f = await fixture();
+	try {
+		await f.write("cli.js", "console.log('build output')");
+		await recordOrCheckBundle(f.root, "record");
+		await f.write("unexpected.node", "additional native payload");
+		await expect(recordOrCheckBundle(f.root, "check")).rejects.toThrow("stale license receipt");
 	} finally {
 		await f.dispose();
 	}

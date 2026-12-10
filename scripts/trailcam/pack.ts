@@ -9,12 +9,12 @@ import { BUNDLE_RUNTIME_DEPENDENCIES } from "../../packages/coding-agent/scripts
 import { ESSENCE_PACKAGE, ESSENCE_VERSION } from "../../packages/coding-agent/src/trailcam/essence/setup";
 import { isSemver, TRAILCAM_VERSION } from "../../packages/coding-agent/src/trailcam/version";
 import { APP_NAME, APP_URL } from "../../packages/utils/src/dirs";
+import { bundleFiles, recordOrCheckBundle } from "./release-inputs";
 
 const root = path.resolve(import.meta.dir, "../..");
 const agent = path.join(root, "packages/coding-agent");
 const dist = path.join(agent, "dist/trailcam");
 const destination = path.join(root, "dist");
-const bundleFiles = /^(?:cli\.js|docs-index\.generated\.txt|CHANGELOG-[^/]+\.md|[^/]+\.node|[^/]+\.json-[^/]+\.zst)$/;
 const catalog: Readonly<Record<string, string>> = workspace.workspaces.catalog;
 
 async function pack(args: readonly string[]): Promise<void> {
@@ -41,6 +41,7 @@ async function pack(args: readonly string[]): Promise<void> {
 		}
 		await $`bun run gen:bundle --trailcam`.cwd(agent);
 	}
+	await recordOrCheckBundle(dist, "check");
 
 	const { description, keywords, license, author, contributors, engines, type } = upstream;
 	const dependencies = Object.fromEntries(

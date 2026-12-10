@@ -2,6 +2,7 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { parseArgs } from "node:util";
+import type { ReleaseExclusion } from "./release-inputs";
 
 const EXAMPLE = "packages/coding-agent/examples/extensions/with-deps";
 const SDK = "sdk/rust/omp-rpc";
@@ -126,7 +127,7 @@ async function cachedArchive(
 		const url = `https://registry.npmjs.org/${row.name}/-/${path.basename(row.name)}-${row.version}.tgz`;
 		const response = await fetch(url, { redirect: "error" });
 		if (!response.ok) throw new Error(`Cannot fetch ${url}: HTTP ${response.status}`);
-		bytes = await response.bytes();
+		bytes = new Uint8Array(await response.arrayBuffer());
 		downloaded = true;
 	}
 	if (new Bun.CryptoHasher("sha512").update(bytes).digest("hex") !== hash) {
@@ -632,7 +633,11 @@ async function main(root: string): Promise<number> {
 		throw new Error("Choose only one output mode");
 	const snapshots = !!(values.write || values.check || values.release);
 	const { licenses: policy } = await toml<{ licenses: LicensePolicy }>(path.join(root, "deny.toml"));
-	const { decision, hold = [] } = await toml<{ decision: Decision[]; hold?: Hold[] }>(
+	const {
+		decision,
+		hold = [],
+		excluded = [],
+	} = await toml<{ decision: Decision[]; hold?: Hold[]; excluded?: ReleaseExclusion[] }>(
 		path.join(root, "scripts/trailcam/license-decisions.toml"),
 	);
 	const decisions = new Map<string, Decision>();
@@ -650,6 +655,30 @@ async function main(root: string): Promise<number> {
 			throw new Error(`Invalid or duplicate license decision: ${id}`);
 		}
 		decisions.set(id, entry);
+	}
+	for (const group of excluded) {
+		for (const pkg of group.packages) {
+			const at = pkg.lastIndexOf("@");
+			const entry = {
+				ecosystem: group.ecosystem,
+				source: group.source,
+				name: pkg.slice(0, at),
+				version: pkg.slice(at + 1),
+				license: group.license,
+				reason: group.reason,
+			};
+			const id = key(entry);
+			if (
+				group.ecosystem !== "npm" ||
+				at < 1 ||
+				!entry.version ||
+				!entry.license ||
+				!entry.reason?.trim() ||
+				decisions.has(id)
+			)
+				throw new Error(`Invalid or duplicate bundle exclusion: ${pkg}`);
+			decisions.set(id, entry);
+		}
 	}
 	const holds = new Map<string, string>();
 	for (const entry of hold) {
