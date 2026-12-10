@@ -45,12 +45,13 @@ function figureRoom(cx: PaintContext, rows?: number): PaintContext {
 }
 
 /** Markdown with the standard horizontal padding. */
-function paddedMarkdown(cx: PaintContext, text: string): readonly string[] {
+function paddedMarkdown(cx: PaintContext, text: string): Block {
 	return renderMarkdownFrame(text, cx.width, {
+		copyRows: true,
 		theme: cx.theme,
 		paddingX: terminalPaddingX(),
 		hyperlinks: cx.hyperlinks,
-	}).rows;
+	});
 }
 
 function drawable(node: UiNode, cx: PaintContext): boolean {
@@ -62,7 +63,7 @@ defineRolePainter("image", "omp.figure", (node, cx) => paintImage(node, figureRo
 defineRolePainter("image", "omp.figure.svg", (node, cx): Block => {
 	if (drawable(node, cx)) return paintImage(node, figureRoom(cx));
 	const code = termOf<FigureTerm>(node).code;
-	return code ? { rows: paddedMarkdown(cx, code) } : EMPTY_BLOCK;
+	return code ? paddedMarkdown(cx, code) : EMPTY_BLOCK;
 });
 
 defineRolePainter("image", "omp.figure.chart", (node, cx): Block => {
@@ -73,7 +74,7 @@ defineRolePainter("image", "omp.figure.chart", (node, cx): Block => {
 
 defineRolePainter("md", "omp.figure.code", (node, cx) => {
 	const text = propsOf<{ text: string }>(node).text ?? "";
-	return text.trim() ? { rows: paddedMarkdown(cx, text) } : EMPTY_BLOCK;
+	return text.trim() ? paddedMarkdown(cx, text) : EMPTY_BLOCK;
 });
 
 defineRolePainter("text", "omp.figure.pending", (node, cx) => {

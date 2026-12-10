@@ -63,6 +63,21 @@ describe("fullscreen transcript pointer", () => {
 		expect(copied.at(-1)).toBe("👩‍💻Z\n中é");
 	});
 
+	it("distinguishes identical prose fragments across word wraps and real line breaks", () => {
+		copied = [];
+		term = createTestTerminal(() => ({ main: <md text={"token\ttoken   token\n\n\ntoken"} /> }), {
+			columns: 8,
+			rows: 8,
+			scrollbar: () => false,
+			screen: () => "fullscreen",
+			copySelection: text => copied.push(text),
+		});
+		mouse("press", 0, 2);
+		mouse("drag", 2, 4);
+		mouse("release", 4, 1);
+		expect(copied).toEqual(["ken\ttoken   token\n\n\nto"]);
+	});
+
 	it("treats repeated clicks on a path as word then row, and a timed-out single click as no selection", () => {
 		mount(["see src/a-b.ts now"]);
 		click(0, 6);

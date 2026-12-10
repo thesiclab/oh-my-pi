@@ -433,6 +433,48 @@ describe("extension transcript presenters", () => {
 		expect(copied.mock.calls.at(-1)?.[0].trim()).toBe("Body contains │ and → on purpose");
 	});
 
+	it("copies logical command ranges from a framed split after a drag, key copy and resize", async () => {
+		const copied = vi.spyOn(clipboard, "copyToClipboard").mockResolvedValue(undefined);
+		cfgDisplayMessageFrames.set(mode.settings, true);
+		cfgDisplaySplitToolDetails.set(mode.settings, true);
+		const command = `printf '%s\\\\n'   BEGIN ${"x".repeat(123)}  END`;
+		const body = `${command}\n\n\t  printf 'a\\\\b'  \\\n    finish`;
+		appendCall("read", "context", { path: "context.txt" }, "Selection context", 1);
+		appendReply(`\`\`\`sh\n${body}\n\`\`\``, 3);
+		await startRendered();
+		type Point = { x: number; y: number };
+		const point = (needle: string, tail = false) => {
+			const rows = term.screen();
+			const y = rows.findIndex(row => row.includes(needle));
+			expect(y).toBeGreaterThanOrEqual(0);
+			return { x: rows[y]!.indexOf(needle) + (tail ? needle.length : 1), y: y + 1 };
+		};
+		const drag = async (start: Point, end: Point, text: string) => {
+			copied.mockClear();
+			term.feed(`\x1b[<0;${start.x};${start.y}M\x1b[<32;${end.x};${end.y}M\x1b[<0;${end.x};${end.y}m`);
+			await term.settle();
+			expect(copied.mock.calls.map(call => call[0])).toEqual([text]);
+			term.feed("\x1bc"); // Alt+C, delivered to the app, not an emulator copy command.
+			await term.settle();
+			expect(copied.mock.calls.map(call => call[0])).toEqual([text, text]);
+		};
+		for (const width of [120, 101]) {
+			term.resize(width, 32);
+			await term.waitFor(
+				rows =>
+					rows[0]?.indexOf("│Tool details") === Math.ceil(width / 2) &&
+					rows.some(row => row.slice(Math.ceil(width / 2)).includes("Selection context")) &&
+					rows.some(row => row.includes("finish")),
+			);
+			const first = point("printf '%s");
+			const last = point("END", true);
+			expect(last.y - first.y).toBeGreaterThan(1);
+			await drag(first, { ...last, x: width - 1 }, command); // Release over the other pane.
+			await drag(point("END"), point("BEGIN", true), command.slice(command.indexOf("BEGIN") + 4, -2));
+			await drag(first, point("finish", true), body);
+		}
+	});
+
 	/** Terminal history then the viewport. */
 	const buffer = () => term.text();
 	/** The transcript's tool cards. */

@@ -14,6 +14,7 @@
 import type { HistoryRowMark } from "../driver/contract";
 import type { CellSize } from "../driver/images/fit";
 import type { ImageRequest, ImageRows, ImageSource } from "../driver/images/store";
+import type { CopyRows } from "../text/copy-rows";
 import type { UiKind, UiNode } from "../node";
 import { type Accessor, computed, createRoot, signal } from "../reactive";
 import type { Theme } from "../theme/contract";
@@ -41,6 +42,7 @@ export interface Hit {
 /** What a painter returns: rows (none wider than the width it got), plus cursor and hit regions. */
 export interface Block {
 	readonly rows: readonly string[];
+	readonly copyRows?: CopyRows;
 	/** Borders around full-width row ranges. Copy their contents, never the decoration itself. */
 	readonly copyFrames?: readonly { readonly top: number; readonly height: number; readonly inset: number }[];
 	/** A one-shot mark on a top-level main block, written only when its row enters history. */
@@ -93,6 +95,14 @@ function sameBlock(a: Block, b: Block): boolean {
 	const y = b.historyMark;
 	if (x !== y && (!x || !y || x.key !== y.key || x.row !== y.row || x.before !== y.before || x.after !== y.after))
 		return false;
+	if (a.copyRows !== b.copyRows) {
+		if (!a.copyRows || !b.copyRows || a.copyRows.length !== b.copyRows.length) return false;
+		for (let i = 0; i < a.copyRows.length; i++) {
+			const x = a.copyRows[i];
+			const y = b.copyRows[i];
+			if (x !== y && (!x || !y || x.col !== y.col || x.text !== y.text || x.join !== y.join)) return false;
+		}
+	}
 	if (a.rows !== b.rows) {
 		for (let i = 0; i < a.rows.length; i++) if (a.rows[i] !== b.rows[i]) return false;
 	}

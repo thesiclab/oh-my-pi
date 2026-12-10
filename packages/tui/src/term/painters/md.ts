@@ -38,6 +38,7 @@ definePainter("md", (node, cx) => {
 	const stream = props.stream === true;
 	const schemes = linkSchemes();
 	const frame = renderMarkdownFrame(text, cx.width, {
+		copyRows: true,
 		theme: cx.theme,
 		stream,
 		marks: props.marks,
@@ -65,5 +66,5 @@ definePainter("md", (node, cx) => {
 		});
 	}
 	const stable = stream && frame.stable > 0 ? frame.stable : undefined;
-	return { rows, ...(stable !== undefined && { stable }), ...(hits && { hits }) };
+	return { rows, copyRows: frame.copyRows, ...(stable !== undefined && { stable }), ...(hits && { hits }) };
 });

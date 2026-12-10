@@ -34,6 +34,7 @@ import {
 	renderMarkdownFrame,
 	takeExtensionLinks,
 } from "@oh-my-pi/pi-tui/text/markdown/index";
+import { type CopyRow, placeCopyRows } from "@oh-my-pi/pi-tui/text/copy-rows";
 import { replaceTabs, wrap } from "@oh-my-pi/pi-tui/text/width";
 import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
 import { formatNumber } from "@oh-my-pi/pi-utils";
@@ -102,6 +103,7 @@ export function errorRows(theme: Theme, message: string, width: number, maxRows:
 
 interface ReplyFrame {
 	readonly rows: readonly string[];
+	readonly copyRows?: Block["copyRows"];
 	readonly stable: number;
 	readonly hits?: readonly Hit[];
 }
@@ -155,6 +157,7 @@ function markdownRows(child: MarkdownNode, cx: PaintContext, thinking: boolean):
 			return last.frame;
 	}
 	let frame: ReplyFrame = renderMarkdownFrame(source, width, {
+		copyRows: true,
 		theme,
 		paddingX,
 		codeIndent: thinking ? undefined : 0,
@@ -177,7 +180,7 @@ function markdownRows(child: MarkdownNode, cx: PaintContext, thinking: boolean):
 				hits.push({ row, col: link.start, width: link.end - link.start, height: 1, node: child, item: link.href });
 			return taken.row;
 		});
-		frame = { rows, stable: frame.stable, ...(hits.length > 0 ? { hits } : {}) };
+		frame = { ...frame, rows, ...(hits.length > 0 ? { hits } : {}) };
 	}
 	if (cacheable) child[kCompleted] = { source, width, theme, paddingX, hyperlinks, textStyle, schemes, look, frame };
 	return frame;
@@ -227,6 +230,7 @@ function paintAssistant(node: UiNode, cx: PaintContext): Block {
 	const theme = cx.theme;
 	const rows: string[] = [];
 	const hits: Hit[] = [];
+	let copyRows: (CopyRow | undefined)[] | undefined;
 	let stable = 0;
 	let rendered = false;
 	let toolImages = false;
@@ -241,7 +245,8 @@ function paintAssistant(node: UiNode, cx: PaintContext): Block {
 		if (rows.length > 0) rows.push("");
 		rows.push(pulseRow(cx, dots));
 	};
-	const streamed = (frame: { rows: readonly string[]; stable: number }, streaming: boolean): void => {
+	const streamed = (frame: ReplyFrame, streaming: boolean): void => {
+		if (frame.copyRows) placeCopyRows((copyRows ??= []), frame.copyRows, rows.length);
 		if (streaming) stable = rows.length + frame.stable;
 		rows.push(...frame.rows);
 	};
@@ -261,6 +266,7 @@ function paintAssistant(node: UiNode, cx: PaintContext): Block {
 			const figure = cx.paint(child, cx.width);
 			if (figure.rows.length > 0) {
 				if (rendered) rows.push("");
+				if (figure.copyRows) placeCopyRows((copyRows ??= []), figure.copyRows, rows.length);
 				rows.push(...figure.rows);
 				rendered = true;
 				afterFigure = true;
@@ -332,7 +338,7 @@ function paintAssistant(node: UiNode, cx: PaintContext): Block {
 	}
 	pulse();
 	stable = Math.min(stable, deferredAt);
-	return { rows, ...(stable > 0 ? { stable } : {}), ...(hits.length > 0 ? { hits } : {}) };
+	return { rows, copyRows, ...(stable > 0 ? { stable } : {}), ...(hits.length > 0 ? { hits } : {}) };
 }
 
 defineRolePainter("col", "omp.assistant", paintAssistant);
