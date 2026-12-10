@@ -627,7 +627,7 @@ export async function runCli(argv: string[]): Promise<void> {
 	}
 	const route = resolved.argv[0];
 	// Import and update own their bootstrap; only plugin updates need the full CLI setup.
-	const localMaintenance = route === "import-omp" || route === "update";
+	const localMaintenance = route === "import" || route === "import-omp" || route === "update";
 	const interactiveRoute = route === "launch" || route === "join" || route === "setup";
 	if (
 		isTrailcamEntry &&

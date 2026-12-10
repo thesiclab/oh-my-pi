@@ -113,6 +113,9 @@ export const loginHelp = {
 export const imagesHelp = {
 	description: "Inspect, diagnose, probe, and purge image publication backends",
 } satisfies CommandMetadata;
+export const importHelp = {
+	description: "Preview, synchronize or undo a Claude Code import",
+} satisfies CommandMetadata;
 export const importOmpHelp = { description: "Preview and import settings from ~/.omp" } satisfies CommandMetadata;
 
 export const installHelp = {
