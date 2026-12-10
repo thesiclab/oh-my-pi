@@ -1705,6 +1705,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			frame ??
 			new AppFrame({
 				version,
+				workshop: this.settings.workshopProfile,
 				shape: cfgComposerShape.get(settings),
 				quiet: cfgStartupQuiet.get(settings),
 				intro: true,

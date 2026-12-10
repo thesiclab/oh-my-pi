@@ -126,7 +126,7 @@ export class ToolDetails {
 	}
 
 	key(key: KeyEvent, columns: number): boolean {
-		if (key.kind === "release") return false;
+		if (key.kind === "release" || !this.#entries().length) return false;
 		switch (key.id) {
 			case "f6": {
 				const state = columns < 96 ? this.#openNarrow : this.#hideWide;
@@ -175,6 +175,11 @@ export class ToolDetails {
 	};
 
 	pane(columns: number): FullscreenSidePane | undefined {
+		if (!this.#entries().length) {
+			this.#top = undefined;
+			this.#reading = false;
+			return undefined;
+		}
 		const narrow = columns < 96;
 		if (narrow ? !this.#openNarrow() : this.#hideWide()) return undefined;
 		return { width: narrow ? columns : Math.floor(columns / 2), scroll: this.#scroll, rows: this.#rows };
@@ -194,7 +199,7 @@ export class ToolDetails {
 			this.#maxOffset = Math.max(0, body.length - room);
 			const start = Math.min(this.#maxOffset, this.#offset());
 			rows.push(...body.slice(start, start + room));
-		} else if (entries.length && room) {
+		} else if (room) {
 			const stream = this.#stream();
 			const body = (i: number) => paint(stream[i]!.detail, width).rows;
 			const last = stream.length - 1;
@@ -227,10 +232,6 @@ export class ToolDetails {
 				if (i === last && row === lines.length) this.#reading = false;
 				row = 0;
 			}
-		} else if (!entries.length) {
-			this.#top = undefined;
-			this.#reading = false;
-			if (room) rows.push("No visible tool calls");
 		}
 		rows[0] = truncate(
 			pin

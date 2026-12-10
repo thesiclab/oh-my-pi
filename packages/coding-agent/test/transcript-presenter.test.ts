@@ -302,7 +302,7 @@ describe("extension transcript presenters", () => {
 		await term.waitFor(() => shown("second line!"));
 		expect(mode.composer.text()).toBe(`${draft}!`);
 		cfgDisplayToolActivity.set(mode.settings, "hidden");
-		await term.waitFor(() => shown("No visible tool calls"));
+		await term.waitFor(() => !shown("F6 view"));
 		expectText(screen(), [], ["Second body", "Second read", "private-token", "Hidden body"]);
 	});
 
@@ -352,7 +352,8 @@ describe("extension transcript presenters", () => {
 
 	it("keeps the whole completion menu and input unchanged when wide details are hidden", async () => {
 		cfgDisplaySplitToolDetails.set(mode.settings, true);
-		await start();
+		appendCall("read", "one", { path: "one.txt", i: "Read sample" }, "Sample body", 1);
+		await startRendered();
 		term.type("/");
 		await term.waitFor(rows => rows.some(row => row.includes("Open settings menu")));
 		const split = term.screen();
