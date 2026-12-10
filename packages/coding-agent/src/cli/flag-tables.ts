@@ -83,6 +83,7 @@ const BOOLEAN_FIELDS = {
 	"-h": "help",
 	"--version": "version",
 	"-v": "version",
+	"--workshop": "workshop",
 	"--allow-home": "allowHome",
 	"--continue": "continue",
 	"-c": "continue",

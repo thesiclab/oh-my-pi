@@ -5,6 +5,7 @@
 ### Added
 
 - `trailcam --version` reports the Trailcam release and upstream build; interactive startup can show an opt-out daily npm update notice ([#16](https://github.com/thesiclab/trailcam/issues/16)).
+- `trailcam --workshop` selects fullscreen chat, concise activity, routine yolo approvals, background task workers, and a reply footer for outstanding operator actions ([#30](https://github.com/thesiclab/trailcam/issues/30)).
 
 ### Changed
 

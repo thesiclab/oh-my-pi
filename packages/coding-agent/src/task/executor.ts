@@ -50,6 +50,7 @@ import {
 	resolveModelOverride,
 	resolveModelOverrideWithAuthFallback,
 } from "../config/model-resolver";
+import { usesWorkshopWorker, WORKER_UNAVAILABLE, WORKSHOP_WORKER } from "../trailcam/workshop";
 import type { PromptTemplate } from "../config/prompt-templates";
 import {
 	isServiceTierForFamily,
@@ -5744,7 +5745,12 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
 			}
 			checkAbort();
 
-			if (options.perCallModelGrants) {
+			const workshopWorker =
+				modelRole === "task" &&
+				usesWorkshopWorker(settings) &&
+				modelPatterns.length === 1 &&
+				modelPatterns[0] === WORKSHOP_WORKER;
+			if (options.perCallModelGrants || workshopWorker) {
 				await awaitAbortable(modelRegistry.awaitBackgroundRefresh());
 			}
 			const allowedProvider = cfgOffline.get(settings)
@@ -5776,9 +5782,10 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
 					modelRegistry,
 					settings,
 					id,
-					{ exactOnly: !!options.perCallModelGrants, allowedProvider },
+					{ exactOnly: !!options.perCallModelGrants || workshopWorker, allowedProvider },
 				),
 			);
+			if (workshopWorker && (!model || authFallbackUsed)) throw new Error(WORKER_UNAVAILABLE);
 			if (cfgOffline.get(settings) && !model) {
 				throw new Error("Offline mode: no subagent model is available on the active parent provider.");
 			}
