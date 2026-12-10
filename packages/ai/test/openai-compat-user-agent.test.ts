@@ -81,7 +81,7 @@ describe("resolveOpenAIRequestSetup headers", () => {
 });
 
 describe("stream User-Agent", () => {
-	test.each(["xai", "xai-oauth"])("%s Responses POST sends omp User-Agent", async provider => {
+	test.each(["xai", "xai-oauth"])("%s Responses POST sends the Trailcam User-Agent", async provider => {
 		const captured = await captureStreamHeaders(
 			fetch =>
 				streamOpenAIResponses(model("openai-responses", provider, "https://api.x.ai/v1"), context, {
@@ -98,10 +98,10 @@ describe("stream User-Agent", () => {
 		);
 		expect(captured.url).toBe("https://api.x.ai/v1/responses");
 		expect(captured.userAgent).toBe(USER_AGENT);
-		expect(captured.userAgent).toMatch(/^omp\/\d+\.\d+\.\d+$/);
+		expect(captured.userAgent).toMatch(/^trailcam\/\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/);
 	});
 
-	test("OpenAI Completions POST does not send omp User-Agent", async () => {
+	test("OpenAI Completions POST does not send the Trailcam User-Agent", async () => {
 		const captured = await captureStreamHeaders(
 			fetch =>
 				streamOpenAICompletions(model("openai-completions", "openai", "https://api.openai.com/v1"), context, {
