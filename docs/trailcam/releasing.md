@@ -2,11 +2,12 @@
 
 Only publishing a GitHub release starts the npm publish. Merges, upstream sync, tags, and drafts alone do not. The `trailcam` npm package takes its release version from `trailcam.version.json`, independently of upstream package versions.
 
-## One-time npm setup (Dan)
+## One-time publishing setup (Dan)
 
 1. Sign in as the `thesiclab` publisher and claim the unscoped `trailcam` package. If npm requires a first publish before package settings are available, bootstrap a non-release version such as `0.0.0` on a separate dist-tag from your authenticated npm CLI with MFA. Do not add an npm credential to GitHub.
-2. Under the package’s trusted publishers, select **GitHub Actions**: owner `thesiclab`, repository `trailcam`, workflow `trailcam-release.yml` (filename only). Leave the environment unset. The repository and package must be public for provenance. See [npm trusted publishing](https://docs.npmjs.com/trusted-publishers).
-3. After verifying the workflow can publish, consider disallowing traditional publishing tokens in npm’s package settings.
+2. In [GitHub environment settings](https://github.com/thesiclab/trailcam/settings/environments), create or configure `npm`. Under **Deployment branches and tags**, choose **Selected branches and tags**. Add one rule: **Tag**, pattern `v*`. Leave no **Branch** rules. Do not rely on automatic environment creation: it creates an unprotected environment. See [GitHub's environment instructions](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments).
+3. In [the package settings](https://www.npmjs.com/package/trailcam/access), configure its **GitHub Actions** trusted publisher: organization `thesiclab`, repository `trailcam`, workflow filename `trailcam-release.yml`, environment name `npm`. Allow direct `npm publish`. Replace any existing entry for this workflow that leaves the environment blank; do not keep both. The repository and package must be public for provenance. See [npm trusted publishing](https://docs.npmjs.com/trusted-publishers).
+4. Complete both settings before merging the workflow change or publishing another release. Once npm requires `npm`, jobs without that environment cannot publish. Do not add tokens to get around a mismatch. After verifying publication, consider disallowing traditional publishing tokens in npm's package settings.
 
 ## Stable releases (`latest`)
 

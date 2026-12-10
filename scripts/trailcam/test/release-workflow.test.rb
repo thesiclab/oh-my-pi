@@ -19,6 +19,7 @@ check.call('only published GitHub releases trigger publication', workflow.fetch(
 check.call('only the publish job can request an OIDC token',
   workflow.fetch('permissions') == { 'contents' => 'read' } &&
     workflow.fetch('jobs').keys == ['publish'] &&
+    job.fetch('environment') == 'npm' &&
     job.fetch('permissions') == { 'contents' => 'read', 'id-token' => 'write' })
 check.call('checkout and setup-node are pinned to full SHAs', steps.filter_map { |step| step['uses'] } == [
   'actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09',
