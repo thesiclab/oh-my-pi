@@ -32,6 +32,10 @@ jobs:
           cmake --version
       - name: Install dependencies
         run: bun install --frozen-lockfile
+      - name: Check dependency licenses and committed notices
+        run: |
+          bun test scripts/trailcam/license-scan.test.ts
+          bun scripts/trailcam/license-scan.ts --fetch --check
       - name: Build native addon
         run: OMP_NATIVE_CARGO_PROFILE=ci bun run build:native
       - name: Smoke-test CLI entrypoints

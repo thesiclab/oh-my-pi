@@ -8,6 +8,7 @@
 - `trailcam --version` reports the Trailcam release and upstream build; interactive startup can show an opt-out daily npm update notice ([#16](https://github.com/thesiclab/trailcam/issues/16)).
 - The Trailcam npm package includes Essence as a separate optional dependency. The bundled MIT adapter sets it up on first use; set `TRAILCAM_NO_ESSENCE=1` to opt out ([#13](https://github.com/thesiclab/trailcam/issues/13)).
 - `trailcam --workshop` selects fullscreen chat, concise activity, routine yolo approvals, background task workers, and a reply footer for outstanding operator actions ([#30](https://github.com/thesiclab/trailcam/issues/30)).
+- Trailcam tarballs include a dependency license inventory with notices, and packing stops for unresolved licenses ([#9](https://github.com/thesiclab/trailcam/issues/9)).
 
 ### Changed
 

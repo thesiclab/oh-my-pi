@@ -1,0 +1,84 @@
+# Approvals require ecosystem, name, version, source, exact license and written reason.
+# None are granted here. uluru@3.1.0 already has a Rust-only exception in deny.toml.
+decision = []
+
+# Distribution holds are NOT permissions. Each exact identity may appear in CI's
+# inventory but blocks packaging until the dependency is removed or reviewed.
+[[hold]]
+ecosystem = "npm"
+source = "npm registry"
+license = "GPL-3.0-only"
+packages = ["kitty-vt-wasm@0.2.0"]
+recommendation = "Keep the terminal test tool out of distributed artifacts; verify that boundary or replace it before release."
+
+[[hold]]
+ecosystem = "npm"
+source = "npm registry"
+license = "MPL-2.0"
+packages = [
+  "axe-core@4.14.1",
+  "lightningcss@1.32.0", "lightningcss@1.33.0",
+  "lightningcss-android-arm64@1.32.0", "lightningcss-android-arm64@1.33.0",
+  "lightningcss-darwin-arm64@1.32.0", "lightningcss-darwin-arm64@1.33.0",
+  "lightningcss-darwin-x64@1.32.0", "lightningcss-darwin-x64@1.33.0",
+  "lightningcss-freebsd-x64@1.32.0", "lightningcss-freebsd-x64@1.33.0",
+  "lightningcss-linux-arm-gnueabihf@1.32.0", "lightningcss-linux-arm-gnueabihf@1.33.0",
+  "lightningcss-linux-arm64-gnu@1.32.0", "lightningcss-linux-arm64-gnu@1.33.0",
+  "lightningcss-linux-arm64-musl@1.32.0", "lightningcss-linux-arm64-musl@1.33.0",
+  "lightningcss-linux-x64-gnu@1.32.0", "lightningcss-linux-x64-gnu@1.33.0",
+  "lightningcss-linux-x64-musl@1.32.0", "lightningcss-linux-x64-musl@1.33.0",
+  "lightningcss-win32-arm64-msvc@1.32.0", "lightningcss-win32-arm64-msvc@1.33.0",
+  "lightningcss-win32-x64-msvc@1.32.0", "lightningcss-win32-x64-msvc@1.33.0",
+]
+recommendation = "Confirm build-only use or identify the shipped MPL files, retain their notices and provide their corresponding source."
+
+[[hold]]
+ecosystem = "npm"
+source = "npm registry"
+license = "LGPL-3.0-or-later"
+packages = [
+  "@img/sharp-libvips-darwin-arm64@1.2.4", "@img/sharp-libvips-darwin-x64@1.2.4",
+  "@img/sharp-libvips-linux-arm@1.2.4", "@img/sharp-libvips-linux-arm64@1.2.4",
+  "@img/sharp-libvips-linux-ppc64@1.2.4", "@img/sharp-libvips-linux-riscv64@1.2.4",
+  "@img/sharp-libvips-linux-s390x@1.2.4", "@img/sharp-libvips-linux-x64@1.2.4",
+  "@img/sharp-libvips-linuxmusl-arm64@1.2.4", "@img/sharp-libvips-linuxmusl-x64@1.2.4",
+]
+recommendation = "Verify whether libvips binaries ship; before redistribution review linking, replacement, source and notice obligations per target."
+
+[[hold]]
+ecosystem = "npm"
+source = "npm registry"
+license = "Apache-2.0 AND LGPL-3.0-or-later"
+packages = ["@img/sharp-win32-arm64@0.34.5", "@img/sharp-win32-ia32@0.34.5", "@img/sharp-win32-x64@0.34.5"]
+recommendation = "Verify Windows binary distribution; review libvips source and replacement obligations and retain Apache notices."
+
+[[hold]]
+ecosystem = "npm"
+source = "npm registry"
+license = "Apache-2.0 AND LGPL-3.0-or-later AND MIT"
+packages = ["@img/sharp-wasm32@0.34.5"]
+recommendation = "Check how the Wasm module links libvips and what can be replaced; retain Apache and MIT notices if shipped."
+
+[[hold]]
+ecosystem = "npm"
+source = "npm registry"
+license = "BlueOak-1.0.0"
+packages = [
+  "@isaacs/nonrecursive-glob-match@1.1.0", "chownr@3.0.0", "glob@14.0.7", "lru-cache@11.5.4",
+  "minimatch@10.2.6", "minimatch@11.0.10", "minipass@7.1.3", "path-scurry@3.0.3", "tar@7.5.22", "tar@7.5.24", "yallist@5.0.0",
+]
+recommendation = "Approve these exact versions with the Blue Oak license text retained for recipients."
+
+[[hold]]
+ecosystem = "npm"
+source = "npm registry"
+license = "PSF-2.0"
+packages = ["argparse@3.0.4"]
+recommendation = "Approve with the license and copyright notices retained and any distributed modifications documented."
+
+[[hold]]
+ecosystem = "npm"
+source = "npm registry"
+license = "CC-BY-4.0"
+packages = ["caniuse-lite@1.0.30001810"]
+recommendation = "Verify whether the data ships; if so, credit the data source, link the license and identify changes."
