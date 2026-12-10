@@ -12,6 +12,7 @@
 ### Changed
 
 - `trailcam update` installs the latest Trailcam release from npm; `trailcam update --check` checks without installing ([#16](https://github.com/thesiclab/trailcam/issues/16)).
+- Workshop sessions hide thinking summaries by default. Press Ctrl+T to show them or set `hideThinkingBlock: false` ([#52](https://github.com/thesiclab/trailcam/issues/52)).
 
 ### Fixed
 
