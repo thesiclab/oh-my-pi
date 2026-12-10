@@ -198,7 +198,9 @@ stdenv.mkDerivation {
     {
       cat packages/coding-agent/THIRD-PARTY-NOTICES.txt
       echo
-      cat packages/natives/THIRD-PARTY-NOTICES.txt
+      cat packages/coding-agent/ESSENCE-THIRD-PARTY-NOTICES.txt
+      echo
+      cat packages/natives/TRAILCAM-THIRD-PARTY-NOTICES.txt
     } > "$out/share/doc/omp/THIRD-PARTY-NOTICES.txt"
 
     ${lib.optionalString stdenv.hostPlatform.isLinux ''

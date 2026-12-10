@@ -182,7 +182,8 @@ COPY --from=wheel-builder /out/*.whl /tmp/wheels/
 RUN pip install /tmp/wheels/omp_rpc-*.whl && rm -rf /tmp/wheels
 
 # Legal payload for the OMP license and the native addon installed above.
-COPY LICENSE packages/natives/THIRD-PARTY-NOTICES.txt /usr/share/doc/omp/
+COPY LICENSE /usr/share/doc/omp/
+COPY packages/natives/TRAILCAM-THIRD-PARTY-NOTICES.txt /usr/share/doc/omp/THIRD-PARTY-NOTICES.txt
 
 # `omp` shim — runs the coding-agent CLI against $PI_ROOT via Bun. Derived
 # images override PI_ROOT to point at wherever their pi source lives.

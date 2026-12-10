@@ -28,7 +28,7 @@ const inlineNativeNoticesPlugin: Bun.BunPlugin = {
 	name: "inline-native-notices",
 	setup(build) {
 		build.onResolve({ filter: /^@oh-my-pi\/pi-natives\/THIRD-PARTY-NOTICES\.txt$/ }, () => ({
-			path: path.join(packageDir, "../natives/THIRD-PARTY-NOTICES.txt"),
+			path: path.join(packageDir, "../natives/TRAILCAM-THIRD-PARTY-NOTICES.txt"),
 		}));
 	},
 };

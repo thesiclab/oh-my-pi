@@ -95,8 +95,9 @@ async function pack(args: readonly string[]): Promise<void> {
 			["THIRD-PARTY-NOTICES", "THIRD-PARTY-NOTICES"],
 			["packages/coding-agent/LICENSE", "CLI-LICENSE"],
 			["packages/coding-agent/THIRD-PARTY-NOTICES.txt", "THIRD-PARTY-NOTICES.txt"],
+			["packages/coding-agent/ESSENCE-THIRD-PARTY-NOTICES.txt", "ESSENCE-THIRD-PARTY-NOTICES.txt"],
 			["packages/natives/LICENSE", "NATIVES-LICENSE"],
-			["packages/natives/THIRD-PARTY-NOTICES.txt", "NATIVES-THIRD-PARTY-NOTICES.txt"],
+			["packages/natives/TRAILCAM-THIRD-PARTY-NOTICES.txt", "NATIVES-THIRD-PARTY-NOTICES.txt"],
 		]) {
 			await fs.copyFile(path.join(root, source), path.join(stage, file));
 		}

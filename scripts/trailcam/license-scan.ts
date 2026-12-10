@@ -452,7 +452,7 @@ function permits(license: string, allow: Set<string>, cargo: boolean): boolean {
 }
 
 async function addNoticeEvidence(root: string, rows: Row[]): Promise<void> {
-	const native = await Bun.file(path.join(root, "packages/natives/THIRD-PARTY-NOTICES.txt")).text();
+	const native = await Bun.file(path.join(root, "packages/natives/TRAILCAM-THIRD-PARTY-NOTICES.txt")).text();
 	const cli = await Bun.file(path.join(root, "packages/coding-agent/THIRD-PARTY-NOTICES.txt")).text();
 	const rust = new Map<string, Set<string>>();
 	for (const block of native.split("\nLicense: ").slice(1)) {

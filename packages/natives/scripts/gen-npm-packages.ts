@@ -155,7 +155,8 @@ export async function generateNpmPackages({
 			await fs.copyFile(path.join(nativeDir, file), path.join(leafDir, file));
 		}
 		for (const file of NATIVE_LEAF_LEGAL_FILES) {
-			const source = path.join(packageDir, file);
+			const sourceName = file === "THIRD-PARTY-NOTICES.txt" ? "TRAILCAM-THIRD-PARTY-NOTICES.txt" : file;
+			const source = path.join(packageDir, sourceName);
 			if (!(await Bun.file(source).exists())) {
 				throw new Error(`Missing legal payload ${file} for generated native leaf ${target.tag}`);
 			}
