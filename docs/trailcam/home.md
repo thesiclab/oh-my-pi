@@ -29,3 +29,11 @@ Selecting the profile requests `yolo` for routine tool prompts. Trailcam shows t
 For substantial work the assistant uses the native background `task` agent, leaving chat available. Its default worker is `openai-codex/gpt-6.2-astra`. Your main chat model and explicit worker choices stay unchanged. If Astra is unavailable, Trailcam reports it; use `/login` to configure the provider or `/agents` to choose a different worker. The profile never provisions credentials.
 
 Completed replies end with **Still waiting on you** and only the decisions or actions you owe, or `Nothing.` Replies report results and blockers rather than each tool call.
+
+### Credential indicator
+
+The workshop terminal shows a read-only indicator on the right below the input. A fresh, verified report shows `🔒 Credentials locked` or `🫈 Sas Mode` with the time left. Without a trusted report it shows `Status unavailable`. This works with any theme. The indicator cannot grant access.
+
+On Linux, administrators can provide a status reader at `/run/trailcam-credential-status/status.sock`. Every parent directory must be root-owned, not a symlink and not group- or world-writable. The socket must be owned by root, have mode `0660`, and belong to the client's non-root primary group. Trailcam does not install a reader or accept a socket path or command from project settings.
+
+The reader sends one fresh JSON object on connection, then closes. It receives no request. Use `{"mode":"locked","valid_for_ms":1200}` for a verified lock, or `{"mode":"active","seconds_left":65,"valid_for_ms":1200}` for a verified lease. If verification fails, report neither. Trailcam polls once per second, rejects late or invalid responses, and drops an expired report rather than inferring a lock.

@@ -14,7 +14,7 @@
  * Terminal look: `src/ui/styles/status/status-line.ts`.
  */
 import { type Accessor, computed, For, Index, type JSXNode, Show, type UiNode } from "@oh-my-pi/pi-tui";
-import type { PaintContext } from "@oh-my-pi/pi-tui/term/paint";
+import type { Block, PaintContext } from "@oh-my-pi/pi-tui/term/paint";
 import { sparkline } from "@oh-my-pi/pi-tui/term/painters/chart";
 import { visibleWidth } from "@oh-my-pi/pi-tui/text/width";
 import type { TspSpan, TspTone } from "@oh-my-pi/pi-wire";
@@ -48,9 +48,13 @@ export interface StatusSeg {
 /** Cells the path and the session title shrink to before they drop. */
 const ELASTIC_MIN = 8;
 
+/** Draw the fixed activity row, sharing the configured bottom bar when it has no gap of its own. */
+export type ActivityFooter = (cx: PaintContext, bar?: UiNode) => Block;
+
 /** Terminal look facts of the panel. */
 export type StatusPanelLook = {
 	readonly placement: StatusPlacement;
+	readonly footer?: ActivityFooter;
 };
 
 /** Terminal look facts of an extension status row. */
@@ -144,6 +148,7 @@ export interface StatusLineProps {
 	readonly settings: Accessor<StatusLineSettings>;
 	readonly facts: Accessor<StatusFacts>;
 	readonly placement: Accessor<StatusPlacement>;
+	readonly footer?: Accessor<ActivityFooter | undefined>;
 }
 
 /** The status line's terminal chrome around a composer, drawn on demand. */
@@ -259,7 +264,7 @@ export function createStatusLine(props: StatusLineProps): {
 		bottomBar: (cx, groups, width) => cx.paint(bottoms[groups], width).rows[0] ?? "",
 	};
 	const panel = (
-		<col role="omp.status.panel" term={(): StatusPanelLook => ({ placement: props.placement() })}>
+		<col role="omp.status.panel" term={(): StatusPanelLook => ({ placement: props.placement(), footer: props.footer?.() })}>
 			<status
 				key="bar"
 				ref={node => {
