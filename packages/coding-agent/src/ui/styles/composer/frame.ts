@@ -7,8 +7,8 @@
  * leaves, plus the padding cell an end-of-row caret may take; each of its
  * rows goes through the shape's row renderer with its padding and gutter.
  * The status bar facts, mode chip and send/stop controls are native-only: the
- * terminal shows them in the status line. `term.faint` dims every cell (the
- * keys are away at an ask above).
+ * terminal shows them in the status line. When an ask takes the keys, the
+ * input dims; an explicit composer border keeps its color.
  */
 import type { UiNode } from "@oh-my-pi/pi-tui";
 import { type Block, type Cell, defineRolePainter, EMPTY_BLOCK, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
@@ -29,7 +29,7 @@ export type ComposerTerm = {
 	readonly border?: string;
 	/** Dim the border (the view is proxied at a focused subagent). */
 	readonly borderFaint?: boolean;
-	/** Dim every cell. */
+	/** Dim the composer while an ask holds the keys. */
 	readonly faint?: boolean;
 	/** Move the box bottom border to its own row while the hardware cursor is active (macOS IME preedit). */
 	readonly imeSafeCursor?: boolean;
@@ -75,11 +75,15 @@ function paintComposer(node: UiNode, cx: PaintContext): Block {
 		typeof term.status === "function"
 			? shape.statusAttachment && term.status(cx, shape.statusAttachment, Math.max(0, cx.width - 2 * side))
 			: term.status;
+	const fixedBorder = theme.has("composerBorder");
+	// Keep the focus cue on the draft, status and suggestions without dimming the fixed border.
+	const dimContent = term.faint && fixedBorder;
 	const chrome: ComposerChromeContext = {
 		width: cx.width,
 		paddingX,
 		theme,
 		border: text => {
+			if (fixedBorder) return theme.fg("composerBorder", text);
 			const color = term.border ?? "borderMuted";
 			const drawn = color.startsWith("#") ? `${fgSgr(color, theme.depth)}${text}\x1b[39m` : theme.fg(color, text);
 			return term.borderFaint ? `\x1b[2m${drawn}\x1b[22m` : drawn;
@@ -87,7 +91,7 @@ function paintComposer(node: UiNode, cx: PaintContext): Block {
 		accent: text => theme.fg("accent", text),
 		surface: text => surface(cx, text),
 		box: theme.symbols.box,
-		...(status ? { status } : {}),
+		...(status ? { status: dimContent ? { ...status, content: faint(status.content) } : status } : {}),
 	};
 	const gutter = shape.gutter ? shape.gutter.slice(0, gutterWidth) : "";
 	const rows: string[] = [];
@@ -101,7 +105,7 @@ function paintComposer(node: UiNode, cx: PaintContext): Block {
 		const width = visibleWidth(text);
 		const rendered = shape.row({
 			...chrome,
-			text,
+			text: dimContent ? faint(text) : text,
 			pad: " ".repeat(Math.max(0, contentWidth - width)),
 			gutter: i === 0 ? gutter : " ".repeat(gutterWidth),
 			first: i === 0,
@@ -129,9 +133,9 @@ function paintComposer(node: UiNode, cx: PaintContext): Block {
 		return "modal" in childProps && childProps.modal === false;
 	});
 	const covering = popup ? cx.paint(popup, cx.width).rows : [];
-	rows.push(...covering);
+	rows.push(...(dimContent ? covering.map(faint) : covering));
 	return {
-		rows: term.faint ? rows.map(faint) : rows,
+		rows: term.faint && !fixedBorder ? rows.map(faint) : rows,
 		...(covering.length > 0 ? { covering: covering.length } : {}),
 		...(cursor ? { cursor } : {}),
 	};
