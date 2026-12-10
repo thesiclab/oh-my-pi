@@ -20,6 +20,7 @@ import { ExtensionRuntime, loadExtensionFromFactory } from "@oh-my-pi/pi-coding-
 import { ExtensionRunner } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/runner";
 import { cfgExtensionTranscriptPresenters } from "@oh-my-pi/pi-coding-agent/extensibility/settings";
 import { InteractiveMode } from "@oh-my-pi/pi-coding-agent/modes/interactive-mode";
+import { cfgDisplayMessageFrames, cfgDisplaySplitToolDetails, cfgDisplayToolActivity } from "../src/modes/settings";
 import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
 import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
@@ -196,6 +197,39 @@ describe("extension transcript presenters", () => {
 			timestamp,
 		});
 
+	it("keeps visible reply writes in chat without exposing a presenter-compacted reply in either pane", async () => {
+		cfgDisplaySplitToolDetails.set(mode.settings, true);
+		cfgDisplayMessageFrames.set(mode.settings, true);
+		vi.spyOn(session, "hasBuiltInTool").mockImplementation(name => name === "write");
+		await installExtensions(
+			presenter(block =>
+				block.type === "toolCall" && block.id === "private" ? { compact: { label: "Sanitized write" } } : undefined,
+			),
+		);
+		appendCall(
+			"write",
+			"public",
+			{ path: "out://answer.md", content: "Visible answer", i: "Give the answer" },
+			"written",
+			1,
+		);
+		appendCall(
+			"write",
+			"private",
+			{ path: "out://private.md", content: "Sensitive contents", i: "Sensitive intent" },
+			"Sensitive result",
+			3,
+		);
+		await startRendered();
+		await term.waitFor(rows => rows.some(row => row.includes("Sanitized write")));
+		const left = term
+			.screen()
+			.map(row => row.slice(0, 60))
+			.join("\n");
+		expectText(left, ["← Assistant", "Visible answer", "Give the answer", "Sanitized write"]);
+		expectText(screen(), [], ["Sensitive contents", "Sensitive intent", "Sensitive result", "private.md"]);
+	});
+
 	/** "First reply.", then `body`, then twenty filler replies on a 12-row screen, so `body` scrolls into history. */
 	function pushIntoScrollback(body: () => void): void {
 		appendReply("First reply.", 1);
@@ -223,6 +257,110 @@ describe("extension transcript presenters", () => {
 		for (const part of hidden) expect(text).not.toContain(part);
 	}
 	const screen = () => term.screen().join("\n");
+
+	it("pins each read across resize without moving the draft or revealing hidden calls", async () => {
+		cfgDisplaySplitToolDetails.set(mode.settings, true);
+		await installExtensions(
+			presenter(block => (block.type === "toolCall" && block.id === "hidden" ? "hidden" : undefined)),
+		);
+		appendCall("read", "first", { path: "first.txt", i: "First read" }, "First body", 1000);
+		appendCall("read", "second", { path: "second.txt", i: "Second read" }, "Second body", 2000);
+		appendCall("bash", "hidden", { command: "private-token" }, "Hidden body", 3000);
+		await startRendered();
+		const shown = (text: string) => term.screen().some(row => row.includes(text));
+		await term.waitFor(() => shown("Second body"));
+		const left = term
+			.screen()
+			.map(row => row.slice(0, 60))
+			.join("\n");
+		expectText(left, ["First read", "Second read"], ["First body", "Second body", "← Assistant"]);
+		expectText(screen(), ["Following live"], ["private-token", "Hidden body"]);
+		term.type("draft kept");
+		term.mouse({ x: 5, y: term.screen().findIndex(row => row.includes("First read")) });
+		await term.waitFor(() => shown("Pinned: read") && !shown("Second body"));
+		expect(screen()).toContain("First body");
+		term.resize(70, 24);
+		await term.waitFor(() => shown("First body"));
+		term.feed("\x1b[17~"); // F6: chat on a narrow screen.
+		await term.waitFor(() => shown("Second read") && !shown("First body"));
+		term.resize(120, 32);
+		await term.waitFor(() => shown("Pinned: read"));
+		term.feed("\x1b[20~"); // F9: follow live.
+		await term.waitFor(() => shown("Second body"));
+		expect(mode.composer.text()).toBe("draft kept");
+		cfgDisplayToolActivity.set(mode.settings, "hidden");
+		await term.waitFor(() => shown("No visible tool calls"));
+		expectText(screen(), [], ["Second body", "Second read", "private-token", "Hidden body"]);
+	});
+
+	it("keeps a detached reader and composer in place while a parallel call grows and fails", async () => {
+		cfgDisplaySplitToolDetails.set(mode.settings, true);
+		cfgDisplayMessageFrames.set(mode.settings, true);
+		pushIntoScrollback(() => appendReply("Anchored reply", 2));
+		await startRendered();
+		const make = (id: string) =>
+			mode.presentToolCall({
+				id,
+				name: "read",
+				args: { path: `${id}.txt`, i: id },
+				cwd: tempDir.path(),
+				tool: undefined,
+			});
+		const first = make("first");
+		const second = make("second");
+		first.setExecutionStarted("first");
+		second.setExecutionStarted("second");
+		second.updateResult({ content: [{ type: "text", text: "second settled" }] }, false, "second");
+		mode.shell.scrollTranscript("start");
+		await term.waitFor(rows => rows.some(row => row.includes("First reply.")));
+		const reading = () =>
+			term
+				.screen()
+				.slice(0, 4)
+				.map(row => row.slice(0, 57));
+		const before = reading();
+		const focus = mode.shell.surface.focused();
+		first.updateResult(
+			{ content: [{ type: "text", text: "progress line\n".repeat(50) + "live tail" }] },
+			true,
+			"first",
+		);
+		await term.waitFor(rows => rows.some(row => row.slice(60).includes("live tail")));
+		expect(reading()).toEqual(before);
+		first.updateResult({ content: [{ type: "text", text: "failure detail" }], isError: true }, false, "first");
+		await term.waitFor(rows => rows.some(row => row.slice(60).includes("failure detail")));
+		expect(reading()).toEqual(before);
+		expect(mode.shell.surface.focused()).toBe(focus);
+	});
+
+	it("frames visible messages without split view or changes to saved text", async () => {
+		cfgDisplayMessageFrames.set(mode.settings, true);
+		session.sessionManager.appendMessage({ role: "user", content: "Original question", timestamp: 1 });
+		appendToolCall("tool-only", 2);
+		appendReply("Original reply", 3);
+		await startRendered();
+		expectText(chat(), ["→ User", "← Assistant", "Original question", "Original reply"], ["Following live"]);
+		expect(chat().match(/← Assistant/g)).toHaveLength(1);
+		expectText(JSON.stringify(session.sessionManager.getEntries()), ["Original reply"], ["→ User", "← Assistant"]);
+	});
+
+	it("copies a selection across the entire speaker frame without taking its borders or arrow", async () => {
+		const copied = vi.spyOn(clipboard, "copyToClipboard").mockResolvedValue(undefined);
+		cfgDisplayMessageFrames.set(mode.settings, true);
+		cfgDisplaySplitToolDetails.set(mode.settings, true);
+		appendReply("Body contains │ and → on purpose", 3);
+		await startRendered();
+		await term.waitFor(rows => rows.some(row => row.includes("Body contains")));
+		const top = term.screen().findIndex(row => row.includes("← Assistant"));
+		const bottom = term.screen().findIndex((row, i) => i > top && row.startsWith("╰"));
+		expect(top).toBeGreaterThanOrEqual(0);
+		expect(bottom).toBeGreaterThan(top);
+		term.feed(`\x1b[<0;1;${top + 1}M\x1b[<32;58;${bottom + 1}M\x1b[<0;58;${bottom + 1}m`);
+		await term.settle();
+		if (!copied.mock.calls.length) mode.shell.host!.copySelection();
+		expect(copied.mock.calls.at(-1)?.[0].trim()).toBe("Body contains │ and → on purpose");
+	});
+
 	/** Terminal history then the viewport. */
 	const buffer = () => term.text();
 	/** The transcript's tool cards. */
@@ -256,6 +394,7 @@ describe("extension transcript presenters", () => {
 	});
 
 	it("copies a reply’s displayed narration and paragraphs, excluding private thinking", async () => {
+		cfgDisplayMessageFrames.set(mode.settings, true);
 		const copied = vi.spyOn(clipboard, "copyToClipboard").mockResolvedValue(undefined);
 		const view = mode.presentAssistant(
 			assistant(

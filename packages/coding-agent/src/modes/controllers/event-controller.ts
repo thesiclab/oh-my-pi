@@ -2291,7 +2291,7 @@ export class EventController {
 						// Creating either component now would lock the read into the wrong shape.
 						continue;
 					}
-					if (readArgsCollapseIntoGroup(content.arguments)) {
+					if (!this.ctx.splitToolDetails && readArgsCollapseIntoGroup(content.arguments)) {
 						const existing = this.ctx.pendingTools.get(content.id);
 						if (existing) {
 							this.#trackReadToolCall(content.id, content.arguments);
@@ -2560,7 +2560,7 @@ export class EventController {
 			const turnUsage = this.#turnUsage.add(event.message, this.#turnStartedAt);
 			if (turnUsage) lastAssistant.turnUsage.set(turnUsage);
 			if (cfgDisplayShowTokenUsage.get(settings) && assistantUsageIsBilled(event.message.usage)) {
-				const readCallIds = groupedReadUsageCallIds(event.message);
+				const readCallIds = this.ctx.splitToolDetails ? undefined : groupedReadUsageCallIds(event.message);
 				const turnElapsed = cfgDisplayShowTurnTime.get(settings)
 					? turnElapsedMs(this.#turnStartedAt, event.message)
 					: undefined;
@@ -2655,7 +2655,7 @@ export class EventController {
 					this.ctx.shell.transcript.remove(stale.block);
 				}
 			}
-			if (renderToolName === "read" && readArgsCollapseIntoGroup(event.args)) {
+			if (!this.ctx.splitToolDetails && renderToolName === "read" && readArgsCollapseIntoGroup(event.args)) {
 				this.#trackReadToolCall(event.toolCallId, event.args);
 				const group = this.#getReadGroup();
 				group.updateArgs(event.args, event.toolCallId, this.ctx.streamingMessage?.timestamp);
@@ -2695,7 +2695,7 @@ export class EventController {
 			// timeline-only hit cannot be a fresh execution — its queued
 			// update/end duplicate the settled result and are dropped as such.
 			this.#toolArgsReveal.finish(event.toolCallId);
-			if (renderToolName === "read" && readArgsCollapseIntoGroup(event.args)) {
+			if (!this.ctx.splitToolDetails && renderToolName === "read" && readArgsCollapseIntoGroup(event.args)) {
 				this.#trackReadToolCall(event.toolCallId, event.args);
 			}
 			const component =

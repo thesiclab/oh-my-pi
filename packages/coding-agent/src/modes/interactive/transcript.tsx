@@ -78,6 +78,9 @@ import type { SecretObfuscator } from "../../secrets/obfuscator";
 import { providerDisplayData } from "../../ui/transcript/provider-text";
 import { ThinkingRateMeter } from "../../session/transcript/thinking-speed";
 import { ReadGroup, ReadGroupBlock, type ReadResult } from "../../ui/transcript/read-group";
+import type { ToolDetails } from "../../ui/transcript/tool-details";
+import { SpeakerFrame } from "../../ui/transcript/messages/speaker-frame";
+import type { UiNode } from "@oh-my-pi/pi-tui";
 import { ToolBlock, ToolCall, type ToolCallResult, type ToolPresentation } from "../../ui/transcript/tool-block";
 import { fileChangeCalls } from "../../session/transcript/file-change-calls";
 import { TodoReminder, TtsrNotice } from "../../ui/transcript/messages/notices";
@@ -131,6 +134,8 @@ export interface PresenterHost {
 	/** Current view's local obfuscator, when available. Not needed to mask unknown placeholders. */
 	readonly obfuscator?: () => SecretObfuscator | undefined;
 	readonly display: DisplayFlags;
+	readonly details?: () => ToolDetails | undefined;
+	readonly messageFrames?: () => boolean;
 	/** The `pendingShell` slot's runs. */
 	readonly pendingShellRuns: ViewList;
 	/** Destinations of the viewed session's resolved prose links. */
@@ -325,6 +330,14 @@ export class TranscriptPresenter {
 	// ─── Assistant replies ──────────────────────────────────────────────────
 
 	presentAssistant(message?: AssistantMessage, options?: PresentAssistantOptions): AssistantView {
+		return this.#assistant(message, options);
+	}
+
+	#assistant(
+		message?: AssistantMessage,
+		options?: PresentAssistantOptions,
+		decorate?: (body: JSXNode) => JSXNode,
+	): AssistantView {
 		const { display } = this.#host;
 		// A reply reacts on the prompt right above it; a later reply has another before it.
 		const reactionTarget = this.#reactionTarget;
@@ -424,7 +437,9 @@ export class TranscriptPresenter {
 					}
 				});
 			});
-			return <AssistantMessageBlock model={model} />;
+			const reply = <AssistantMessageBlock model={model} />;
+			const body = this.#host.messageFrames?.() ? <SpeakerFrame speaker="assistant">{reply}</SpeakerFrame> : reply;
+			return decorate ? decorate(body) : body;
 		};
 		const block = this.#mount(factory, { before: options?.before });
 		const view: AssistantView = {
@@ -472,7 +487,9 @@ export class TranscriptPresenter {
 						</PresentedBlockNode>
 					);
 				}
-			: face.face;
+			: message.role === "user" && this.#host.messageFrames?.()
+				? () => <SpeakerFrame speaker="user">{face.face()}</SpeakerFrame>
+				: face.face;
 		const own = face.compact;
 		const compact = presented ? (own ? () => packed() || own() : packed) : own;
 		const block = this.#mount(factory, {
@@ -532,7 +549,12 @@ export class TranscriptPresenter {
 		return pending;
 	}
 
-	#presentCard(spec: ToolCallSpec, builtIn: boolean, before: TranscriptBlock | undefined): PendingTool {
+	#presentCard(
+		spec: ToolCallSpec,
+		builtIn: boolean,
+		before: TranscriptBlock | undefined,
+		mountReply?: (build: (body: JSXNode) => JSXNode) => TranscriptBlock,
+	): PendingTool {
 		const { display } = this.#host;
 		const renderer = builtIn ? undefined : legacyRenderer(spec.tool);
 		// A same-named tool that is not the built-in (an extension's) without hooks draws the
@@ -565,8 +587,9 @@ export class TranscriptPresenter {
 		// draws its look (not with tool activity hidden or a compact presentation). A replayed one
 		// (its result dated by history) does not hold (a rebuild would pin the transcript behind it).
 		const striking = spec.name === "todo" ? signal(false) : undefined;
+		const details = this.#host.details?.();
 		let strikeEnd: Timer | undefined;
-		const factory = () => {
+		const factory = (reply?: JSXNode) => {
 			// The call is made outside the block's scope: it goes when the block does.
 			onCleanup(() => call.dispose());
 			if (striking) {
@@ -574,10 +597,6 @@ export class TranscriptPresenter {
 				holdSettle(() => striking() && facts.activityVisible() && facts.presentation() === "full");
 				onCleanup(() => clearTimeout(strikeEnd));
 			}
-			effect(() => {
-				const value = display.toolOutputExpanded();
-				untrack(() => call.setExpanded(value));
-			});
 			effect(() => {
 				const value = display.toolActivity() !== "hidden";
 				untrack(() => call.setActivityVisible(value));
@@ -601,8 +620,12 @@ export class TranscriptPresenter {
 				});
 			});
 			effect(() => {
-				const presentation = toolPresentation(answer(), display.toolActivity());
-				untrack(() => call.setPresentation(presentation));
+				const presentation = toolPresentation(answer(), details ? "detailed" : display.toolActivity());
+				const expand = details ? presentation === "full" : display.toolOutputExpanded();
+				untrack(() => {
+					call.setExpanded(expand);
+					call.setPresentation(presentation);
+				});
 			});
 			this.#watchPresentation(() => block, answer);
 			// The Spotlight notice of a shaped result rides after its card (native only: the terminal draws nothing).
@@ -610,20 +633,29 @@ export class TranscriptPresenter {
 				const result = call.facts.result();
 				return result && !call.facts.partial() ? this.#spotlightNotice(call.id, result) : undefined;
 			};
+			if (details) {
+				const detail = (<ToolBlock call={call} />) as UiNode;
+				return details.row(call, presentedId, detail, () => call.facts.presentation() === "full", reply);
+			}
 			return [<ToolBlock call={call} />, notice];
 		};
-		const block = this.#mount(factory, { before, compact: () => call.facts.presentation() !== "full" });
+		const block = mountReply
+			? mountReply(factory)
+			: this.#mount(factory, { before, compact: () => !!details || call.facts.presentation() !== "full" });
 		const settleIfFinal = (result: ToolCallResult, partial: boolean): void => {
 			if (partial) return;
-			if (spec.name === "wait" && result.isError !== true && isWaitingPollDetails(result.details)) return;
+			if (!details && spec.name === "wait" && result.isError !== true && isWaitingPollDetails(result.details))
+				return;
 			this.#settle(block);
 		};
 		return {
 			block,
 			call,
+			...(details ? { keepActivityRow: true } : {}),
 			updateArgs: args => call.updateArgs(args),
 			updateStreamPreview: preview => call.updateStreamPreview(preview),
 			updateResult: (result, partial, _toolCallId, at) => {
+				if (at === undefined) details?.latest.set(presentedId);
 				call.updateResult(result, partial, at);
 				if (
 					striking &&
@@ -639,7 +671,10 @@ export class TranscriptPresenter {
 				settleIfFinal(result, partial);
 			},
 			setArgsComplete: () => call.setArgsComplete(),
-			setExecutionStarted: (_toolCallId, at) => call.setExecutionStarted(at),
+			setExecutionStarted: (_toolCallId, at) => {
+				if (at === undefined) details?.latest.set(presentedId);
+				call.setExecutionStarted(at);
+			},
 			parkAsBackground: () => call.parkAsBackground(),
 			seal: () => {
 				call.seal();
@@ -688,7 +723,16 @@ export class TranscriptPresenter {
 
 	/** A built-in `write` to a reply URL: its content drawn as assistant prose. */
 	#presentReplyWrite(spec: ToolCallSpec, before: TranscriptBlock | undefined): PendingTool {
-		const view = this.presentAssistant(undefined, before ? { before } : {});
+		// Reply writes still deliver prose in chat. In split mode the same mounted block also
+		// carries the activity row, so retraction and replay cannot leave an orphan in either pane.
+		let reply: AssistantView | undefined;
+		const card = this.#host.details?.()
+			? this.#presentCard(spec, true, before, build => {
+					reply = this.#assistant(undefined, { before }, build);
+					return reply.block;
+				})
+			: undefined;
+		const view = reply ?? this.presentAssistant(undefined, { before });
 		const show = (args: unknown) => {
 			const content = isRecord(args) && typeof args.content === "string" ? args.content : "";
 			view.message.set(replyDisplayMessage(content));
@@ -696,11 +740,16 @@ export class TranscriptPresenter {
 		show(spec.args);
 		view.transient.set(true);
 		return {
+			...card,
 			block: view.block,
 			reply: view,
-			updateArgs: show,
-			updateStreamPreview: () => {},
-			updateResult: (result, partial) => {
+			updateArgs: (args, id) => {
+				card?.updateArgs(args, id);
+				show(args);
+			},
+			updateStreamPreview: preview => card?.updateStreamPreview(preview),
+			updateResult: (result, partial, id, at) => {
+				card?.updateResult(result, partial, id, at);
 				if (partial) return;
 				view.transient.set(false);
 				if (result.isError) {
@@ -710,10 +759,14 @@ export class TranscriptPresenter {
 				}
 				view.finalized.set(true);
 			},
-			setArgsComplete: () => view.transient.set(false),
-			setExecutionStarted: () => {},
-			parkAsBackground: () => {},
+			setArgsComplete: id => {
+				card?.setArgsComplete(id);
+				view.transient.set(false);
+			},
+			setExecutionStarted: (id, at) => card?.setExecutionStarted(id, at),
+			parkAsBackground: () => card?.parkAsBackground(),
 			seal: () => {
+				card?.seal();
 				view.transient.set(false);
 				view.finalized.set(true);
 			},

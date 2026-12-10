@@ -132,7 +132,9 @@ function paintConcise(props: ToolProps, line: HubRecentLine, cx: PaintContext): 
 			? `${Math.max(0, Math.floor((cx.now() - term.startedAt) / 1000))}s`
 			: props.took !== undefined
 				? formatDuration(props.took)
-				: undefined;
+				: term?.alwaysDuration
+					? "—"
+					: undefined;
 	const tail = elapsed ? cx.theme.fg("dim", ` ${elapsed}`) : "";
 	const row = recentActivityRow(cx.theme, line, Math.max(1, cx.width - visibleWidth(tail)));
 	return { rows: cx.height === 0 ? [] : [truncate(`${row}${tail}`, cx.width)] };
