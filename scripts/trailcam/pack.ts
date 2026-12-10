@@ -7,9 +7,10 @@ import workspace from "../../package.json" with { type: "json" };
 import upstream from "../../packages/coding-agent/package.json" with { type: "json" };
 import { BUNDLE_RUNTIME_DEPENDENCIES } from "../../packages/coding-agent/scripts/bundle-externals";
 import { ESSENCE_PACKAGE, ESSENCE_VERSION } from "../../packages/coding-agent/src/trailcam/essence/setup";
-import { isSemver, TRAILCAM_VERSION } from "../../packages/coding-agent/src/trailcam/version";
+import { TRAILCAM_VERSION } from "../../packages/coding-agent/src/trailcam/version";
 import { APP_NAME, APP_URL } from "../../packages/utils/src/dirs";
 import { bundleFiles, recordOrCheckBundle } from "./release-inputs";
+import { releaseChannel } from "./release-version";
 
 const root = path.resolve(import.meta.dir, "../..");
 const agent = path.join(root, "packages/coding-agent");
@@ -25,10 +26,8 @@ async function pack(args: readonly string[]): Promise<void> {
 	if (args.length > 1 || args.some(arg => arg !== "--from-dist" && arg !== "--skip-export-viewer")) {
 		throw new Error("Expected --skip-export-viewer, --from-dist, or no arguments. See --help.");
 	}
-	const version = TRAILCAM_VERSION;
-	if (!isSemver(version) || /[-+]/.test(version)) {
-		throw new Error("trailcam.version.json must contain a stable X.Y.Z version");
-	}
+	const version = process.env.TRAILCAM_PACK_VERSION ?? TRAILCAM_VERSION;
+	releaseChannel(version);
 	await $`bun scripts/trailcam/license-scan.ts --release ${process.env.TRAILCAM_FETCH_LICENSES === "1" ? ["--fetch"] : []}`.cwd(
 		root,
 	);

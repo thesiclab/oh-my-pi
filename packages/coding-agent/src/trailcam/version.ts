@@ -1,7 +1,7 @@
-import { version as upstreamPackageVersion } from "../../package.json" with { type: "json" };
-import { version as trailcamVersion } from "../../../../trailcam.version.json" with { type: "json" };
+import upstreamPackage from "../../package.json" with { type: "json" };
+import trailcam from "../../../../trailcam.version.json" with { type: "json" };
 
-export const TRAILCAM_VERSION = trailcamVersion;
+export const TRAILCAM_VERSION = trailcam.version;
 
 const SEMVER = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 
@@ -23,5 +23,5 @@ function upstreamTag(): unknown {
 
 export function formatTrailcamVersion(tag: unknown = upstreamTag()): string {
 	const recorded = typeof tag === "string" ? tag.replace(/^v/, "") : undefined;
-	return `trailcam ${TRAILCAM_VERSION} (oh-my-pi ${isSemver(recorded) ? recorded : upstreamPackageVersion})`;
+	return `trailcam ${TRAILCAM_VERSION} (oh-my-pi ${isSemver(recorded) ? recorded : upstreamPackage.version})`;
 }

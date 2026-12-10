@@ -19,15 +19,15 @@ check.call('only published GitHub releases trigger publication', workflow.fetch(
 check.call('only the publish job can request an OIDC token',
   workflow.fetch('permissions') == { 'contents' => 'read' } &&
     workflow.fetch('jobs').keys == ['publish'] &&
+    job.fetch('environment') == 'npm' &&
     job.fetch('permissions') == { 'contents' => 'read', 'id-token' => 'write' })
 check.call('checkout and setup-node are pinned to full SHAs', steps.filter_map { |step| step['uses'] } == [
   'actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09',
   'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce'
 ])
-check.call('public npm publishing uses provenance and no static credential',
+check.call('public npm publishing uses no static credential',
   steps[0].fetch('with').fetch('persist-credentials') == false &&
     steps[1].fetch('with').fetch('registry-url') == 'https://registry.npmjs.org' &&
-    steps.last.fetch('run') == 'npm publish --provenance --access public "./$TRAILCAM_TARBALL"' &&
     !workflow.to_s.match?(/\b(?:secrets\.|NPM_TOKEN\b|NODE_AUTH_TOKEN\b)/))
 
 tag_step = steps.find { |step| step['name'] == 'Check release tag' }
@@ -38,13 +38,33 @@ check.call('only the verified build step receives the GitHub token',
   pack_step.dig('env', 'GITHUB_TOKEN') == '${{ github.token }}' &&
     [workflow, job, *(steps - [pack_step])].none? { |entry| entry.fetch('env', {}).key?('GITHUB_TOKEN') })
 version = JSON.parse(File.read(File.join(root, 'trailcam.version.json'))).fetch('version')
-tag_guard = lambda do |tag|
-  Open3.capture2e({ 'GITHUB_REF_NAME' => tag, 'GITHUB_ENV' => '/dev/stdout' },
-                  'bash', '-euc', tag_step.fetch('run'), chdir: root)
+check.call('tag validation receives the GitHub prerelease flag',
+  tag_step.dig('env', 'PRERELEASE') == '${{ toJSON(github.event.release.prerelease) }}')
+tag_guard = lambda do |tag, prerelease|
+  Open3.capture3({ 'GITHUB_REF_NAME' => tag, 'PRERELEASE' => prerelease, 'GITHUB_ENV' => '/dev/stdout' },
+                 'bash', '-euc', tag_step.fetch('run'), chdir: root)
 end
-artifact, accepted = tag_guard.call("v#{version}")
-error, rejected = tag_guard.call('unrelated-tag')
-check.call('only the matching tag exports the release tarball path',
-  accepted.success? && artifact == "TRAILCAM_TARBALL=dist/trailcam-#{version}.tgz\n" &&
-    !rejected.success? && error.include?("Release tag must be v#{version}") && !error.include?('TRAILCAM_TARBALL='))
+nightly = "#{version}-nightly.20280229"
+other = "#{version.split('.').first.to_i + 1}.0.0"
+[[version, 'false', 'latest'], [nightly, 'true', 'nightly']].each do |packed, prerelease, channel|
+  output, error, status = tag_guard.call("v#{packed}", prerelease)
+  abort error unless status.success?
+  env = output.lines.to_h { |line| line.chomp.split('=', 2) }
+  tarball = "./dist/trailcam-#{packed}.tgz"
+  check.call("#{channel} packs the tagged version", env.fetch('TRAILCAM_PACK_VERSION') == packed)
+  # Capture the real publish step's argv without contacting npm.
+  args, published = Open3.capture2e(env, 'bash', '-euc', "npm() { printf '%s\\n' \"$@\"; }\n#{steps.last.fetch('run')}")
+  check.call("#{channel} publishes only the matching tarball with provenance", published.success? &&
+    args.lines.map(&:chomp) == ['publish', '--provenance', '--access', 'public', '--tag', channel, tarball])
+end
+[
+  ["v#{nightly}", 'false'], ["v#{version}", 'true'], ["v#{version}", ''], [nightly, 'true'],
+  ["v#{other}", 'false'], ["v#{other}-nightly.20280229", 'true'],
+  ["v#{version}-rc.1", 'true'], ["v#{version}-nightly.20270229", 'true'],
+  ["v#{version}-nightly.2028123", 'true'], ["v#{nightly}.1", 'true'], ["v#{nightly}+build", 'true']
+].each do |tag, prerelease|
+  output, _, status = tag_guard.call(tag, prerelease)
+  check.call("reject #{tag} with prerelease=#{prerelease.inspect} before exporting anything",
+    !status.success? && output.empty?)
+end
 puts "#{count} offline release checks passed"
