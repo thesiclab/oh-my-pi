@@ -62,7 +62,7 @@ async function pack(args: readonly string[]): Promise<void> {
 		repository: { type: "git", url: `git+${APP_URL}.git` },
 		bugs: { url: `${APP_URL}/issues` },
 		bin: { [APP_NAME]: "dist/cli.js" },
-		files: ["dist/", "NOTICE.md", "CLI-LICENSE", "NATIVES-LICENSE", "*THIRD-PARTY-NOTICES.txt"],
+		files: ["dist/", "extensions/item17/", "NOTICE.md", "CLI-LICENSE", "NATIVES-LICENSE", "*THIRD-PARTY-NOTICES.txt"],
 		dependencies,
 		optionalDependencies: { [ESSENCE_PACKAGE]: ESSENCE_VERSION },
 	};
@@ -86,6 +86,19 @@ async function pack(args: readonly string[]): Promise<void> {
 			["packages/natives/THIRD-PARTY-NOTICES.txt", "NATIVES-THIRD-PARTY-NOTICES.txt"],
 		]) {
 			await fs.copyFile(path.join(root, source), path.join(stage, file));
+		}
+		const extension = "extensions/item17";
+		await fs.mkdir(path.join(stage, extension), { recursive: true });
+		for (const file of [
+			"package.json",
+			"index.ts",
+			"indicator.ts",
+			"guard.ts",
+			"mcp.json",
+			"site.example.json",
+			"README.md",
+		]) {
+			await fs.copyFile(path.join(root, extension, file), path.join(stage, extension, file));
 		}
 		await fs.copyFile(path.join(root, "docs/trailcam/packaging.md"), path.join(stage, "README.md"));
 		await Bun.write(path.join(stage, "package.json"), `${JSON.stringify(manifest, null, 2)}\n`);

@@ -1850,6 +1850,8 @@ export interface AgentViewChangedEvent {
 
 interface ToolCallEventBase extends ToolEventIdentity {
 	type: "tool_call";
+	/** The tool's own approval targets for this input, when known. Includes edit move destinations. */
+	getApprovalTargets?(): readonly string[] | undefined;
 }
 
 export interface BashToolCallEvent extends ToolCallEventBase {

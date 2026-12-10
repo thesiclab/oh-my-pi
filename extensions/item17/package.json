@@ -1,0 +1,6 @@
+{
+	"name": "trailcam-item17",
+	"private": true,
+	"type": "module",
+	"omp": { "extensions": ["./index.ts"] }
+}

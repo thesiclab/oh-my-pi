@@ -1,0 +1,9 @@
+{
+	"mcpServers": {
+		"item17-cloudflare": {
+			"type": "stdio",
+			"command": "/usr/local/bin/mabus-mcp",
+			"args": ["cloudflare"]
+		}
+	}
+}

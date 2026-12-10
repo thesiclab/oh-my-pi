@@ -10,6 +10,8 @@ The script builds the export viewer and the CLI with the Trailcam trust entry, t
 
 The published manifest declares `@thesiclab/essence` as a pinned optional dependency. Publish that version of the separate package before releasing Trailcam. Its AGPL code is not copied into the Trailcam archive. First-run setup is offline; export `TRAILCAM_NO_ESSENCE=1` to leave it off.
 
+The `extensions/item17/` directory in the package contains the optional Item 17 extension. Trailcam does not load it automatically. See the [setup instructions and harness choices](https://github.com/thesiclab/trailcam/tree/main/extensions/item17).
+
 Offline options:
 
 - `--skip-export-viewer` reuses `packages/coding-agent/src/export/html/viewer.generated.json` from a successful viewer build. It still builds the CLI and requires its installed build dependencies. The manifest must match the viewer hosted for the packaged version; no placeholder is generated.
