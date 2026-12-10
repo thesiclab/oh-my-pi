@@ -370,16 +370,15 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
 		const emitsLocalToolCall = !loopEmittedToolCall && this.runner.hasHandlers("tool_call");
 		if (emitsLocalToolCall) {
 			try {
+				const observable = this.#observableArgs(params, context);
 				const callResult = (await this.runner.emitToolCall(
 					{
 						type: "tool_call",
 						toolName: this.tool.name,
 						toolCallId,
 						...(context?.parentToolCallId !== undefined && { parentToolCallId: context.parentToolCallId }),
-						input: normalizeToolEventInput(
-							this.tool.name,
-							resolveToolEventInput(this.tool, this.#observableArgs(params, context)),
-						),
+						input: normalizeToolEventInput(this.tool.name, resolveToolEventInput(this.tool, observable)),
+						getApprovalTargets: () => this.tool.approvalCacheTargets?.(observable),
 					},
 					signal,
 					this.#agent,

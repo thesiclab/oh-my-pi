@@ -4,6 +4,7 @@
 
 ### Added
 
+- An opt-in Item 17 extension shows pending touch requests in the active Trailcam session and connects MCP through the site's gate ([#12](https://github.com/thesiclab/trailcam/issues/12)).
 - `trailcam --version` reports the Trailcam release and upstream build; interactive startup can show an opt-out daily npm update notice ([#16](https://github.com/thesiclab/trailcam/issues/16)).
 - The Trailcam npm package includes Essence as a separate optional dependency. The bundled MIT adapter sets it up on first use; set `TRAILCAM_NO_ESSENCE=1` to opt out ([#13](https://github.com/thesiclab/trailcam/issues/13)).
 - `trailcam --workshop` selects fullscreen chat, concise activity, routine yolo approvals, background task workers, and a reply footer for outstanding operator actions ([#30](https://github.com/thesiclab/trailcam/issues/30)).
