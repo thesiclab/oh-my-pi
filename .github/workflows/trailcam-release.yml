@@ -33,6 +33,7 @@ jobs:
           printf 'TRAILCAM_TARBALL=dist/trailcam-%s.tgz\n' "$version" >> "$GITHUB_ENV"
       - name: Install verified Bun, build, and pack Trailcam
         env:
+          GITHUB_TOKEN: ${{ github.token }}
           TRAILCAM_FETCH_LICENSES: '1'
         run: bash scripts/trailcam/build-check.sh bun scripts/trailcam/pack.ts
       - name: Publish with npm trusted publishing
