@@ -1,3 +1,114 @@
 # Trailcam-specific approvals. Each [[decision]] must pin ecosystem, name,
 # version, source, and the exact declared license, and give a written reason.
-decision = []
+
+[[decision]]
+ecosystem = "npm"
+name = "@img/sharp-libvips-darwin-arm64"
+version = "1.2.4"
+source = "npm registry"
+license = "LGPL-3.0-or-later"
+reason = "Not distributed: pulled in only by the website's local Cloudflare dev tooling (site/ -> miniflare -> sharp). Not part of the Trailcam CLI or its npm package. Approved by Dan 2026-12-10."
+
+[[decision]]
+ecosystem = "npm"
+name = "@img/sharp-libvips-darwin-x64"
+version = "1.2.4"
+source = "npm registry"
+license = "LGPL-3.0-or-later"
+reason = "Not distributed: pulled in only by the website's local Cloudflare dev tooling (site/ -> miniflare -> sharp). Not part of the Trailcam CLI or its npm package. Approved by Dan 2026-12-10."
+
+[[decision]]
+ecosystem = "npm"
+name = "@img/sharp-libvips-linux-arm"
+version = "1.2.4"
+source = "npm registry"
+license = "LGPL-3.0-or-later"
+reason = "Not distributed: pulled in only by the website's local Cloudflare dev tooling (site/ -> miniflare -> sharp). Not part of the Trailcam CLI or its npm package. Approved by Dan 2026-12-10."
+
+[[decision]]
+ecosystem = "npm"
+name = "@img/sharp-libvips-linux-arm64"
+version = "1.2.4"
+source = "npm registry"
+license = "LGPL-3.0-or-later"
+reason = "Not distributed: pulled in only by the website's local Cloudflare dev tooling (site/ -> miniflare -> sharp). Not part of the Trailcam CLI or its npm package. Approved by Dan 2026-12-10."
+
+[[decision]]
+ecosystem = "npm"
+name = "@img/sharp-libvips-linux-ppc64"
+version = "1.2.4"
+source = "npm registry"
+license = "LGPL-3.0-or-later"
+reason = "Not distributed: pulled in only by the website's local Cloudflare dev tooling (site/ -> miniflare -> sharp). Not part of the Trailcam CLI or its npm package. Approved by Dan 2026-12-10."
+
+[[decision]]
+ecosystem = "npm"
+name = "@img/sharp-libvips-linux-s390x"
+version = "1.2.4"
+source = "npm registry"
+license = "LGPL-3.0-or-later"
+reason = "Not distributed: pulled in only by the website's local Cloudflare dev tooling (site/ -> miniflare -> sharp). Not part of the Trailcam CLI or its npm package. Approved by Dan 2026-12-10."
+
+[[decision]]
+ecosystem = "npm"
+name = "@img/sharp-libvips-linux-x64"
+version = "1.2.4"
+source = "npm registry"
+license = "LGPL-3.0-or-later"
+reason = "Not distributed: pulled in only by the website's local Cloudflare dev tooling (site/ -> miniflare -> sharp). Not part of the Trailcam CLI or its npm package. Approved by Dan 2026-12-10."
+
+[[decision]]
+ecosystem = "npm"
+name = "@img/sharp-libvips-linuxmusl-arm64"
+version = "1.2.4"
+source = "npm registry"
+license = "LGPL-3.0-or-later"
+reason = "Not distributed: pulled in only by the website's local Cloudflare dev tooling (site/ -> miniflare -> sharp). Not part of the Trailcam CLI or its npm package. Approved by Dan 2026-12-10."
+
+[[decision]]
+ecosystem = "npm"
+name = "@img/sharp-libvips-linuxmusl-x64"
+version = "1.2.4"
+source = "npm registry"
+license = "LGPL-3.0-or-later"
+reason = "Not distributed: pulled in only by the website's local Cloudflare dev tooling (site/ -> miniflare -> sharp). Not part of the Trailcam CLI or its npm package. Approved by Dan 2026-12-10."
+
+[[decision]]
+ecosystem = "npm"
+name = "@img/sharp-win32-arm64"
+version = "0.34.5"
+source = "npm registry"
+license = "Apache-2.0 AND LGPL-3.0-or-later"
+reason = "Not distributed: pulled in only by the website's local Cloudflare dev tooling (site/ -> miniflare -> sharp). Not part of the Trailcam CLI or its npm package. Approved by Dan 2026-12-10."
+
+[[decision]]
+ecosystem = "npm"
+name = "@img/sharp-win32-ia32"
+version = "0.34.5"
+source = "npm registry"
+license = "Apache-2.0 AND LGPL-3.0-or-later"
+reason = "Not distributed: pulled in only by the website's local Cloudflare dev tooling (site/ -> miniflare -> sharp). Not part of the Trailcam CLI or its npm package. Approved by Dan 2026-12-10."
+
+[[decision]]
+ecosystem = "npm"
+name = "@img/sharp-win32-x64"
+version = "0.34.5"
+source = "npm registry"
+license = "Apache-2.0 AND LGPL-3.0-or-later"
+reason = "Not distributed: pulled in only by the website's local Cloudflare dev tooling (site/ -> miniflare -> sharp). Not part of the Trailcam CLI or its npm package. Approved by Dan 2026-12-10."
+
+[[decision]]
+ecosystem = "npm"
+name = "caniuse-lite"
+version = "1.0.30001810"
+source = "npm registry"
+license = "CC-BY-4.0"
+reason = "Browser-support data used by web build tools; not shipped in the Trailcam CLI. CC-BY-4.0 attribution kept via the package's own notice. Approved by Dan 2026-12-10."
+
+[[decision]]
+ecosystem = "npm"
+name = "kitty-vt-wasm"
+version = "0.2.0"
+source = "npm registry"
+license = "GPL-3.0-only"
+reason = "Not distributed: devDependency of packages/tui used only in tests. Not part of the Trailcam CLI or its npm package. Approved by Dan 2026-12-10."
