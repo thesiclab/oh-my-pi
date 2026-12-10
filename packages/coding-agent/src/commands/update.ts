@@ -1,4 +1,3 @@
-import type * as Proxy from "@oh-my-pi/pi-ai/utils/proxy";
 import type * as SqliteLocks from "@oh-my-pi/pi-natives/sqlite-locks";
 import { Command, Flags } from "@oh-my-pi/pi-utils/cli";
 import { $which } from "@oh-my-pi/pi-utils/which";
@@ -22,7 +21,8 @@ export default class Update extends Command {
 		if (flags.plugins) {
 			const { installSqliteLockShim }: typeof SqliteLocks = require("@oh-my-pi/pi-natives/sqlite-locks");
 			installSqliteLockShim();
-			const { installGlobalProxyFetch }: typeof Proxy = require("@oh-my-pi/pi-ai/utils/proxy");
+			// The package exports utils/* for import only; require() cannot resolve it (Trailcam #23 follow-up).
+			const { installGlobalProxyFetch } = await import("@oh-my-pi/pi-ai/utils/proxy");
 			installGlobalProxyFetch();
 			const { initTheme }: typeof ThemeService = require("../ui/theme/service");
 			initTheme();
