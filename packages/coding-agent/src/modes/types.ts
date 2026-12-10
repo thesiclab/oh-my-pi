@@ -334,6 +334,8 @@ export interface PendingTool {
 	readonly call?: ToolCall;
 	readonly group?: ReadGroup;
 	readonly reply?: AssistantView;
+	/** An independently selectable activity row; later polls or todo updates must not replace it. */
+	readonly keepActivityRow?: boolean;
 	/** Streamed (or final) args; `timestamp` dates a read joining a group (wall-clock ms, default now). */
 	updateArgs(args: unknown, toolCallId: string, timestamp?: number): void;
 	/** The edit preview a streaming edit-like call pushes. */
@@ -674,6 +676,7 @@ export interface InteractiveModeContext {
 	toolOutputExpanded: boolean;
 	/** How tool activity shows: `display.toolActivity` (reactive, see {@link toolOutputExpanded}). */
 	toolActivity: ToolActivityMode;
+	readonly splitToolDetails?: boolean;
 	todoExpanded: boolean;
 	planModeEnabled: boolean;
 	vibeModeEnabled: boolean;

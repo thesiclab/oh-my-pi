@@ -52,6 +52,7 @@ export function stack(blocks: readonly Block[], gap: number): Block {
 	const rows: string[] = [];
 	let cursor: Cell | undefined;
 	let hits: Hit[] | undefined;
+	let frames: Array<NonNullable<Block["copyFrames"]>[number]> | undefined;
 	let stable = 0;
 	let open = true;
 	let covering = 0;
@@ -63,6 +64,9 @@ export function stack(blocks: readonly Block[], gap: number): Block {
 		const shifted = offsetBlock(block, top, 0);
 		cursor ??= shifted.cursor;
 		if (shifted.hits) (hits ??= []).push(...shifted.hits);
+		if (block.copyFrames) {
+			for (const frame of block.copyFrames) (frames ??= []).push({ ...frame, top: top + frame.top });
+		}
 		rows.push(...block.rows);
 		if (open) {
 			const head = Math.min(block.stable ?? 0, block.rows.length);
@@ -77,6 +81,7 @@ export function stack(blocks: readonly Block[], gap: number): Block {
 		...(covering > 0 ? { covering } : {}),
 		...(cursor ? { cursor } : {}),
 		...(hits ? { hits } : {}),
+		...(frames ? { copyFrames: frames } : {}),
 	};
 }
 

@@ -305,6 +305,7 @@ import type {
 } from "./types";
 import type { ConversationPosition } from "./utils/conversation-position";
 import { DEFAULT_FIGURE_CELL, type FigureCell, figureMaxRows } from "../ui/transcript/figures/svg";
+import { ToolDetails } from "../ui/transcript/tool-details";
 import { setImageBlobWriter } from "../ui/transcript/image-links";
 import { followInlineImageLimits } from "../ui/transcript/messages/image";
 import type { SentPrompt } from "../ui/transcript/messages/user-message";
@@ -322,6 +323,8 @@ import {
 	cfgDisplayCacheMissMarker,
 	cfgDisplayCollapseCompacted,
 	cfgDisplayPinnedAgents,
+	cfgDisplayMessageFrames,
+	cfgDisplaySplitToolDetails,
 	cfgDisplayShellVisualization,
 	cfgDisplayShowTokenUsage,
 	cfgDisplayShowTurnTime,
@@ -538,6 +541,8 @@ const cfgLiveUiSettings = combine({
 	"composer.predictionAlternatives": cfgComposerPredictionAlternatives,
 	"compaction.enabled": cfgCompactionEnabled,
 	"compaction.methodOrder": cfgCompactionMethodOrder,
+	"display.messageFrames": cfgDisplayMessageFrames,
+	"display.splitToolDetails": cfgDisplaySplitToolDetails,
 	"display.toolActivity": cfgDisplayToolActivity,
 	"display.shellVisualization": cfgDisplayShellVisualization,
 	"terminal.showImages": cfgTerminalShowImages,
@@ -789,6 +794,7 @@ export class InteractiveMode implements InteractiveModeContext {
 	historyStorage?: HistoryStorage;
 
 	/** Shell, composer, welcome card and dock models (adopted from the CLI's prepaint when it built one). */
+	readonly #details: ToolDetails;
 	readonly #frame: AppFrame;
 	get shell(): Shell {
 		return this.#frame.shell;
@@ -834,6 +840,9 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 	set toolOutputExpanded(expanded: boolean) {
 		this.#display.toolOutputExpanded.set(expanded);
+	}
+	get splitToolDetails(): boolean {
+		return !this.shell.native() && cfgDisplaySplitToolDetails.get(this.settings);
 	}
 	get toolActivity(): ToolActivityMode {
 		return this.#display.toolActivity();
@@ -1811,6 +1820,16 @@ export class InteractiveMode implements InteractiveModeContext {
 				return host.#fleet;
 			},
 		};
+		this.#details = new ToolDetails(this.shell.transcript.nodes);
+		this.shell.sidePane.set(columns => (this.splitToolDetails ? this.#details.pane(columns) : undefined));
+		this.#eventBusUnsubscribers.push(
+			this.shell.addGlobalKeyHandler(
+				key =>
+					this.splitToolDetails &&
+					!this.shell.overlays.nodes().length &&
+					this.#details.key(key, this.shell.size().columns),
+			),
+		);
 		this.#presenter = new TranscriptPresenter({
 			shell: this.shell,
 			get viewSession() {
@@ -1820,6 +1839,8 @@ export class InteractiveMode implements InteractiveModeContext {
 				return host.#fleet;
 			},
 			display: this.#display,
+			details: () => (this.splitToolDetails ? this.#details : undefined),
+			messageFrames: () => cfgDisplayMessageFrames.get(this.settings),
 			pendingShellRuns: this.#frame.pendingShellRuns,
 			linkTargets: () => getAssistantMessageLinkTargets(this),
 			obfuscator: () => {
@@ -2120,7 +2141,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		const motion = cfgMotionResolved.get(this.settings);
 		this.#frame.spinnerInterval.set(motion.spinnerInterval);
 		this.#frame.reduceMotion.set(!motion.effects);
-		this.#frame.screen.set(cfgTuiScreen.get(this.settings));
+		this.#frame.screen.set(this.splitToolDetails ? "fullscreen" : cfgTuiScreen.get(this.settings));
 		this.#frame.copyOnSelect.set(cfgTuiCopyOnSelect.get(this.settings));
 		this.#frame.wheelLines.set(cfgTuiWheelLines.get(this.settings));
 		this.#frame.scrollbar.set(cfgTuiScrollbar.get(this.settings));
@@ -3704,6 +3725,8 @@ export class InteractiveMode implements InteractiveModeContext {
 		if (
 			any(
 				"display.advisorCollapsedLines",
+				"display.messageFrames",
+				"display.splitToolDetails",
 				"display.shellVisualization",
 				"display.cacheMissMarker",
 				"display.collapseCompacted",
@@ -3743,6 +3766,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		if (
 			any(
 				"tui.screen",
+				"display.splitToolDetails",
 				"tui.copyOnSelect",
 				"tui.wheelLines",
 				"tui.scrollbar",

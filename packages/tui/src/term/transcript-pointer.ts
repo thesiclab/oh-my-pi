@@ -5,6 +5,7 @@ import { coveredCells } from "../driver/output/ansi";
 import type { UiNode } from "../node";
 import type { Theme } from "../theme/contract";
 import type { SelectionMotion } from "./backend";
+import type { Block } from "./paint";
 import { plainTranscriptText, styleTranscriptCells, transcriptLine } from "./transcript-cells";
 import type { TranscriptDocument } from "./transcript-document";
 import { TranscriptWheel } from "./transcript-wheel";
@@ -27,6 +28,7 @@ interface PointerHost {
 	now(): number;
 	wheelLines(): number;
 	copyOnSelect(): boolean;
+	copyFrames(node: UiNode): Block["copyFrames"];
 	copy?: (text: string) => void;
 }
 
@@ -215,15 +217,23 @@ export class TranscriptPointer {
 		if (!bounds) return false;
 		const lines: string[] = [];
 		for (let row = bounds.first; row <= bounds.last; row++) {
-			const raw = doc.line(row);
-			if (row !== bounds.first && row !== bounds.last) {
+			const entry = doc.at(row)!;
+			const bodyRow = row - entry.top - entry.lead;
+			const frame = this.host
+				.copyFrames(entry.node)
+				?.find(frame => bodyRow >= frame.top && bodyRow < frame.top + frame.height);
+			const inset = frame?.inset ?? 0;
+			if (frame && (bodyRow < frame.top + inset || bodyRow >= frame.top + frame.height - inset)) continue;
+			const raw = doc.lines(entry.node)[bodyRow] ?? "";
+			if (!inset && row !== bounds.first && row !== bounds.last) {
 				lines.push(plainTranscriptText(raw).trimEnd());
 				continue;
 			}
 			const { text, cells } = transcriptLine(raw);
-			const left =
-				row === bounds.first ? (cells.find(cell => cell.col + cell.width > bounds.start)?.start ?? text.length) : 0;
-			const right = row === bounds.last ? (cells.findLast(cell => cell.col < bounds.end)?.end ?? 0) : text.length;
+			const start = Math.max(inset, row === bounds.first ? bounds.start : 0);
+			const end = Math.min(this.#view!.width - inset, row === bounds.last ? bounds.end : this.#view!.width);
+			const left = cells.find(cell => cell.col + cell.width > start)?.start ?? text.length;
+			const right = cells.findLast(cell => cell.col < end)?.end ?? 0;
 			lines.push(text.slice(left, right).trimEnd());
 		}
 		const text = lines.join("\n");
@@ -364,16 +374,20 @@ export class TranscriptPointer {
 		return true;
 	}
 
+	/** Apply the terminal's wheel speed to the viewport under the pointer. */
+	wheel(mouse: MouseEvent, scroll = this.host.scroll): boolean {
+		if (mouse.action !== "press" || (mouse.button !== "wheel-up" && mouse.button !== "wheel-down")) return false;
+		const direction = mouse.button === "wheel-up" ? -1 : 1;
+		const lines = this.#wheel.lines(direction, this.host.now(), this.host.wheelLines());
+		scroll(direction * lines * (mouse.mods.includes("alt") ? 5 : 1));
+		return true;
+	}
+
 	/** A report not consumed by a widget or layer. Only unmodified left presses start a drag. */
 	input(mouse: MouseEvent, row: number): void {
 		const view = this.#view;
 		if (!view || mouse.action !== "press") return;
-		if (mouse.button === "wheel-up" || mouse.button === "wheel-down") {
-			const direction = mouse.button === "wheel-up" ? -1 : 1;
-			const lines = this.#wheel.lines(direction, this.host.now(), this.host.wheelLines());
-			this.host.scroll(direction * lines * (mouse.mods.includes("alt") ? 5 : 1));
-			return;
-		}
+		if (this.wheel(mouse)) return;
 		if (mouse.button !== "left" || mouse.mods.length) return;
 		if (view.scrollbar && mouse.col === view.width && row >= 0 && row < view.rows) {
 			this.reset();
