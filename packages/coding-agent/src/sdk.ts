@@ -862,7 +862,7 @@ export interface CreateAgentSessionOptions {
 	 *
 	 * @internal
 	 */
-	topLevelExtensions?: ExtensionFactory[];
+	topLevelExtensions?: (ExtensionFactory & { fallbackFor?: string })[];
 	/** Additional extension paths to load (merged with discovery). */
 	additionalExtensionPaths?: string[];
 	/** Disable extension discovery (explicit paths still load). */
@@ -3403,7 +3403,6 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 			customToolsFactory = createFileCustomToolsExtension(customToolsLoadResult.tools);
 
 			inlineExtensions.push(...(options.extensions ?? []));
-			inlineExtensions.push(...(options.topLevelExtensions ?? []));
 			inlineExtensions.push(createAutoresearchExtension);
 			// Discovered MCP tools register through their own extension; the file custom
 			// tools stay a separate per-cwd extension so a cwd change can swap them alone.
@@ -3495,6 +3494,13 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 		// id, report it instead (see `thread/services/integrations`). `topLevelExtensions`
 		// and this session's own autoresearch/custom-tool factories stay with this session.
 		const rebindableInlineExtensionCount = options.extensions?.length ?? 0;
+		if (!restrictToolNames && options.topLevelExtensions?.length) {
+			const factories = options.topLevelExtensions.filter(({ fallbackFor }) => !fallbackFor || !(
+				extensionsResult.extensions.some(ext => ext.resolvedPath === fallbackFor) ||
+				options.deferredExtensionPaths?.includes(fallbackFor)
+			));
+			inlineExtensions.splice(rebindableInlineExtensionCount, 0, ...factories);
+		}
 		if (inlineExtensions.length > 0) {
 			for (let i = 0; i < inlineExtensions.length; i++) {
 				const factory = inlineExtensions[i];

@@ -8,6 +8,8 @@ bun scripts/trailcam/pack.ts
 
 The script builds the export viewer and the CLI with the Trailcam trust entry, then packs `dist/trailcam-<version>.tgz` using `trailcam.version.json`. The staging manifest exposes only the `trailcam` launcher and declares the dependencies needed by the bundle. The workspace manifest and bin map are unchanged. The archive keeps the upstream licensing, authors, contributors and third-party notices.
 
+The published manifest declares `@thesiclab/essence` as a pinned optional dependency. Publish that version of the separate package before releasing Trailcam. Its AGPL code is not copied into the Trailcam archive. First-run setup is offline; export `TRAILCAM_NO_ESSENCE=1` to leave it off.
+
 Offline options:
 
 - `--skip-export-viewer` reuses `packages/coding-agent/src/export/html/viewer.generated.json` from a successful viewer build. It still builds the CLI and requires its installed build dependencies. The manifest must match the viewer hosted for the packaged version; no placeholder is generated.

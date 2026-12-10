@@ -6,6 +6,7 @@ import { $ } from "bun";
 import workspace from "../../package.json" with { type: "json" };
 import upstream from "../../packages/coding-agent/package.json" with { type: "json" };
 import { BUNDLE_RUNTIME_DEPENDENCIES } from "../../packages/coding-agent/scripts/bundle-externals";
+import { ESSENCE_PACKAGE, ESSENCE_VERSION } from "../../packages/coding-agent/src/trailcam/essence/setup";
 import { isSemver, TRAILCAM_VERSION } from "../../packages/coding-agent/src/trailcam/version";
 import { APP_NAME, APP_URL } from "../../packages/utils/src/dirs";
 
@@ -63,6 +64,7 @@ async function pack(args: readonly string[]): Promise<void> {
 		bin: { [APP_NAME]: "dist/cli.js" },
 		files: ["dist/", "NOTICE.md", "CLI-LICENSE", "NATIVES-LICENSE", "*THIRD-PARTY-NOTICES.txt"],
 		dependencies,
+		optionalDependencies: { [ESSENCE_PACKAGE]: ESSENCE_VERSION },
 	};
 
 	await fs.access(path.join(dist, "cli.js"));

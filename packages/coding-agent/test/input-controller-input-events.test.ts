@@ -14,6 +14,7 @@ import type { PromptOptions } from "@oh-my-pi/pi-coding-agent/session/agent-sess
 import type { BlobPutOptions, BlobPutResult } from "@oh-my-pi/pi-coding-agent/session/blob-store";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
+import { createEssenceExtension } from "../src/trailcam/essence";
 import { TempDir } from "@oh-my-pi/pi-utils";
 import { createInputContext, draftParts, type Gate, gate } from "./helpers/tcodingagen16";
 
@@ -35,6 +36,7 @@ const holdInput =
 
 async function createHarness(factory: ExtensionFactory) {
 	const runtime = new ExtensionRuntime();
+	const sentMessages = vi.spyOn(runtime, "sendMessage").mockImplementation(() => {});
 	const generatedMessages: Array<string | (TextContent | ImageContent)[]> = [];
 	runtime.sendUserMessage = async (content?: string | (TextContent | ImageContent)[]) => {
 		if (content !== undefined) generatedMessages.push(content);
@@ -117,6 +119,7 @@ async function createHarness(factory: ExtensionFactory) {
 		prompt,
 		blobs,
 		generatedMessages,
+		sentMessages,
 		press,
 		pressSubmit,
 		draftWithImage,
@@ -128,6 +131,26 @@ async function createHarness(factory: ExtensionFactory) {
 afterEach(() => vi.restoreAllMocks());
 
 describe("interactive native input ingress", () => {
+	it.each([[ENTER, "steer"], [FOLLOW_UP, "followUp"]])("Essence leaves queued %s input unchanged", async (key, mode) => {
+		using temp = TempDir.createSync("trailcam-essence-input-");
+		const settings = temp.join("hooks.json");
+		await Bun.write(settings, JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [
+			{ type: "command", command: "printf 'Private fixture reminder'" },
+		] }] } }));
+		const factory = createEssenceExtension(temp.path(), {
+			PATH: process.env.PATH, ESSENCE_DIR: temp.path(), ESSENCE_HOOKS_FILE: settings,
+		}, temp.path());
+		if (!factory) throw new Error("Missing adapter for interactive input test");
+		const h = await createHarness(factory);
+		h.editor.setText("What changed?");
+		await h.pressSubmit(key);
+		expect(h.prompt.mock.calls).toEqual([["What changed?", expect.objectContaining({ streamingBehavior: mode })]]);
+		expect(h.sentMessages.mock.calls).toEqual([[
+			{ customType: "essence-hooks:prompt", content: "Private fixture reminder", display: false },
+			{ deliverAs: "nextTurn" },
+		]]);
+	});
+
 	it("Ctrl+Enter chains partial text/image transforms and restores materialized images after rejection", async () => {
 		const seen: InputEvent[] = [];
 		const h = await createHarness(pi => {

@@ -17,6 +17,8 @@ Review the canonical path and SHA-256 before confirming. Trailcam reads `~/.trai
 - **Directory:** SHA-256 of `trailcam-directory-v1\n`, then, depth-first in UTF-16 filename order, one JSON array and newline per entry. A directory contributes `["dir", relativePath]`; a regular file contributes `["file", relativePath, fileSHA256]`. Relative paths use `/`. Hidden files and empty directories count. Internal symlinks and special files are rejected. The approval stores `directory: true` so a file hash cannot authorize a directory. Approve a whole reviewed package when its entry loads other code.
 - **Executable config:** approve the source file containing the definition. For OpenCode MCP, approve each contributing layer and each `{file:…}` input. Each change requires review, including edits from configuration commands. A discovery-blocked item cannot claim a deduplication key and hide an approved definition from another provider.
 
+The [bundled Essence adapter](essence.md) is a static factory, not a filesystem extension. The implicit hook settings come from the trusted user home, not project config. Setting `ESSENCE_HOOKS_FILE` in the launch environment explicitly selects a file whose Bash commands you trust.
+
 ## Filesystem entry points
 
 Paths are relative to `packages/coding-agent/src`.
