@@ -59,6 +59,7 @@ export const FOREGROUND_KEYS = [
 	"bashMode",
 	"pythonMode",
 	"btwMode",
+	"composerBorder",
 	"statusLineSep",
 	"statusLineModel",
 	"statusLinePath",
@@ -109,6 +110,7 @@ export function isForegroundKey(key: string): key is ForegroundKey {
 export const OPTIONAL_KEYS: Readonly<Record<string, true>> = {
 	assistantMessageText: true,
 	btwMode: true,
+	composerBorder: true,
 	mdExtensionLink: true,
 	thinkingMax: true,
 	subagent1: true,

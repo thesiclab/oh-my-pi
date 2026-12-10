@@ -41,7 +41,7 @@ Color values accept:
 
 ## Required and optional color tokens
 
-All tokens below are required in `colors` except `thinkingMax` (falls back to `thinkingXhigh`), `btwMode` (falls back to `accent`), `assistantMessageText` (unset/empty keeps the terminal default foreground), `mdExtensionLink` (unset derives a muted `mdLink`) and `subagent1`–`subagent6` (unset lets omp pick agent colors from the theme).
+All tokens below are required in `colors` except `composerBorder`, `thinkingMax` (falls back to `thinkingXhigh`), `btwMode` (falls back to `accent`), `assistantMessageText` (unset/empty keeps the terminal default foreground), `mdExtensionLink` (unset derives a muted `mdLink`) and `subagent1`–`subagent6` (unset lets omp pick agent colors from the theme).
 
 ### Core text and borders (11)
 
@@ -70,9 +70,11 @@ With the `tui.colorfulMarkdown` setting on (the default), headings, `**strong**`
 `toolDiffAdded`, `toolDiffRemoved`, `toolDiffContext`,
 `syntaxComment`, `syntaxKeyword`, `syntaxFunction`, `syntaxVariable`, `syntaxString`, `syntaxNumber`, `syntaxType`, `syntaxOperator`, `syntaxPunctuation`
 
-### Mode/thinking borders (8 required, 2 optional)
+### Mode/thinking borders (8 required, 3 optional)
 
 `thinkingOff`, `thinkingMinimal`, `thinkingLow`, `thinkingMedium`, `thinkingHigh`, `thinkingXhigh`, optional `thinkingMax`, `bashMode`, `pythonMode`, optional `btwMode`
+
+Set `composerBorder` to keep the terminal input border one color, as in Longstep. Mode changes, session accents and focus do not recolor or dim that border. If omitted or empty, the border follows the editor state. Mode labels and the input background are separate.
 
 ### Status line segment colors (13)
 

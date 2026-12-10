@@ -45,6 +45,7 @@
     "statusLineCost": "tin",
     "border": "line",
     "borderMuted": "line",
+    "composerBorder": "violet",
     "mdCodeBlockBorder": "line",
     "mdQuoteBorder": "line",
     "mdHr": "line",

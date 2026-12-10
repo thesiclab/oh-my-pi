@@ -7,7 +7,7 @@ import { createRoot, signal } from "@oh-my-pi/pi-tui";
 import { bubbleEvent, pathTo } from "@oh-my-pi/pi-tui/dispatch";
 import { corpusEnvironment } from "@oh-my-pi/pi-tui/testing/corpus";
 import { paintNode, staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
-import { plainRows } from "@oh-my-pi/pi-tui/testing/cells";
+import { cellRow, plainRows } from "@oh-my-pi/pi-tui/testing/cells";
 import { createTestTerminal } from "@oh-my-pi/pi-tui/testing/terminal";
 import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
 import {
@@ -184,6 +184,25 @@ describe("extension hooks", () => {
 			remove();
 		}
 	});
+});
+
+test.each([
+	["longstep-night", "#d7c4df"],
+	["longstep-day", "#64475f"],
+])("%s keeps its rules steady when the draft loses focus", (name, fg) => {
+	const { composer } = make({ shape: "claude", text: "draft" });
+	const env = staticEnvironment(loadThemeSync(name, { depth: "truecolor" }));
+	for (const [color, subagent, approval] of [
+		["thinkingOff", false, false],
+		["bashMode", true, false],
+		["#00aa66", false, true],
+	] as const) {
+		composer.setBorderColor(color, subagent);
+		composer.setFaint(approval);
+		const [top, draft, bottom] = paintNode(env, composer.node, 30).rows.map(cellRow);
+		for (const rule of [top, bottom]) expect(rule?.[0]).toMatchObject({ ch: "─", fg, faint: false });
+		expect(draft?.find(cell => cell.ch === "d")).toMatchObject({ bg: "", faint: approval });
+	}
 });
 
 test("undo: typing is one step per word and its blanks; ctrl+- undoes it", () => {

@@ -15,6 +15,7 @@
 ### Fixed
 
 - The upstream OMP updater looks for OMP launchers and release assets, not Trailcam’s.
+- Longstep keeps its input border the same color when the mode, reasoning level, session name or focus changes ([#57](https://github.com/thesiclab/trailcam/issues/57)).
 
 ## [19.4.10] - 2026-12-09
 
