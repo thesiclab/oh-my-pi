@@ -4,7 +4,7 @@ export LC_ALL=C
 
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 
-tag_pattern='^v[0-9]+\.[0-9]+\.[0-9]+$'
+tag_pattern='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
 tag=${1:-}
 if (( $# > 1 )) || [[ -n $tag && ! $tag =~ $tag_pattern ]]; then
   printf 'Usage: %s [vX.Y.Z]\n' "$0" >&2
@@ -57,12 +57,20 @@ if git cat-file -e "$main:$marker" 2>/dev/null; then
   recorded=$(git show "$main:$marker")
   base=$(jq -er '.commit | strings | select(test("^[0-9a-f]{40}$"))' <<< "$recorded") ||
     fail "Invalid upstream commit in main:$marker"
-  previous_tag=$(jq -r --arg pattern "$tag_pattern" '.tag | strings | select(test($pattern))' <<< "$recorded")
+  previous_tag=$(jq -er --arg pattern "$tag_pattern" '.tag | strings | select(test($pattern + "\\z"))' <<< "$recorded") ||
+    fail "Invalid upstream tag in main:$marker"
   [[ $(git cat-file -t "$base") == commit ]] || fail "Upstream commit $base from main:$marker is unavailable"
+  if [[ $tag == "$previous_tag" && $tag_commit == "$base" && -z ${1:-} ]]; then
+    printf 'up to date\n'
+    exit 0
+  fi
+  if [[ $tag == "$previous_tag" ]] || ! printf '%s\n' "$previous_tag" "$tag" | sort -V -C; then
+    fail "Selected tag $tag must be newer than recorded tag $previous_tag"
+  fi
 else
   base=$(git merge-base "$main" "$tag_commit")
 fi
-if [[ $tag_commit == "$base" ]]; then
+if [[ -z $previous_tag && $tag_commit == "$base" ]]; then
   printf 'up to date\n'
   exit 0
 fi
@@ -330,6 +338,8 @@ if [[ $published_tree != "$tree" ]]; then
   printf '%s\n' "$message" >&2
   report_issue "Upstream sync tree mismatch: $tag" "$(printf '%s\n\n%s' "$branch_note" "$message")" || :
   status=1
+elif [[ $(git rev-parse --verify 'FETCH_HEAD^{commit}') != "$head" ]]; then
+  fail 'Published branch head changed before verification; refusing to report a ready sync'
 fi
 
 unverified=()
@@ -355,8 +365,15 @@ if (( status != 0 )); then exit "$status"; fi
 if [[ $build_check == skipped ]]; then
   build_check='skipped (SKIP_BUILD=1)'
 fi
+if [[ $phase == publish ]]; then
+  [[ ${GITHUB_RUN_ID:?} =~ ^[1-9][0-9]*$ ]] || fail 'Invalid workflow run ID'
+  run_url="https://github.com/$repo/actions/runs/$GITHUB_RUN_ID"
+fi
 body=$(
   printf '%s\nUpstream tag: `%s`\nUpstream commit: `%s`\n' "$branch_note" "$tag" "$tag_commit"
+  if [[ $phase == publish ]]; then
+    printf 'Workflow run: %s\nFork head: `%s`\nValidated tree: `%s`\n' "$run_url" "$head" "$tree"
+  fi
   if [[ -n $previous_tag ]]; then
     printf 'Compare: https://github.com/can1357/oh-my-pi/compare/%s...%s\n' "$previous_tag" "$tag"
   fi
@@ -364,6 +381,11 @@ body=$(
 )
 issue=$(gh issue create --repo "$repo" --title "$ready_title" --body "$body")
 printf '%s\n' "$issue"
+if [[ $phase == publish && $build_check == passed ]]; then
+  number=${issue##*/}
+  [[ $number =~ ^[1-9][0-9]*$ && $issue == "https://github.com/$repo/issues/$number" ]] || fail 'Invalid ready issue URL'
+  printf 'issue=%s\nhead=%s\ntree=%s\n' "$number" "$head" "$tree" >> "${GITHUB_OUTPUT:?}"
+fi
 
 # Keep the ready issue even if the label cannot be created or applied.
 if gh api --silent "repos/$repo/labels/upstream-sync" 2>/dev/null ||
