@@ -3,7 +3,7 @@
  * A titled report (changelog, stats, diagnostics): a scrolling body and Close. Scroll keys move the body (natively
  * forwarded to its scroller); natively the surrounding sheet frames it and carries the title, so no role is sent.
  */
-import { type Accessor, type JSXNode, nativeRendering, type ScrollRequest, signal, untrack } from "@oh-my-pi/pi-tui";
+import { type Accessor, type JSXNode, type KeyEvent, nativeRendering, type ScrollRequest, signal, untrack } from "@oh-my-pi/pi-tui";
 import "../../styles/panels/report-panel";
 import type { ReportGeometry } from "../../styles/panels/report-panel";
 import { matchesSelectCancel, selectKeyId } from "../../../config/keybindings/matchers";
@@ -16,6 +16,8 @@ export interface ReportPanelProps {
 	readonly body: JSXNode;
 	/** The close key as the hint names it (`Esc`, `Ctrl+C`). */
 	readonly closeKey: string;
+	/** Optional opener shortcut that toggles this report closed. */
+	readonly toggle?: (key: KeyEvent) => boolean;
 	/** Most rows the panel may take; absent: as tall as its body. */
 	readonly maxRows?: Accessor<number | undefined>;
 	/** The panel holds keyboard focus (hints then show key glyphs). */
@@ -66,7 +68,7 @@ export function ReportPanel(props: ReportPanelProps): JSXNode {
 					request.set({ by, n: (untrack(request)?.n ?? 0) + 1 });
 					return true;
 				}
-				if (!matchesSelectCancel(key)) return false;
+				if (!matchesSelectCancel(key) && !props.toggle?.(key)) return false;
 				props.onClose();
 				return true;
 			}}
