@@ -5373,6 +5373,7 @@ License: Apache License 2.0 (Apache-2.0)
 Used by:
 - esaxx-rs 0.1.10 (https://github.com/Narsil/esaxx-rs)
 - safetensors 0.7.0 (https://github.com/huggingface/safetensors)
+- safetensors 0.8.0 (https://github.com/huggingface/safetensors)
 - self_cell 1.3.0 (https://github.com/Voultapher/self_cell)
 - spm_precompiled 0.1.4 (https://github.com/huggingface/spm_precompiled)
 - tokenizers 0.23.2 (https://github.com/huggingface/tokenizers)
@@ -6008,6 +6009,7 @@ License: Apache License 2.0 (Apache-2.0)
 Used by:
 - blake3 1.8.7 (https://github.com/BLAKE3-team/BLAKE3)
 - constant_time_eq 0.4.2 (https://github.com/cesarb/constant_time_eq)
+- constant_time_eq 0.6.2 (https://codeberg.org/cesarb/constant_time_eq)
 - cranelift-assembler-x64-meta 0.123.23 (https://crates.io/crates/cranelift-assembler-x64-meta)
 - cranelift-assembler-x64 0.123.23 (https://crates.io/crates/cranelift-assembler-x64)
 - cranelift-bitset 0.123.23 (https://github.com/bytecodealliance/wasmtime)
@@ -9995,6 +9997,7 @@ THE SOFTWARE.
 License: MIT License (MIT)
 Used by:
 - chacha20 0.10.2 (https://github.com/RustCrypto/stream-ciphers)
+- zeroize_derive 1.5.0 (https://github.com/RustCrypto/utils)
 
 Full license text:
 
@@ -12810,7 +12813,7 @@ SOFTWARE.
 -------------------------------------------------------------------------------
 License: MIT License (MIT)
 Used by:
-- float8 0.6.1 (https://github.com/EricLBuehler/float8)
+- float8 0.7.0 (https://github.com/EricLBuehler/float8)
 
 Full license text:
 
@@ -12992,9 +12995,9 @@ Used by:
 - blake2b_simd 1.0.5 (https://github.com/oconnor663/blake2_simd)
 - block2 0.6.2 (https://github.com/madsmtm/objc2)
 - brotli-decompressor 5.0.3 (https://github.com/dropbox/rust-brotli-decompressor)
-- candle-core 0.9.2 (https://github.com/huggingface/candle)
-- candle-metal-kernels 0.9.2 (https://github.com/huggingface/candle)
-- candle-nn 0.9.2 (https://github.com/huggingface/candle)
+- candle-core 0.11.1 (https://github.com/huggingface/candle)
+- candle-metal-kernels 0.11.1 (https://github.com/huggingface/candle)
+- candle-nn 0.11.1 (https://github.com/huggingface/candle)
 - chrono 0.4.45 (https://github.com/chronotope/chrono)
 - cookie-factory 0.3.3 (https://github.com/rust-bakery/cookie-factory)
 - dasp_frame 0.11.0 (https://github.com/rustaudio/dasp.git)
@@ -13497,7 +13500,7 @@ Used by:
 - thiserror-impl 2.0.21 (https://github.com/dtolnay/thiserror)
 - thiserror 1.0.69 (https://github.com/dtolnay/thiserror)
 - thiserror 2.0.21 (https://github.com/dtolnay/thiserror)
-- typed-path 0.12.4 (https://github.com/chipsenkbeil/typed-path)
+- typed-path 0.13.0 (https://github.com/chipsenkbeil/typed-path)
 - unic-langid-impl 0.9.6 (https://github.com/zbraniecki/unic-locale)
 - unic-langid 0.9.6 (https://github.com/zbraniecki/unic-locale)
 - unicode-ident 1.0.27 (https://github.com/dtolnay/unicode-ident)
@@ -13786,7 +13789,7 @@ SOFTWARE.
 -------------------------------------------------------------------------------
 License: MIT License (MIT)
 Used by:
-- zip 7.4.0 (https://github.com/zip-rs/zip2.git)
+- zip 9.9.0 (https://github.com/zip-rs/zip2)
 
 Full license text:
 

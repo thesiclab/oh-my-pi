@@ -96,8 +96,7 @@ impl MetalLlama {
 		};
 		let upload = |matrix: Q8Blocks| -> anyhow::Result<QTensor> {
 			// candle views the bytes as its `BlockQ8_0` (f16 scale first) and
-			// copies them into a device buffer. Borrowed on purpose: candle 0.9
-			// drops an owned `Cow` before that copy.
+			// copies them into a device buffer.
 			ensure!(matrix.bytes.as_ptr().align_offset(2) == 0, "misaligned Q8_0 buffer");
 			let storage = QStorage::from_data(Cow::Borrowed(&matrix.bytes), device, GgmlDType::Q8_0)?;
 			Ok(QTensor::new(storage, (matrix.rows, matrix.cols))?)
@@ -220,14 +219,11 @@ impl MetalLlama {
 					.reshape((n, hidden))?
 			} else {
 				// Up to 8 queries: one fused vector-attention call each, over
-				// the keys it may see (the vector kernel takes no mask). Each
-				// query gets its own buffer: candle 0.9 passes the kernel an
-				// element offset where Metal expects bytes.
+				// the keys it may see (the vector kernel takes no mask).
 				let mut rows = Vec::with_capacity(n);
 				for l in 0..n {
 					let visible = pos + l + 1;
 					let q = q.narrow(1, l, 1)?.reshape((1, heads, 1, head_dim))?;
-					let q = if l == 0 { q } else { q.affine(1.0, 0.0)? };
 					let keys = key_cache.narrow(2, 0, visible)?;
 					let values = value_cache.narrow(2, 0, visible)?;
 					rows.push(
