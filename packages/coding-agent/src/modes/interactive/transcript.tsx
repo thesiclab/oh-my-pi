@@ -361,6 +361,7 @@ export class TranscriptPresenter {
 		const sessionManager = this.#host.viewSession.sessionManager;
 		const model: AssistantMessageModel = {
 			message: signals.message,
+			workshop: this.#host.viewSession.settings.workshopProfile,
 			obfuscator: this.#obfuscator,
 			wireRefs: this.#wireRefs,
 			transient: signals.transient,

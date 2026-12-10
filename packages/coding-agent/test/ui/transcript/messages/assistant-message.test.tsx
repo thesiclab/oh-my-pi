@@ -7,6 +7,7 @@ import { driverImages } from "@oh-my-pi/pi-tui/term/backend";
 import { paintNode, staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
 import { stripEscapes } from "@oh-my-pi/pi-tui/text/ansi";
 import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
+import { legacyTextToRichText } from "../../../../src/atoms";
 import { SecretObfuscator } from "../../../../src/secrets/obfuscator";
 import { SILENT_ABORT_MARKER, USER_INTERRUPT_LABEL } from "../../../../src/session/messages";
 import type { TurnUsageSummary } from "../../../../src/modes/view-model/overlays/usage-row";
@@ -15,6 +16,7 @@ import type { ServedModelMismatch } from "../../../../src/session/transcript/ser
 import { Transcript } from "../../../../src/ui/shell/transcript";
 import { figureWorkSettled } from "../../../../src/ui/transcript/figures/svg";
 import { AssistantMessageBlock, type ToolResultMedia } from "../../../../src/ui/transcript/messages/assistant-message";
+import { UserMessage } from "../../../../src/ui/transcript/messages/user-message";
 import { nativeShell } from "../../../helpers/native-shell";
 import { KITTY } from "../figures/harness";
 import { screenSuite, single } from "./harness";
@@ -230,6 +232,77 @@ describe("assistant message tone", () => {
 		expect(stripEscapes(row(toned))).toBe(stripEscapes(row(plain)));
 		expect(row(toned)).toContain(accentOpen);
 		expect(row(plain)).not.toContain(accentOpen);
+	});
+});
+
+describe("workshop reply footer", () => {
+	const heading = "Still waiting on you";
+	const theme = loadThemeSync("longstep-night");
+	const env = staticEnvironment(theme);
+	const ink = theme.fg("mdHeading", "\0").split("\0")[0]!;
+	const render = (text: string, workshop = true, transient = false) =>
+		single(
+			<AssistantMessageBlock
+				model={{ message: assistant([{ type: "text", text }], 3), workshop, transient, finalized: !transient }}
+			/>,
+		);
+	const rows = (node: UiNode) => paintNode(env, node, 80).rows;
+
+	test("colors only the heading and copies the literal reply", () => {
+		const text = `Finished.\r\n\r\n${heading}\r\nNothing.`;
+		let copied: string | undefined;
+		const message = assistant([{ type: "text", text }], 3);
+		const reply = single(
+			<AssistantMessageBlock
+				model={{
+					message,
+					workshop: true,
+					onAction: (_act, value) => {
+						copied = value;
+					},
+				}}
+			/>,
+		);
+		const painted = rows(reply);
+		expect(painted.find(row => row.includes(heading))).toContain(ink);
+		expect(painted.find(row => row.includes("Nothing."))).not.toContain(ink);
+		reply.handlers.onAction?.("copy-answer", { type: "action", key: "", act: "copy-answer", mods: [] });
+		expect(copied).toBe(text);
+	});
+
+	test.each([
+		`A mention of ${heading} is not a footer.`,
+		`> ${heading}`,
+		`> An example:\n${heading}`,
+		`\`\`\`\`text\n\`\`\`\n${heading}\n\`\`\`\``,
+		`    ${heading}`,
+		`\`a multiline code span\n${heading}\nends here\``,
+	])("leaves prose mentions, quotes and code unchanged: %s", text => {
+		expect(rows(render(text))).toEqual(rows(render(text, false)));
+	});
+
+	test("the native heading span follows resolved links and skips an earlier code example", async () => {
+		const ui = await nativeShell();
+		await using _ = ui;
+		const text = `[notes](notes.md)\n\n\`\`\`\n${heading}\n\`\`\`\n\n${heading}\nReview the notes.`;
+		const message = assistant([{ type: "text", text }], 3);
+		const linkTargets = new Map([["notes.md", "file:///work/notes.md"]]);
+		ui.shell.transcript.append(() => <AssistantMessageBlock model={{ message, workshop: true, linkTargets }} />);
+		const md = ui.node("md", "t0").p;
+		const source = String(md.text);
+		expect(source).toContain("file:///work/notes.md");
+		const from = source.lastIndexOf(heading);
+		expect(md.marks).toEqual([{ from, to: from + heading.length, t: heading, s: "mdHeading" }]);
+	});
+
+	test("does not color prompts, non-workshop replies or unfinished streaming lines", () => {
+		const user = single(<UserMessage model={{ richText: legacyTextToRichText(heading) }} />);
+		for (const node of [user, render(heading, false), render(heading, true, true)]) {
+			const line = rows(node).find(row => row.includes(heading));
+			expect(line).toBeDefined();
+			expect(line).not.toContain(ink);
+		}
+		expect(rows(render(`${heading}\n`, true, true)).find(row => row.includes(heading))).toContain(ink);
 	});
 });
 
