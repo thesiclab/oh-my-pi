@@ -21,7 +21,7 @@ stagedSuite("composer/welcome", (corpusCase, env) => {
 	const rolls = typeof inputs.random === "number" ? { nagRoll: inputs.random, tipRoll: inputs.random } : inputs.random;
 	// Captured on macOS (modifier keycaps) under the unicode symbol preset, classic renderer.
 	const tip = welcomeTip({ ...rolls, preset: "unicode", tern: false });
-	const model = new WelcomeModel(inputs.version);
+	const model = new WelcomeModel(inputs.version, { now: new Date(CORPUS_NOW), captionRoll: 0 });
 	const steps = new Map<string, () => void>([
 		["prerelease version", () => model.version.set("14.2.0-beta.1")],
 		["t=0", () => model.playIntro(CORPUS_NOW)],
@@ -35,6 +35,7 @@ stagedSuite("composer/welcome", (corpusCase, env) => {
 			tip: () => tip,
 			keys: () => ({ preset: "unicode", platform: "darwin" }),
 			introStart: model.introStart,
+			sighting: () => model.sighting,
 		}),
 		step(label) {
 			const frame = /^t=(\d+)$/.exec(label);

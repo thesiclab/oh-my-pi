@@ -131,9 +131,9 @@ test.skipIf(process.platform === "win32").each([
 			return -1;
 		};
 		try {
-			await until(() => lineOf("The SiC Lab") >= 0 && lineOf("❯") >= 0);
+			await until(() => lineOf("TRAILCAM") >= 0 && lineOf("❯") >= 0);
 			const idle = lineOf("❯");
-			if (custom) expect(vt.line(lineOf("The SiC Lab"))).toContain("Bootprint");
+			if (custom) expect(vt.line(lineOf("TRAILCAM"))).toContain("Bootprint");
 			expect(vt.isMainScreen).toBe(false);
 			expect(lineOf("Tool details")).toBe(-1);
 			expect(vt.cell(columns - 2, Math.floor(rows / 2))?.bg).toBeNull();
