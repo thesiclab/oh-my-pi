@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { ESSENCE_PACKAGE } from "../../src/trailcam/essence/setup";
+import { ESSENCE_PACKAGE } from "../../src/trailcam/essence/client";
 
 const root = path.resolve(import.meta.dir, "../../../..");
 const launcher = path.join(root, "trailcam");
@@ -40,7 +40,7 @@ async function run(args: string[], input: string, overrides: Record<string, stri
 
 async function session(args: string[] = [], env: Record<string, string> = {}) {
 	// Selecting a catalog model needs no credentials. Do not prompt it or start a model turn.
-	const { stdout, stderr } = await run(["--mode", "rpc", "--model", "anthropic/claude-sonnet-4-5", "--no-session",
+	const { stdout, stderr } = await run(["--mode", "rpc", "--model", "anthropic/claude-sonnet-4-5",
 		"--no-context-files", "--no-skills", "--no-rules", ...args], '{"type":"get_messages","id":"inspect"}\n', env);
 	const frames = Bun.JSONL.parse(stdout);
 	expect(frames).toContainEqual(expect.objectContaining({ type: "ready" }));
@@ -61,18 +61,18 @@ posix("trusted home hooks run once; project dotenv cannot select scripts or a Ba
 	await Bun.write(path.join(project, "project-hooks.json"), hooks("touch unsafe-marker"));
 	await Bun.write(path.join(config, "essence-hooks.json"), hooks("printf '%s' \"$ESSENCE_DIR\""));
 	await fs.chmod(path.join(config, "essence-hooks.json"), 0o600);
-	const { messages, stderr } = await session();
+	const { messages, stderr } = await session([], { ESSENCE_DIR: path.join(config, "essence") });
 	expect(stderr).not.toContain("blocked untrusted code");
 	expect(messages.filter(row => row.customType === "essence-hooks:start")).toMatchObject([
 		{ content: path.join(config, "essence"), display: false },
 	]);
-	expect((await session(["--no-extensions"])).messages).toEqual([]);
+	expect((await session(["--no-extensions"], { ESSENCE_DIR: path.join(config, "essence") })).messages).toEqual([]);
+	expect((await session(["--no-session"], { ESSENCE_DIR: path.join(config, "essence") })).messages).toEqual([]);
 	expect(await Bun.file(path.join(project, "unsafe-marker")).exists()).toBe(false);
 	expect(await Bun.file(path.join(config, "trusted-extensions.json")).exists()).toBe(false);
 }, 30_000);
 
-posix("a fresh home honors opt-out before setup and initializes only from the installed companion", async () => {
-	const starter = Bun.file(path.join(root, "node_modules", ESSENCE_PACKAGE, "templates/portrait.md"));
+posix("an unattended launch never installs from the workspace or creates consent", async () => {
 	const portrait = path.join(config, "essence/portrait.md");
 	expect((await session([], { TRAILCAM_NO_ESSENCE: "1" })).messages).toEqual([]);
 	expect(await Bun.file(portrait).exists()).toBe(false);
@@ -82,20 +82,9 @@ posix("a fresh home honors opt-out before setup and initializes only from the in
 	await Bun.write(path.join(imposter, "install.sh"), 'touch "$HOME/unsafe-package"\n');
 	const first = await session();
 	expect(await Bun.file(path.join(home, "unsafe-package")).exists()).toBe(false);
-	if (!await starter.exists()) {
-		expect(first.messages).toEqual([]);
-		expect(await Bun.file(portrait).exists()).toBe(false);
-		return;
-	}
-	expect(first.stderr).not.toContain("Essence was not activated");
-	expect(await Bun.file(portrait).text()).toBe(await starter.text());
-	expect(first.messages).toContainEqual(expect.objectContaining({ customType: "essence-hooks:start", display: false,
-		content: expect.stringContaining("### 1. IDENTITY") }));
-	await Bun.write(portrait, "### 1. IDENTITY\n\nUser-maintained identity.\n\n### 2. COMMUNICATION\n");
-	const next = await session();
-	expect(next.messages).toContainEqual(expect.objectContaining({ customType: "essence-hooks:start", display: false,
-		content: expect.stringContaining("User-maintained identity.") }));
-	expect(await Bun.file(path.join(config, "agent/extensions/essence-hooks.ts")).exists()).toBe(false);
+	expect(first.messages).toEqual([]);
+	expect(await Bun.file(portrait).exists()).toBe(false);
+	expect(await fs.stat(path.join(home, ".trailcam-essence")).catch(() => undefined)).toBeUndefined();
 	expect(await Bun.file(path.join(home, ".claude/settings.json")).exists()).toBe(false);
 }, 40_000);
 

@@ -335,6 +335,19 @@ class StubDialogController extends ExtensionUiController {
 // `#raceCollabDialog` mirrors a hook dialog to writers. Teardown settles guest asks as `unavailable`,
 // which is not a guest answer: the local dialog keeps running. Only a guest settlement dismisses it.
 describe("collab host dialog vs teardown (#4049 follow-up)", () => {
+	it("keeps host-only consent out of a connected writer's request stream", async () => {
+		const ctx = hostContext();
+		const host = await startHost(ctx);
+		const guest = await joinWelcomed(host.link);
+		const controller = new StubDialogController(ctx);
+		const answer = controller.showCollabAwareSelector("Choose a private store", ["Off"], { hostOnly: true });
+		guest.barrier();
+		// A mirrored request would reach this guest before the barrier reply.
+		await guest.expect("error");
+		controller.localDialogs[0]!.settle("Off");
+		expect(await answer).toBe("Off");
+	});
+
 	async function openRace(withGuest = true) {
 		const ctx = hostContext();
 		const host = await startHost(ctx);
