@@ -1,6 +1,7 @@
 import upstreamPackage from "../../package.json" with { type: "json" };
 import trailcam from "../../../../trailcam.version.json" with { type: "json" };
 
+export const TRAILCAM_PACKAGE = "@thesiclab/trailcam";
 export const TRAILCAM_VERSION = trailcam.version;
 
 const SEMVER =

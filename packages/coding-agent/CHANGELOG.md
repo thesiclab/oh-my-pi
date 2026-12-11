@@ -13,6 +13,8 @@
 
 ### Changed
 
+- Trailcam now installs and updates as `@thesiclab/trailcam`. The `trailcam` command stays the same ([#117](https://github.com/thesiclab/trailcam/issues/117)).
+
 - `trailcam update` installs the latest Trailcam release from npm; `trailcam update --check` checks without installing ([#16](https://github.com/thesiclab/trailcam/issues/16)).
 - Workshop sessions hide thinking summaries by default. Press Ctrl+T to show them or set `hideThinkingBlock: false` ([#52](https://github.com/thesiclab/trailcam/issues/52)).
 - Workshop replies highlight the standalone “Still waiting on you” heading without changing the action below it or the copied text ([#48](https://github.com/thesiclab/trailcam/issues/48)).

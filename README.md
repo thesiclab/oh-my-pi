@@ -37,8 +37,10 @@ See the [fork documentation](docs/trailcam/) for Trailcam-specific behavior and 
 
 ## Release channels
 
-- **`latest`** (`npm install --global trailcam`): releases a maintainer cuts and publishes by hand.
-- **`nightly`** (`npm install --global trailcam@nightly`): built automatically each night from `main` when it changed and CI passed.
+- **`latest`** (`npm install --global @thesiclab/trailcam`): releases a maintainer cuts and publishes by hand.
+- **`nightly`** (`npm install --global @thesiclab/trailcam@nightly`): built automatically each night from `main` when it changed and CI passed.
+
+Already on the unscoped `trailcam` package? Switch once the scoped package has a `latest` release. This only removes the old package if that check succeeds: `npm view @thesiclab/trailcam@latest version --registry=https://registry.npmjs.org && npm uninstall -g trailcam && npm i -g @thesiclab/trailcam` (Bun: run the same `npm view` check first, then `bun remove -g trailcam && bun add -g @thesiclab/trailcam`). Your command, settings and sessions stay the same.
 
 > [!WARNING]
 > Nightly builds merge new [Oh My Pi](https://github.com/can1357/oh-my-pi) releases automatically. No person reviews that upstream code before it ships. The only gates are an automated provenance check on the sync and CI's build and smoke test, which prove it builds and starts, not that it is safe or correct. Use `latest` unless you want upstream changes the day they land.
