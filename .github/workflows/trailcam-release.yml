@@ -93,4 +93,4 @@ jobs:
           if "package/package.json" not in seen:
               sys.exit("Missing package manifest")
           PY
-          npm publish "$tarball" --ignore-scripts --provenance --registry=https://registry.npmjs.org --access public --tag "$channel"
+          npm publish "$tarball" --ignore-scripts --provenance --registry=https://registry.npmjs.org --@thesiclab:registry=https://registry.npmjs.org --access public --tag "$channel"

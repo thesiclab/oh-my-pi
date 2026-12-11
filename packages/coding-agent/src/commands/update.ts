@@ -41,7 +41,16 @@ export default class Update extends Command {
 
 			const npm = $which("npm");
 			if (!npm) throw new Error("npm not found in PATH; install npm to update Trailcam.");
-			const args = [npm, "install", "--global", `${TRAILCAM_PACKAGE}@latest`, "--registry", TRAILCAM_REGISTRY];
+			// npm prefers a configured `@scope:registry` over `--registry`, so pin both to the registry `--check` reads.
+			const scope = TRAILCAM_PACKAGE.slice(0, TRAILCAM_PACKAGE.indexOf("/"));
+			const args = [
+				npm,
+				"install",
+				"--global",
+				`${TRAILCAM_PACKAGE}@latest`,
+				`--registry=${TRAILCAM_REGISTRY}`,
+				`--${scope}:registry=${TRAILCAM_REGISTRY}`,
+			];
 			if (flags.force) args.push("--force");
 			const child = Bun.spawn(args, { stdin: "inherit", stdout: "inherit", stderr: "inherit" });
 			process.exitCode = await child.exited;

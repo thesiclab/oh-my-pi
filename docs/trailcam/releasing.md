@@ -4,14 +4,22 @@ Only publishing a GitHub release starts the npm publish. Merges, upstream sync, 
 
 ## One-time publishing setup (Dan)
 
-1. After the rename merges, use a clean checkout of `thesiclab/trailcam` on your trusted machine. Use an npm CLI with `npm stage` support. Run `npm login` as `thesiclab-admin`, with write access to `@thesiclab`, and confirm `npm whoami`. From the repo root, build a real prerelease and stage it on a separate tag. [Staging creates the package record](https://docs.npmjs.com/cli/v11/commands/npm-stage) without publishing to `latest`.
+1. After the rename merges, build a real prerelease on a clean Linux x86-64 machine that holds no npm credentials (no `npm login`, no `.npmrc` token). The build helper installs the official Linux x86-64 Bun release, so it does not run on macOS or ARM. From the repo root of a clean checkout of `thesiclab/trailcam`:
 
    ```sh
    bun install --frozen-lockfile --linker=hoisted
    base=$(node -p "require('./trailcam.version.json').version")
    version="$base-nightly.$(date -u +%Y%m%d)"
    TRAILCAM_FETCH_LICENSES=1 TRAILCAM_PACK_VERSION="$version" bash scripts/trailcam/build-check.sh bun scripts/trailcam/pack.ts
-   npm stage publish "./dist/trailcam-$version.tgz" --tag bootstrap --access public
+   ```
+
+   Copy only `dist/trailcam-$version.tgz` to your trusted publishing machine. Use an npm CLI with `npm stage` support. Log in as `thesiclab-admin`, with write access to `@thesiclab`, confirm `npm whoami`, and stage the tarball on a separate tag. [Staging creates the package record](https://docs.npmjs.com/cli/v11/commands/npm-stage) without publishing to `latest`. Log out afterwards so the session token is revoked.
+
+   ```sh
+   npm login --registry=https://registry.npmjs.org
+   npm whoami --registry=https://registry.npmjs.org
+   npm stage publish ./trailcam-*-nightly.*.tgz --access public --tag bootstrap --registry=https://registry.npmjs.org --@thesiclab:registry=https://registry.npmjs.org
+   npm logout --registry=https://registry.npmjs.org
    ```
 
    Leave this version staged. Do not approve it or reuse its version for a nightly release.
