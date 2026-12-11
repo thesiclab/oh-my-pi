@@ -49,7 +49,7 @@ test.skipIf(process.platform !== "linux")(
 				hostname: "127.0.0.1",
 				port: 0,
 				tls: { key: Bun.file(key), cert: Bun.file(cert) },
-				async fetch(req) {
+				async fetch(req): Promise<Response> {
 					const route = new URL(req.url).pathname;
 					const index = traffic.push({
 						path: route,
