@@ -1920,8 +1920,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.#applyAutoGraphSetting();
 
 		const composer = this.composer;
-		// Enter waits for init: a submission before the pipeline exists would clear the draft into nowhere.
-		if (!this.isInitialized) composer.setDisableSubmit(true);
+		if (!this.isInitialized) composer.holdStartupSubmissions();
 		this.#wordCompletion.setMethod(cfgSpellingAutocomplete.get(this.settings));
 		composer.setWordCompletion(this.#wordCompletion);
 		this.#syncEditorMaxHeight();
@@ -2687,8 +2686,19 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.#syncHeaderExtras();
 		this.#refreshSlashCommandIcons();
 
-		// Everything is wired: lift the bootstrap submit gate set in the constructor.
-		this.composer.setDisableSubmit(false);
+		// A startup dialog still owns input: don't run an early slash command over it.
+		if (this.shell.focused() === this.composer.field) this.composer.releaseStartupSubmissions();
+		else {
+			const stop = createRoot(dispose => {
+				effect(() => {
+					if (this.shell.focused() !== this.composer.field) return;
+					dispose();
+					untrack(() => this.composer.releaseStartupSubmissions());
+				});
+				return dispose;
+			});
+			this.#eventBusUnsubscribers.push(stop);
+		}
 		this.#idleMaintenanceActivity.ready = true;
 		if (!options.suppressWelcomeIntro) this.playWelcomeIntro();
 		this.syncIdleMaintenanceView();

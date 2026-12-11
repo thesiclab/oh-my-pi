@@ -1663,7 +1663,8 @@ export class InputController {
 				hooksDone.resolve();
 			}
 			const submittedMode = parseSlashCommand(text)?.name;
-			const draftDetached = submittedMode !== undefined && DETACHED_DRAFT_COMMANDS.has(submittedMode);
+			const draftDetached = submittedMode !== undefined &&
+				(DETACHED_DRAFT_COMMANDS.has(submittedMode) || this.ctx.composer.text() !== draftText);
 
 			if (!text && !hasInputImages && !richText?.length) return;
 
@@ -1843,7 +1844,8 @@ export class InputController {
 			// submission path creates an optimistic user message; otherwise a
 			// consumed command remains rendered like a prompt sent to the model.
 			if (this.#isLocalExtensionCommand(text)) {
-				this.#clearDraft(text, richText);
+				// Enter already detached the command and attachments. Don't clear the next draft.
+				if (!shouldSkipHistory(text)) this.ctx.composer.addToHistory(text, richText);
 				try {
 					await this.ctx.session.prompt(text, { images: inputImages, richText });
 				} catch (error) {

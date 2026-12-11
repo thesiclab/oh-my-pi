@@ -6,9 +6,15 @@ import { useModeHarness } from "./helpers/tcodingagen19";
 describe("InteractiveMode composer startup submit gate", () => {
 	const h = useModeHarness();
 
-	it("keeps Enter from sending (or clearing) a draft typed before init finishes", () => {
-		h.mode.composer.setText("draft prompt");
+	it("keeps later typing separate from an early submission", () => {
+		const sent: string[] = [];
+		h.mode.composer.onSubmit = text => { sent.push(text); };
+		h.mode.composer.setText("first");
 		h.mode.composer.submit();
-		expect(h.mode.composer.text()).toBe("draft prompt");
+		h.mode.composer.setText("second");
+		expect(sent).toEqual([]);
+		h.mode.composer.releaseStartupSubmissions();
+		expect(sent).toEqual(["first"]);
+		expect(h.mode.composer.text()).toBe("second");
 	});
 });

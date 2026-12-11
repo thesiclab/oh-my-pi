@@ -351,11 +351,10 @@ describe("startup prepaint frame", () => {
 
 	const screen = (): string => term.screen().join("\n");
 
-	it("holds Enter until adoption and keeps the live draft and terminal while applying final preferences", async () => {
+	it("keeps the live draft and terminal while applying final preferences", async () => {
 		const lease = await prepaint();
 		const startupHost = lease.frame.shell.host;
 		term.type("alpha");
-		term.press("enter");
 		await term.waitFor(() => lease.frame.composer.text() === "alpha");
 		await term.settle();
 		expect(lease.frame.composer.text()).toBe("alpha");
@@ -401,9 +400,15 @@ describe("startup prepaint frame", () => {
 		expect(mode.composer.text()).toBe("");
 	});
 
-	it("keeps submit gated during initialization, then dispatches with steer", async () => {
+	it.each([
+		{ restored: "", text: "alpha", command: false },
+		{ restored: "", text: "/hotkeys", command: true },
+		{ restored: "unsent restored draft", text: "alpha", command: false },
+		{ restored: "unsent restored draft", text: "/hotkeys", command: true },
+	])("dispatches first-paint $text once, excluding the restored '$restored'", async ({ restored, text, command }) => {
 		const lease = await prepaint();
 		const { mode, session } = await adopt(lease);
+		if (restored) vi.spyOn(session.sessionManager, "consumeDraft").mockResolvedValue(restored);
 		const enteredInit = Promise.withResolvers<void>();
 		const releaseInit = Promise.withResolvers<void>();
 		vi.spyOn(mode, "refreshSlashCommandState").mockImplementation(async () => {
@@ -411,25 +416,30 @@ describe("startup prepaint frame", () => {
 			await releaseInit.promise;
 		});
 		const prompt = vi.spyOn(session, "prompt").mockResolvedValue(true);
+		const local = vi.spyOn(mode, "handleHotkeysCommand").mockImplementation(() => {});
 
 		try {
 			const initializing = mode.init({ suppressWelcomeIntro: true });
 			await enteredInit.promise;
-			term.type("alpha");
+			term.type(text);
 			term.press("enter");
-			await term.waitFor(() => mode.composer.text() === "alpha");
+			term.type("tail");
+			await term.waitFor(() => mode.composer.text() === "tail");
 			await term.settle();
 			expect(prompt).not.toHaveBeenCalled();
+			expect(local).not.toHaveBeenCalled();
 
 			releaseInit.resolve();
 			await initializing;
-			// Init wired the submit pipeline and lifted the gate: an Enter before
-			// the input loop's first getUserInput dispatches directly with steer
-			// instead of being silently dropped.
-			term.press("enter");
-			await term.waitFor(() => prompt.mock.calls.length > 0);
-			expect(prompt).toHaveBeenCalledWith("alpha", expect.objectContaining({ streamingBehavior: "steer" }));
-			expect(mode.composer.text()).toBe("");
+			await term.waitFor(() => (command ? local : prompt).mock.calls.length > 0);
+			if (command) {
+				expect(local).toHaveBeenCalledTimes(1);
+				expect(prompt).not.toHaveBeenCalled();
+			} else {
+				expect(prompt).toHaveBeenCalledTimes(1);
+				expect(prompt).toHaveBeenCalledWith(text, expect.objectContaining({ streamingBehavior: "steer" }));
+			}
+			expect(mode.composer.text()).toBe(`${restored}tail`);
 		} finally {
 			releaseInit.resolve();
 		}

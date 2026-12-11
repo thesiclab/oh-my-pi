@@ -517,6 +517,7 @@ export class Composer {
 	readonly #border = signal<string | undefined>(undefined);
 	readonly #borderFaint = signal(false);
 	readonly #disableSubmit: Signal<boolean>;
+	#startupSubmissions?: DraftState[];
 	readonly #caret: Signal<"drawn" | "terminal">;
 	readonly #slots = signal<ComposerSlots>({});
 	readonly #imeSafeCursor: Signal<boolean>;
@@ -2471,10 +2472,17 @@ export class Composer {
 
 	/** Send the draft: atoms expanded, the submit transform applied, then the draft cleared into history. */
 	submit(): void {
-		if (this.#disableSubmit()) return;
+		if (this.#disableSubmit() && !this.#startupSubmissions) return;
 		// Sent with its attachments: one still loading holds the submission until it is in.
 		if (this.afterAttachments(() => this.submit())) return;
 		const raw = this.#text();
+		if (this.#startupSubmissions) {
+			if (raw.trim() || this.pendingImages.length) {
+				this.#startupSubmissions.push(this.#draftState());
+				this.#resetDraft();
+			}
+			return;
+		}
 		if (raw.trim() === "" && !this.onSubmit) return;
 		this.#atomizeTyped(true);
 		const originalRichText = this.richText();
@@ -2578,6 +2586,26 @@ export class Composer {
 	/** `tui.imeSafeCursor`: move the box bottom border to its own row at the end of input. */
 	setImeSafeCursor(enabled: boolean): void {
 		this.#imeSafeCursor.set(enabled);
+	}
+
+	/** Separate each early Enter from later typing and from a restored, as-yet-unseen draft. */
+	holdStartupSubmissions(): void {
+		this.#startupSubmissions ??= [];
+		this.setDisableSubmit(true);
+	}
+
+	releaseStartupSubmissions(): void {
+		const queued = this.#startupSubmissions;
+		this.#startupSubmissions = undefined;
+		this.setDisableSubmit(false);
+		if (!queued?.length) return;
+		const tail = this.#draftState();
+		const cursor = this.#cursor();
+		for (const draft of queued) {
+			this.#restoreState(draft, draft.document.text.length);
+			this.submit();
+		}
+		this.#restoreState(tail, cursor);
 	}
 
 	setDisableSubmit(disabled: boolean): void {
