@@ -12,7 +12,7 @@ Packing checks the [dependency inventory and release holds](license-scan.md) bef
 
 The published manifest declares `@thesiclab/essence` as a pinned optional dependency. Publish that version of the separate package before releasing Trailcam. Its AGPL code is not copied into the Trailcam archive. First-run setup is offline; export `TRAILCAM_NO_ESSENCE=1` to leave it off.
 
-The `extensions/item17/` directory contains the optional operator extension. Trailcam does not load it automatically. The [native Item 17 installer](item17.md) is a separate, explicit Linux/systemd operation. Neither first launch nor a normal npm install downloads the framework or enables system services.
+The `extensions/item17/` directory contains the optional operator extension. Trailcam does not load it automatically. The [native Item 17 installer](https://github.com/thesiclab/trailcam/blob/main/docs/trailcam/item17.md) is a separate, explicit Linux/systemd operation. Neither first launch nor a normal npm install downloads the framework or enables system services.
 
 Offline options:
 

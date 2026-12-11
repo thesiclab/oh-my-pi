@@ -60,8 +60,9 @@ class NativeLauncher(unittest.TestCase):
         with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as target:
             cache = Path(home) / '.cache'
             cache.symlink_to(target, target_is_directory=True)
-            with self.assertRaisesRegex(ValueError, 'unsafe cache directory'):
-                launcher.cache_dir(home, '.cache', 'trailcam')
+            with self.assertRaises(OSError):
+                with launcher.cache_dir(home, '.cache', 'trailcam'):
+                    self.fail('symlink accepted')
             self.assertFalse(any(Path(target).iterdir()))
             fifo = Path(home) / 'source.tar'
             os.mkfifo(fifo)
@@ -82,17 +83,45 @@ class NativeLauncher(unittest.TestCase):
         temp_dir = tempfile.TemporaryDirectory
         with temp_dir() as testroot, contextlib.ExitStack() as overrides:
             overrides.enter_context(patch.object(os, 'geteuid', return_value=0))
+            overrides.enter_context(patch.dict(os.environ, SUDO_UID='1001'))
+            overrides.enter_context(patch.object(launcher.pwd, 'getpwuid', return_value=types.SimpleNamespace(pw_name='operator')))
             overrides.enter_context(patch.object(launcher.pwd, 'getpwnam', return_value=types.SimpleNamespace(pw_uid=1001)))
             overrides.enter_context(patch.object(os, 'chdir'))
             overrides.enter_context(patch.object(os, 'umask'))
             overrides.enter_context(patch.object(tempfile, 'TemporaryDirectory', side_effect=lambda **kw: temp_dir(dir=testroot)))
             overrides.enter_context(patch.object(launcher.sys, 'stdin', types.SimpleNamespace(buffer=io.BytesIO(len(data).to_bytes(8, 'big') + data))))
-            overrides.enter_context(patch.object(launcher.sys, 'argv', ['', 'install', 'operator']))
+            overrides.enter_context(patch.object(launcher.sys, 'argv', ['', 'install', '1001']))
             spawn = overrides.enter_context(patch.object(launcher.subprocess, 'run'))
             with self.assertRaisesRegex(SystemExit, 'digest mismatch'):
                 exec(launcher.STAGE, {'fw': digest, 'agw': digest})
             spawn.assert_not_called()
             self.assertFalse(any(Path(testroot).iterdir()))
+
+    def test_uninstall_needs_no_artifacts_or_network(self):
+        with contextlib.ExitStack() as mocks:
+            mocks.enter_context(patch.object(launcher, 'RELEASE', {'revision':'local', 'sha256':'digest'}, create=True))
+            mocks.enter_context(patch.object(os, 'geteuid', return_value=1001))
+            mocks.enter_context(patch('builtins.open', unittest.mock.mock_open()))
+            mocks.enter_context(patch.object(os, 'isatty', return_value=True))
+            cache = mocks.enter_context(patch.object(launcher, 'cache_dir'))
+            fetch = mocks.enter_context(patch.object(launcher, 'prepare'))
+            elevated = mocks.enter_context(patch.object(launcher, 'elevate', return_value=0))
+            self.assertEqual(launcher.launch('uninstall'), 0)
+            cache.assert_not_called()
+            fetch.assert_not_called()
+            elevated.assert_called_once_with('uninstall', 'local', 'digest', [])
+
+    def test_uid_change_stops_before_staging(self):
+        with contextlib.ExitStack() as mocks:
+            mocks.enter_context(patch.dict(os.environ, SUDO_UID='1001'))
+            mocks.enter_context(patch.object(os, 'geteuid', return_value=0))
+            mocks.enter_context(patch.object(os, 'umask'))
+            mocks.enter_context(patch.object(os, 'chdir'))
+            mocks.enter_context(patch.object(launcher.sys, 'argv', ['', 'install', '1002']))
+            stage = mocks.enter_context(patch.object(tempfile, 'TemporaryDirectory'))
+            with self.assertRaisesRegex(SystemExit, 'invalid native install identity'):
+                exec(launcher.STAGE, {})
+            stage.assert_not_called()
 
     def test_unsupported_host_stops_before_cache_or_elevation(self):
         with patch.object(launcher.platform, 'machine', return_value='aarch64'), patch.object(launcher, 'prepare') as prepare:

@@ -1,6 +1,6 @@
 # Item 17 for Trailcam
 
-The [optional native installer](../../docs/trailcam/item17.md) sets up an empty Item 17 pipe on a supported host. It does not enroll hardware, configure a site authority or load this extension. If your site already runs Item 17, choose a harness below; do not install a second pipe.
+The [optional native installer](https://github.com/thesiclab/trailcam/blob/main/docs/trailcam/item17.md) sets up an empty Item 17 pipe on a supported host. It does not enroll hardware, configure a site authority or load this extension. If your site already runs Item 17, choose a harness below; do not install a second pipe.
 
 - **Trailcam:** follow the steps below. The interactive session displays requests; the framework still verifies every approval.
 - **Claude Code:** do not load this extension. Use the site's managed Claude `PreToolUse` hooks and configure the site's `mabus-mcp` stdio servers in Claude's `mcpServers`. The extension's `mcp.json` shows the entry shape.

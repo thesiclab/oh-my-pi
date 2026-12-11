@@ -1,5 +1,7 @@
 """User-side launcher, embedded in the Trailcam CLI; never execute Trailcam as root."""
+from contextlib import contextmanager, ExitStack
 import hashlib
+import http.client
 import os
 from pathlib import Path
 import platform
@@ -47,16 +49,25 @@ def copy_and_hash(reader, target, limit):
     return digest.hexdigest()
 
 
+@contextmanager
 def cache_dir(home, *parts):
-    path = Path(home)
-    for component in ('', *parts):
-        if component:
-            path /= component
-            path.mkdir(mode=0o700, exist_ok=True)
-        st = path.lstat()
-        if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o022:
-            raise ValueError(f'unsafe cache directory: {path}')
-    return path
+    # Keep each directory pinned during descent. A concurrent rename cannot redirect a write.
+    flags = os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW
+    with ExitStack() as stack:
+        fd = os.open(home, flags)
+        stack.callback(os.close, fd)
+        for part in (*parts, None):
+            st = os.fstat(fd)
+            if st.st_uid != os.getuid() or st.st_mode & 0o022:
+                raise ValueError('unsafe cache directory')
+            if part is not None:
+                try:
+                    os.mkdir(part, 0o700, dir_fd=fd)
+                except FileExistsError:
+                    pass
+                fd = os.open(part, flags, dir_fd=fd)
+                stack.callback(os.close, fd)
+        yield Path(f'/proc/self/fd/{fd}')
 
 
 def open_artifact(path):
@@ -67,13 +78,16 @@ def open_artifact(path):
     return os.fdopen(fd, 'rb')
 
 
-def prepare(cache, item, opener=urllib.request.urlopen):
+def prepare(cache, item, opener=None):
     name, url, expected, limit = item
     path = cache / name
     if os.path.lexists(path):
         with open_artifact(path) as src:
             if copy_and_hash(src, None, limit) == expected:
                 return path
+    if opener is None:
+        # Only public release assets are fetched; do not load proxy credentials from the environment.
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
     print(f'Preparing {name} from {url}', flush=True)
     with tempfile.NamedTemporaryFile(dir=cache, delete=False) as tmp:
         try:
@@ -90,16 +104,33 @@ def prepare(cache, item, opener=urllib.request.urlopen):
 # The elevated interpreter sees only fixed code, pins and a byte stream: it never opens
 # a path in the invoking user's home. Preserve neither a writable cwd nor Python/tool env.
 STAGE = '''
-import hashlib, os, pwd, subprocess, sys, tempfile
+import hashlib, os, pwd, stat, subprocess, sys, tempfile
 from pathlib import Path
 os.umask(0o077)
 os.chdir('/')
-mode, operator = sys.argv[1:]
-if mode not in ('install', 'uninstall') or os.geteuid() != 0 or pwd.getpwnam(operator).pw_uid == 0:
-    sys.exit('invalid native install invocation')
+mode, expected_uid = sys.argv[1:]
+uid = int(os.environ.get('SUDO_UID', '0'))
+if mode not in ('install', 'uninstall') or os.geteuid() != 0 or not uid or uid != int(expected_uid):
+    sys.exit('invalid native install identity')
+operator = pwd.getpwuid(uid).pw_name
+if pwd.getpwnam(operator).pw_uid != uid:
+    sys.exit('operator identity changed')
+env = {'PATH':'/usr/sbin:/usr/bin:/sbin:/bin', 'HOME':'/root', 'LC_ALL':'C'}
+def framework(base, args):
+    with open('/dev/tty', 'r+b', buffering=0) as tty:
+        return subprocess.run([str(base / 'tools/item17-native'), mode, '--operator', operator, *args],
+                              cwd=base, stdin=tty, stdout=tty, stderr=tty, env=env, umask=0o022).returncode
+if mode == 'uninstall':
+    base = Path('/usr/local/lib/trailcam-fw')
+    entry = base / 'tools/item17-native'
+    for path in (*reversed(entry.parents), entry):
+        st = path.lstat()
+        if st.st_uid != 0 or st.st_mode & 0o022 or not (stat.S_ISREG(st.st_mode) if path == entry else stat.S_ISDIR(st.st_mode)):
+            sys.exit('untrusted installed native entry; use the recorded root undo instead')
+    sys.exit(framework(base, []))
 with tempfile.TemporaryDirectory(prefix='trailcam-item17-', dir='/var/lib') as temp:
     base = Path(temp)
-    for name, digest, limit in [('source.tar', fw, 32 << 20)] + ([('gateway', agw, 128 << 20)] if mode == 'install' else []):
+    for name, digest, limit in [('source.tar', fw, 32 << 20), ('gateway', agw, 128 << 20)]:
         size = int.from_bytes(sys.stdin.buffer.read(8), 'big')
         if not 0 < size <= limit:
             sys.exit('invalid artifact size')
@@ -112,14 +143,9 @@ with tempfile.TemporaryDirectory(prefix='trailcam-item17-', dir='/var/lib') as t
         if h.hexdigest() != digest:
             sys.exit('staged release digest mismatch; nothing installed')
     if sys.stdin.buffer.read(1): sys.exit('unexpected trailing data')
-    subprocess.run(['/usr/bin/tar', '--no-same-owner', '--no-same-permissions', '-xf', str(base / 'source.tar'), '-C', temp], check=True, umask=0o022)
-    args = [str(base / 'framework/tools/item17-native'), mode, '--operator', operator]
-    if mode == 'install':
-        (base / 'gateway').chmod(0o700)
-        args += ['--gateway', str(base / 'gateway')]
-    with open('/dev/tty', 'rb') as tty:
-        result = subprocess.run(args, cwd=base / 'framework', stdin=tty, umask=0o022)
-    sys.exit(result.returncode)
+    subprocess.run(['/usr/bin/tar', '--no-same-owner', '--no-same-permissions', '-xf', str(base / 'source.tar'), '-C', temp], check=True, env=env, umask=0o022)
+    (base / 'gateway').chmod(0o700)
+    sys.exit(framework(base / 'framework', ['--gateway', str(base / 'gateway')]))
 '''
 
 
@@ -133,26 +159,32 @@ def launch(mode):
     user = pwd.getpwuid(os.getuid())
     # RELEASE is embedded from Trailcam's package, never read from argv or cwd.
     revision, digest = RELEASE['revision'], RELEASE['sha256']
-    cache = cache_dir(user.pw_dir, '.cache', 'trailcam', 'item17')
     source = ('item17-native.tar', f'https://github.com/thesiclab/item17/releases/download/native-{revision}/item17-native.tar', digest, 32 << 20)
     if mode != 'prepare':
         with open('/dev/tty', 'rb', buffering=0) as tty:
             if not os.isatty(tty.fileno()):
                 raise ValueError('a controlling terminal is required')
-    paths = [prepare(cache_dir(cache, revision), source)]
-    if mode != 'uninstall':
-        paths.append(prepare(cache_dir(cache, 'agentgateway-v1.7.0'), GATEWAY))
-    if mode == 'prepare':
-        print('Verified Item 17. No system changes. To install: trailcam item17 install')
-        return 0
-    print(f'Item 17 {mode} (release {revision}, SHA-256 {digest}).', flush=True)
+    with ExitStack() as opened:
+        paths = []
+        if mode != 'uninstall':
+            for key, item in ((revision, source), ('agentgateway-v1.7.0', GATEWAY)):
+                cache = opened.enter_context(cache_dir(user.pw_dir, '.cache', 'trailcam', 'item17', key))
+                paths.append(prepare(cache, item))
+        if mode == 'prepare':
+            print('Verified Item 17. No system changes. To install: trailcam item17 install')
+            return 0
+        return elevate(mode, revision, digest, paths)
+
+
+def elevate(mode, revision, digest, paths):
+    print(f'Item 17 install (release {revision}, SHA-256 {digest}).' if mode == 'install' else
+          'Item 17 uninstall (using the installed, root-owned tool).', flush=True)
     print('Install adds dedicated service users, mint, gate, isolated agentgateway and the status reader. '
           'No upstreams or keys are enrolled.' if mode == 'install' else
           'Uninstall reverses this native installation only; remove its classes and seals first.', flush=True)
     print('The reviewed root installer will show paths and units, ask y/N, save undo, then run TEST.', flush=True)
     program = f'fw, agw = {digest!r}, {GATEWAY[2]!r}\n' + STAGE
-    cmd = ['/usr/bin/sudo', '--', '/usr/bin/env', '-i', 'PATH=/usr/sbin:/usr/bin:/sbin:/bin', 'HOME=/root',
-           '/usr/bin/python3', '-ISB', '-c', program, mode, user.pw_name]
+    cmd = ['/usr/bin/sudo', '--', '/usr/bin/python3', '-ISB', '-c', program, mode, str(os.getuid())]
     with subprocess.Popen(cmd, stdin=subprocess.PIPE, cwd='/') as proc:
         try:
             with proc.stdin as stream:
@@ -168,5 +200,5 @@ def launch(mode):
 if __name__ == '__main__':
     try:
         sys.exit(launch(*sys.argv[1:]))
-    except (OSError, ValueError) as exc:
-        sys.exit(f'Item 17: {exc}')
+    except (OSError, ValueError, http.client.HTTPException) as exc:
+        sys.exit(f'Item 17: {ascii(str(exc))}')
