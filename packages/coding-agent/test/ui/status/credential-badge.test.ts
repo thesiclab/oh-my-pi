@@ -13,7 +13,9 @@ import { fixtureBadgeIO } from "../../fixtures/badge-io";
 
 it("keeps status readable without color and applies green or rainbow only to verified modes", () => {
 	const active = { kind: "active", secondsLeft: 65 } as const;
-	expect(formatCredentialBadge(active, false)).toBe("🫈 Sas Mode 1:05 left");
+	expect(formatCredentialBadge(active, false)).toBe("🫈 Sas Mode 0h02m left");
+	expect(formatCredentialBadge({ kind: "active", secondsLeft: 82_951 }, false)).toBe("🫈 Sas Mode 23h03m left");
+	expect(formatCredentialBadge({ kind: "active", secondsLeft: 3_600 }, false)).toBe("🫈 Sas Mode 1h00m left");
 	const rainbow = formatCredentialBadge(active, true);
 	expect(Bun.stripANSI(rainbow)).toBe(formatCredentialBadge(active, false));
 	expect(new Set(rainbow.match(/\x1b\[[0-9;]+m/g)).size).toBeGreaterThan(3);

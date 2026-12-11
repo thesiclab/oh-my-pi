@@ -21,9 +21,10 @@ const RAINBOW = "\x1b[91mS\x1b[38;5;208ma\x1b[93ms \x1b[92mM\x1b[96mo\x1b[94md\x
 export function formatCredentialBadge(badge: CredentialBadge, color: boolean): string {
 	if (badge.kind === "unknown") return "Status unavailable";
 	if (badge.kind === "locked") return color ? "\x1b[32m🔒 Credentials locked\x1b[39m" : "🔒 Credentials locked";
-	const minutes = Math.floor(badge.secondsLeft / 60);
-	const seconds = String(badge.secondsLeft % 60).padStart(2, "0");
-	return `🫈 ${color ? RAINBOW : "Sas Mode"} ${minutes}:${seconds} left`;
+	// Hours and minutes, rounded up so an active grant never reads 0h00m.
+	const totalMinutes = Math.ceil(badge.secondsLeft / 60);
+	const minutes = String(totalMinutes % 60).padStart(2, "0");
+	return `🫈 ${color ? RAINBOW : "Sas Mode"} ${Math.floor(totalMinutes / 60)}h${minutes}m left`;
 }
 
 interface Observation {
