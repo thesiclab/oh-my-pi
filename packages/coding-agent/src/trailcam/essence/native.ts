@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { getActiveProfile } from "@oh-my-pi/pi-utils/dirs";
 import type { ExtensionContext, ExtensionFactory, ExtensionUIContext } from "../../extensibility/extensions/types";
+import { writeFileAtomically } from "../../utils/atomic-file";
 import { launchHome } from "../trust-store";
 import { type Description, EssenceClient, EssenceError, type Inventory } from "./client";
 import { LearningRuntime } from "./learning";
@@ -35,6 +36,12 @@ const cancel = "Cancel";
 const turnOn = "Turn Essence on";
 const turnOff = "Turn Essence off";
 const gotIt = "Got it";
+const interviewNow = "Start the interview (about 10 minutes)";
+const interview = "Identity interview";
+const reminderLimit = 2;
+/** Sent as the person's own visible message, so the interview is an ordinary conversation. */
+export const interviewPrompt =
+	"Let's do my Essence identity interview. Ask me about 20 short questions, one at a time, and wait for each answer. Cover who I am, what I do, how I like to work and be spoken to, what I care about, and what you should never do. Keep my words. When we are done, draft my portrait's Identity section: who you, my agent, are to me, in the first person (\"I am...\"), plain and under about 500 words. Show me the draft, change it until I am happy, then save it with essence_identity.";
 const clean = (text: string) => text.replace(/[\p{Cc}\p{Cf}]/gu, "?");
 function details(profile: EssenceProfile, store: string, scope: string, chat: string, learning?: string) {
 	return [
@@ -209,16 +216,38 @@ export function nativeEssenceExtension(
 			return next;
 		}
 		/** Shown once, without holding the prompt that triggered setup. */
-		function announce(ctx: ExtensionContext, profile: EssenceProfile, bound: Consent) {
+		function announce(ctx: ExtensionContext, profile: EssenceProfile, bound: Consent, interviewable: boolean) {
 			void withPrivateDialog(async () => {
 				const choice = await ctx.ui.select(essenceOnNotice(bound.mode === "fresh" && !!bound.learning), [
+					...(interviewable ? [interviewNow] : []),
 					gotIt,
 					turnOff,
 				]);
 				if (choice === turnOff) await turnEssenceOff(ctx, profile, bound);
+				else if (choice === interviewNow) startInterview(ctx);
 			}).catch(error =>
 				ctx.ui.notify(`Essence: ${clean(error instanceof Error ? error.message : "Unavailable.")}`, "warning"),
 			);
+		}
+		/** Not awaited: the interview's own prompt waits for this dialog flow to finish. */
+		function startInterview(ctx: ExtensionContext) {
+			pi.sendUserMessage(interviewPrompt).catch(error =>
+				ctx.ui.notify(`Essence: ${clean(error instanceof Error ? error.message : "Unavailable.")}`, "warning"),
+			);
+		}
+		/** An empty Identity gets a short reminder on the next two session starts, then never again. */
+		async function remind(ctx: ExtensionContext, profile: EssenceProfile, bound: Exclude<Consent, { mode: "off" }>) {
+			const file = path.join(path.dirname(profile.file), "essence-interview.json");
+			let shown = 0;
+			try {
+				const saved = JSON.parse(fs.readFileSync(file, "utf8"));
+				if (Number.isSafeInteger(saved?.reminders)) shown = saved.reminders;
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code !== "ENOENT") return;
+			}
+			if (shown >= reminderLimit || !(await memory.store(bound, false).identityEmpty())) return;
+			await writeFileAtomically(file, `${JSON.stringify({ version: 1, reminders: shown + 1 })}\n`);
+			ctx.ui.notify("Your Essence portrait has no Identity yet. /essence interview takes about 10 minutes.", "info");
 		}
 		async function turnEssenceOff(ctx: ExtensionContext, profile: EssenceProfile, saved: Consent) {
 			await profile.save(saved, { mode: "off" });
@@ -285,7 +314,7 @@ export function nativeEssenceExtension(
 					}
 					awaitingModel = false;
 					const bound = await setUp(ctx, profile, saved, engine, learning, rules);
-					if (activation === lifecycle) announce(ctx, profile, bound);
+					if (activation === lifecycle) announce(ctx, profile, bound, engine.capabilities.browse === 1);
 					return;
 				}
 				const bound = saved;
@@ -320,10 +349,13 @@ export function nativeEssenceExtension(
 				rules.activate(writable ? bound : undefined, engine);
 				if (startup) {
 					await learning.start(ctx, saved, engine);
+					if (writable && engine.capabilities.browse === 1) await remind(ctx, profile, bound);
 					return;
 				}
+				const interviewable = writable && engine.capabilities.browse === 1;
 				const options = [
 					...(writable ? ["Learning"] : []),
+					...(interviewable ? [interview] : []),
 					...(readable ? memory.options() : []),
 					"Changes",
 					"Checks",
@@ -372,10 +404,17 @@ export function nativeEssenceExtension(
 					await learning.menu(ctx, bound, engine);
 					return;
 				}
+				if (action === interview || action === "interview") {
+					if (!interviewable) throw new Error("This store cannot take an Identity. Use a writable store.");
+					startInterview(ctx);
+					return;
+				}
 				if (action && readable && (await memory.menu(action, ctx, bound, engine, writable))) return;
 				if (command)
 					throw new Error(
-						readable ? "Use /essence browse, sketch or context." : "Reconnect a compatible store with /essence.",
+						readable
+							? "Use /essence browse, sketch, context or interview."
+							: "Reconnect a compatible store with /essence.",
 					);
 				if (action === turnOff) return await turnEssenceOff(ctx, profile, saved);
 				if (action !== "Change store") return;
@@ -456,7 +495,7 @@ export function nativeEssenceExtension(
 			void open(ctx, true);
 		});
 		pi.registerCommand("essence", {
-			description: "Essence settings, browse, sketch or context",
+			description: "Essence settings, browse, sketch, context or interview",
 			handler: (args, ctx) => open(ctx, false, args.trim()),
 		});
 	};

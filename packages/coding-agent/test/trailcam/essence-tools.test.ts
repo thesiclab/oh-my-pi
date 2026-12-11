@@ -12,9 +12,17 @@ import { essenceInstructions, essenceTools } from "../../src/trailcam/essence/to
 import { resolveApproval } from "../../src/tools/approval";
 
 const model = { provider: "openai-codex", api: "openai-codex-responses", id: "chat", baseUrl: "http://127.0.0.1:1/v1" };
+const portraitPages = [
+	"## Essence Portrait\r\n\r\n### 1. IDENTITY\r\n\r\n<!-- Who the agent is. -->\r\n",
+	"\r\n### 2. COMMUNICATION\r\n- Short answers.\r\n",
+];
+let pageTwoHash = "b".repeat(64);
+let confirmed = true;
 let home: string;
 beforeEach(() => {
 	home = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "trailcam-tools-")));
+	pageTwoHash = "b".repeat(64);
+	confirmed = true;
 });
 afterEach(() => fs.rmSync(home, { recursive: true, force: true }));
 
@@ -64,7 +72,13 @@ async function setup(policy: "automatic" | "review") {
 						: [],
 				nextCursor: null,
 			},
-			"browse.read": { id: req.args.id, text: "Prune in March.", baseHash: "a".repeat(64), nextCursor: null },
+			"browse.read":
+				req.args.id === "portrait"
+					? req.args.cursor === 0
+						? { id: "portrait", text: portraitPages[0], baseHash: "b".repeat(64), nextCursor: 7 }
+						: { id: "portrait", text: portraitPages[1], baseHash: pageTwoHash, nextCursor: null }
+					: { id: req.args.id, text: "Prune in March.", baseHash: "a".repeat(64), nextCursor: null },
+			"browse.edit": { id: "portrait", baseHash: "c".repeat(64) },
 			"sketch.append": { id: "month:2026-12" },
 			"proposal.prepare": {
 				snapshotId: "snap",
@@ -106,7 +120,7 @@ async function setup(policy: "automatic" | "review") {
 		hasUI: true,
 		mode: "tui",
 		model,
-		ui: { notify() {} },
+		ui: { notify() {}, confirm: async () => confirmed },
 		sessionManager,
 	} as unknown as ExtensionContext;
 	new MemoryRuntime(() => profile, client, new LearningOwners()).register(pi);
@@ -129,7 +143,7 @@ test("memory turns carry the instruction block and the tools; nothing else does"
 	await expect(h.call("essence_read", {})).rejects.toThrow("not available");
 	await h.listeners.get("session_start")!({}, h.ctx);
 	expect(await h.prompt()).toEqual({ systemPrompt: ["base", essenceInstructions] });
-	expect(h.active()).toEqual(["read", "essence_read", "essence_note", "essence_propose"]);
+	expect(h.active()).toEqual(["read", "essence_read", "essence_note", "essence_propose", "essence_identity"]);
 	Object.assign(h.ctx, { model: { ...model, provider: "openrouter", api: "openai-completions" } });
 	expect(await h.prompt()).toBeUndefined();
 	expect(h.active()).toEqual(["read"]);
@@ -208,4 +222,28 @@ test("own-store writes never prompt in any approval mode, stay write-tier, and s
 		}
 	}
 	expect(writes.map(tool => tool.name)).toEqual(["essence_note", "essence_propose"]);
+});
+
+test("an interview's Identity is saved only after the person confirms the exact text", async () => {
+	const h = await setup("automatic");
+	await h.listeners.get("session_start")!({}, h.ctx);
+	await h.prompt();
+	beginCollabTurn(h.sessionManager);
+	await expect(h.call("essence_identity", { text: "### 1. IDENTITY\nI am." })).rejects.toThrow("Leave out headings");
+	confirmed = false;
+	expect(await h.output("essence_identity", { text: "I am Juniper's agent." })).toContain("did not save");
+	expect(h.requests.map(r => r.op)).not.toContain("browse.edit");
+	confirmed = true;
+	expect(await h.output("essence_identity", { text: "I am Juniper's agent.\nI keep it short." })).toContain("Saved");
+	const edit = h.requests.find(r => r.op === "browse.edit")!;
+	expect(edit.args).toMatchObject({ id: "portrait", baseHash: "b".repeat(64) });
+	expect(edit.args.text).toBe(
+		"## Essence Portrait\r\n\r\n### 1. IDENTITY\r\n\r\nI am Juniper's agent.\r\nI keep it short.\r\n\r\n### 2. COMMUNICATION\r\n- Short answers.\r\n",
+	);
+	// A portrait that changed between pages is never written from a mixed read.
+	pageTwoHash = "d".repeat(64);
+	await expect(h.call("essence_identity", { text: "I am." })).rejects.toThrow(
+		expect.objectContaining({ code: "conflict" }),
+	);
+	endCollabTurn(h.sessionManager);
 });

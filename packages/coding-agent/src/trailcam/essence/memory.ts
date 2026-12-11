@@ -77,7 +77,7 @@ export class MemoryRuntime {
 		private client: EssenceClient,
 		private owners: LearningOwners,
 	) {}
-	private store(bound: Bound, writable: boolean) {
+	store(bound: Bound, writable: boolean) {
 		const profile = this.profile(),
 			expected = receipt(bound);
 		return new Content(this.client, bound.path, profile.file, writing => {
@@ -186,11 +186,12 @@ export class MemoryRuntime {
 		}
 	}
 	register(pi: ExtensionAPI) {
-		const [read, note, propose] = essenceTools(ctx => this.access(ctx));
+		const [read, note, propose, identity] = essenceTools(ctx => this.access(ctx));
 		pi.registerTool(read);
 		pi.registerTool(note);
 		pi.registerTool(propose);
-		const names = [read.name, note.name, propose.name];
+		pi.registerTool(identity);
+		const names = [read.name, note.name, propose.name, identity.name];
 		// The tools exist only while memory is attached, so a chat without Essence never sees them.
 		this.#tools = async on => {
 			const active = pi.getActiveTools();

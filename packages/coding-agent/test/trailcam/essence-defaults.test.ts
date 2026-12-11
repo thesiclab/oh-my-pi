@@ -7,7 +7,7 @@ import { getPrivateChatReference } from "../../src/session/private-chat-referenc
 import { EssenceClient } from "../../src/trailcam/essence/client";
 import { EssenceProfile } from "../../src/trailcam/essence/consent";
 import { LearningOwners } from "../../src/trailcam/essence/learning-owners";
-import { essenceOnNotice, nativeEssenceExtension } from "../../src/trailcam/essence/native";
+import { essenceOnNotice, interviewPrompt, nativeEssenceExtension } from "../../src/trailcam/essence/native";
 
 const model = {
 	provider: "openai-codex",
@@ -15,6 +15,7 @@ const model = {
 	id: "chat",
 	baseUrl: "http://127.0.0.1:1/v1",
 } as unknown as NonNullable<ExtensionContext["model"]>;
+const portrait = "## Essence Portrait\n\n### 1. IDENTITY\n\n<!-- Who the agent is. -->\n\n### 2. COMMUNICATION\n";
 let temp: string, home: string, cwd: string;
 beforeEach(() => {
 	temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "trailcam-defaults-")));
@@ -25,7 +26,7 @@ beforeEach(() => {
 });
 afterEach(() => fs.rmSync(temp, { recursive: true, force: true }));
 
-function harness(options: { companion?: boolean; answer?: string; hooks?: [string, string][] } = {}) {
+function harness(options: { companion?: boolean; answer?: string; hooks?: [string, string][]; browse?: boolean } = {}) {
 	const ops: string[] = [];
 	const client = new EssenceClient(async req => {
 		ops.push(req.op);
@@ -37,13 +38,15 @@ function harness(options: { companion?: boolean; answer?: string; hooks?: [strin
 				packageVersion: "3.8.0",
 				protocol: { major: 1, minor: 0 },
 				storeFormats: { read: [1], write: [1] },
-				capabilities: { store: 1, context: 1 },
+				capabilities: { store: 1, context: 1, ...(options.browse && { browse: 1 }) },
 			};
 		else if (req.op === "store.create") {
 			fs.mkdirSync(req.args.path as string, { mode: 0o700 });
 			result = { ...store, documents: { portrait: 1, landscapes: 0, months: 0 } };
 		} else if (req.op === "store.inspect")
 			result = { ...store, documents: { portrait: 1, landscapes: 0, months: 0 } };
+		else if (req.op === "browse.read")
+			result = { id: "portrait", text: portrait, baseHash: "a".repeat(64), nextCursor: null };
 		else if (req.op === "context.select")
 			result = { items: [{ id: "portrait", text: "who I am", omitted: false }], omittedIds: [] };
 		else throw new Error(`unexpected ${req.op}`);
@@ -55,6 +58,9 @@ function harness(options: { companion?: boolean; answer?: string; hooks?: [strin
 	const pi = {
 		on: (name: string, f: Function) => listeners.set(name, [...(listeners.get(name) ?? []), f]),
 		registerCommand() {},
+		sendUserMessage: async (text: string) => {
+			sent.push(text);
+		},
 		registerTool() {},
 		getActiveTools: () => [],
 		async setActiveTools() {},
@@ -63,6 +69,7 @@ function harness(options: { companion?: boolean; answer?: string; hooks?: [strin
 	const notices: string[] = [];
 	const dialogs: string[] = [];
 	const shown = Promise.withResolvers<void>();
+	const sent: string[] = [];
 	const off = Promise.withResolvers<void>();
 	const ctx = {
 		hasUI: true,
@@ -97,7 +104,7 @@ function harness(options: { companion?: boolean; answer?: string; hooks?: [strin
 		await fire("session_start");
 		await fire("before_agent_start", { reason: "prompt", prompt: "hello", systemPrompt: [] });
 	};
-	return { ctx, fire, start, ops, notices, dialogs, profile, shown: shown.promise, off: off.promise };
+	return { ctx, fire, start, ops, notices, dialogs, sent, profile, shown: shown.promise, off: off.promise };
 }
 
 test("the first chat model turns everything on and says so once", async () => {
@@ -158,4 +165,19 @@ test("automatic owners replace only hooks that name Essence", () => {
 	expect(owners.compatibility(essence)).toBe(false);
 	expect(owners.compatibility(other)).toBe(true);
 	expect(owners.auto(["SessionStart"])).toEqual({ [start]: "replace" });
+});
+
+test("the notice offers the identity interview, and an empty Identity is reminded twice", async () => {
+	const h = harness({ browse: true, answer: "Start the interview (about 10 minutes)" });
+	h.ctx.model = model;
+	await h.fire("session_start");
+	await h.shown;
+	await h.start();
+	expect(h.sent).toEqual([interviewPrompt]);
+	// The setup session itself is not reminded; the next two are, then never again.
+	expect(h.notices.filter(n => n.includes("no Identity yet"))).toHaveLength(1);
+	await h.start();
+	await h.start();
+	await h.start();
+	expect(h.notices.filter(n => n.includes("no Identity yet"))).toHaveLength(2);
 });

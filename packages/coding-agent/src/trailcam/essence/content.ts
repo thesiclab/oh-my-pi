@@ -9,7 +9,13 @@ export const kinds = {
 	month: "Monthly sketches",
 } as const;
 export type Kind = keyof typeof kinds;
-export type ContentOperation = "browse.list" | "browse.read" | "browse.triggers" | "sketch.append" | "context.select";
+export type ContentOperation =
+	| "browse.list"
+	| "browse.read"
+	| "browse.edit"
+	| "browse.triggers"
+	| "sketch.append"
+	| "context.select";
 export type LoadEvent = "start" | "resume" | "switch" | "compact" | "input";
 export type Item = { id: string; title: string; triggers?: string[] };
 export const budget = 16_384;
@@ -181,5 +187,44 @@ export class Content {
 		if (!approve || recorded.status !== "pending") return recorded.status;
 		const approved = await this.call("proposal.approve", { proposalId: recorded.proposalId }, true);
 		return typeof approved.status === "string" ? approved.status : invalid();
+	}
+	/** True when the portrait's Identity section holds nothing but its heading and template comments. */
+	async identityEmpty() {
+		const { text } = await this.read("portrait", 0);
+		const one = /^### 1\.[^\n]*\n/m.exec(text);
+		const two = /^### 2\./m.exec(text);
+		// An Identity longer than the first page is not empty.
+		if (!one || !two || two.index < one.index) return false;
+		return !text
+			.slice(one.index + one[0].length, two.index)
+			.replace(/<!--[\s\S]*?(?:-->|$)/g, "")
+			.trim();
+	}
+	/** Replace the Identity section's body, against the exact portrait revision it was read from. */
+	async writeIdentity(identity: string) {
+		let raw = "",
+			hash: string | undefined,
+			cursor = 0;
+		for (;;) {
+			const page = await this.call("browse.read", { id: "portrait", cursor });
+			if (page.id !== "portrait" || typeof page.text !== "string") invalid();
+			const pageHash = digest(page.baseHash);
+			if (hash !== undefined && pageHash !== hash) throw new EssenceError("conflict");
+			hash = pageHash;
+			raw += page.text;
+			const following = next(page.nextCursor, cursor);
+			if (following === null) break;
+			cursor = following;
+		}
+		const heads = [...raw.matchAll(/^### (\d+)\. [^\r\n]*(\r?\n|$)/gm)];
+		const one = heads.find(h => h[1] === "1");
+		const two = heads.find(h => h[1] === "2");
+		if (!one || !two || two.index < one.index) throw new Error("The portrait's section headings are out of order.");
+		const nl = one[2] || "\n";
+		const body = identity.trim().replace(/\r?\n/g, nl);
+		const text = `${raw.slice(0, one.index + one[0].length)}${nl}${body}${nl}${nl}${raw.slice(two.index)}`;
+		const res = await this.call("browse.edit", { id: "portrait", baseHash: hash, text }, true);
+		if (res.id !== "portrait") invalid();
+		digest(res.baseHash);
 	}
 }

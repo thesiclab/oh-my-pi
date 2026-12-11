@@ -50,6 +50,9 @@ const readSchema = type({
 const noteSchema = type({
 	text: type("1 <= string <= 2000").describe("one plain-prose note"),
 });
+const identitySchema = type({
+	text: type("1 <= string <= 8000").describe("the whole Identity section body, first person, no headings"),
+});
 const proposeSchema = type({
 	section: type("'communication' | 'active-context' | 'lessons' | 'episodes' | 'voice' | 'context-history'").describe(
 		"portrait section to append to",
@@ -69,7 +72,12 @@ function open(access: (ctx: ExtensionContext) => EssenceAccess | undefined, ctx:
 
 export function essenceTools(
 	access: (ctx: ExtensionContext) => EssenceAccess | undefined,
-): [ToolDefinition<typeof readSchema>, ToolDefinition<typeof noteSchema>, ToolDefinition<typeof proposeSchema>] {
+): [
+	ToolDefinition<typeof readSchema>,
+	ToolDefinition<typeof noteSchema>,
+	ToolDefinition<typeof proposeSchema>,
+	ToolDefinition<typeof identitySchema>,
+] {
 	return [
 		{
 			name: "essence_read",
@@ -167,6 +175,28 @@ export function essenceTools(
 						? `Added to the portrait's ${params.section} section. The person can undo it in /essence → Changes.`
 						: `Proposed for the portrait's ${params.section} section; it waits for review in /essence → Changes.`,
 				);
+			},
+		},
+		{
+			name: "essence_identity",
+			label: "Essence identity",
+			description:
+				"Save the Identity section of this person's Essence portrait at the end of an identity interview (/essence interview). Pass the whole section body you drafted together, in the first person, without headings. The person sees the exact text and must confirm it; nothing is saved otherwise.",
+			parameters: identitySchema,
+			defaultInactive: true,
+			loadMode: "essential",
+			approval: "write",
+			async execute(_id, params, _signal, _update, ctx) {
+				const a = open(access, ctx);
+				if (!a.writable || a.engine.capabilities.browse !== 1)
+					throw new Error("This Essence store cannot save an Identity.");
+				const identity = params.text.trim();
+				if (/^ {0,3}#{1,6}\s/m.test(identity)) throw new Error("Leave out headings; send only the section body.");
+				if (!ctx.hasUI) throw new Error("Saving an Identity needs the person at the terminal to confirm it.");
+				if (!(await ctx.ui.confirm("Save this as your Essence Identity?", identity, { hostOnly: true })))
+					return text("The person did not save this draft. Ask what to change.");
+				await a.store.writeIdentity(identity);
+				return text("Saved as the portrait's Identity section.");
 			},
 		},
 	];
