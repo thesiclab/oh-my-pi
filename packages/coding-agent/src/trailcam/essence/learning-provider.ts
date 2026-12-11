@@ -71,7 +71,7 @@ export async function runSynthesis(model: Model<Api>, apiKey: string, call: Lear
 	} catch {
 		throw new SynthesisError("unavailable");
 	}
-	if (!isRecord(prepared) || typeof prepared.requestHash !== "string" || !/^[0-9a-f]{64}$/.test(prepared.requestHash))
+	if (!isRecord(prepared) || typeof prepared.requestHash !== "string" || !/^[0-9a-f]{32}$/.test(prepared.requestHash))
 		throw new SynthesisError("unavailable");
 	const cancel = new AbortController();
 	const signal = AbortSignal.any([call.signal, cancel.signal]);

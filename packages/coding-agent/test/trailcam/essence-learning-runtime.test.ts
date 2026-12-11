@@ -150,7 +150,7 @@ beforeEach(async () => {
 						snapshotId: "snap",
 						system: "Quoted data only",
 						prompt: JSON.stringify({
-							requestHash: "a".repeat(64),
+							requestHash: "a".repeat(32),
 							messages: r.args.messages,
 						}),
 					};

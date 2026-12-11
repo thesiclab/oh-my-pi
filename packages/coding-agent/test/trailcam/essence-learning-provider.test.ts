@@ -5,7 +5,7 @@ import { runSynthesis } from "../../src/trailcam/essence/learning-provider";
 let server: Bun.Server<undefined>;
 let bodies: string[];
 let parts: object[];
-const requestHash = "a".repeat(64);
+const requestHash = "a".repeat(32);
 const proposal = JSON.stringify({ schemaVersion: 1, requestHash, edits: [] });
 beforeEach(() => {
 	bodies = [];
@@ -82,7 +82,7 @@ test("an otherwise valid empty response for another request is rejected", async 
 			delta: {
 				content: JSON.stringify({
 					schemaVersion: 1,
-					requestHash: "b".repeat(64),
+					requestHash: "b".repeat(32),
 					edits: [],
 				}),
 			},
