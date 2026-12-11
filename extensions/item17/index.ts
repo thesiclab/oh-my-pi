@@ -7,17 +7,22 @@ import type {
   KeyId,
 } from "@oh-my-pi/pi-coding-agent";
 import { operatorApi } from "./api";
+import { agentDoor, cancelRequests } from "./cancel";
 import { runGuard } from "./guard";
 import { approvalsText, monitor, type OperatorMonitor } from "./indicator";
 import { showTiers } from "./tiers";
 
 interface Site {
   windowShortcut?: KeyId;
+  cancelShortcut?: KeyId;
   approvalAddress?: string;
   approvalOrigin: string;
+  agentDoor?: string;
   openPage: string[];
   guard: string[];
 }
+
+const shortcutRe = /^(?:(?:alt|ctrl|shift)\+){1,3}[a-z0-9]$/;
 
 function argv(value: unknown): value is string[] {
   return (
@@ -38,8 +43,11 @@ async function loadSite(): Promise<Site | undefined> {
       (s.approvalAddress !== undefined &&
         (typeof s.approvalAddress !== "string" || !isIP(s.approvalAddress))) ||
       (s.windowShortcut !== undefined &&
-        (typeof s.windowShortcut !== "string" ||
-          !/^(?:(?:alt|ctrl|shift)\+){1,3}[a-z0-9]$/.test(s.windowShortcut))) ||
+        (typeof s.windowShortcut !== "string" || !shortcutRe.test(s.windowShortcut))) ||
+      (s.cancelShortcut !== undefined &&
+        (typeof s.cancelShortcut !== "string" || !shortcutRe.test(s.cancelShortcut))) ||
+      (s.agentDoor !== undefined &&
+        (typeof s.agentDoor !== "string" || !path.isAbsolute(s.agentDoor) || s.agentDoor.includes("\0"))) ||
       !argv(s.openPage) ||
       !argv(s.guard)
     )
@@ -114,8 +122,10 @@ export function guardTargets(
 export default async function item17(pi: ExtensionAPI) {
   const config = await loadSite();
   const shortcut = config?.windowShortcut ?? "ctrl+alt+w";
+  const cancelShortcut = config?.cancelShortcut ?? "ctrl+alt+x";
   let operator: OperatorMonitor | undefined;
   let tierDialog: AbortController | undefined;
+  let cancelDialog: AbortController | undefined;
   let operatorUi: ExtensionContext["ui"] | undefined;
   // Operator-only, process-local history survives a switch and the transcript rebuild that follows it.
   const tierHistory: { last?: string } = {};
@@ -123,9 +133,37 @@ export default async function item17(pi: ExtensionAPI) {
     ctx.agent.kind === "main" && ctx.mode === "tui" && ctx.hasUI;
   function stop() {
     tierDialog?.abort();
+    cancelDialog?.abort();
     operatorUi = undefined;
     operator?.stop();
     operator = undefined;
+  }
+  /** The selected request (the review pop-up's, else the named or oldest one), or all; never blocks the turn. */
+  async function cancel(ctx: ExtensionContext, target: string | undefined, all: boolean) {
+    if (!isOperator(ctx) || cancelDialog) return;
+    if (!config) return ctx.ui.notify(badConfig, "error");
+    if (!operator || !ctx.ui.selectLocal)
+      return ctx.ui.notify(
+        "Item 17: cancel requires a local operator terminal with a matching Trailcam release.",
+        "warning",
+      );
+    const door = config.agentDoor;
+    const dialog = new AbortController();
+    cancelDialog = dialog;
+    try {
+      await cancelRequests(
+        ctx.ui.selectLocal,
+        (...notice) => operatorUi?.notify(...notice),
+        door ? (line, signal) => agentDoor(door, line, signal) : undefined,
+        config.approvalOrigin,
+        operator.queue.current,
+        target ?? operator.queue.showing,
+        all,
+        dialog.signal,
+      );
+    } finally {
+      if (cancelDialog === dialog) cancelDialog = undefined;
+    }
   }
   function start(ctx: ExtensionContext) {
     stop();
@@ -135,11 +173,15 @@ export default async function item17(pi: ExtensionAPI) {
       ctx.ui.notify(badConfig, "error");
       return;
     }
-    if (pi.getShortcutConflict(shortcut))
-      ctx.ui.notify(
-        `Item 17: ${shortcut} conflicts with a Trailcam binding. Use /approvals window or change windowShortcut in site.json.`,
-        "warning",
-      );
+    for (const [key, setting, command] of [
+      [shortcut, "windowShortcut", "/approvals window"],
+      [cancelShortcut, "cancelShortcut", "/approvals cancel"],
+    ] as const)
+      if (pi.getShortcutConflict(key))
+        ctx.ui.notify(
+          `Item 17: ${key} conflicts with a Trailcam binding. Use ${command} or change ${setting} in site.json.`,
+          "warning",
+        );
     operator = monitor(
       config.approvalOrigin,
       ctx.ui,
@@ -163,9 +205,15 @@ export default async function item17(pi: ExtensionAPI) {
       if (isOperator(ctx)) return operator?.requestWindow();
     },
   });
+  pi.registerShortcut(cancelShortcut, {
+    description: "Cancel a waiting Item 17 request",
+    handler: (ctx) => {
+      void cancel(ctx, undefined, false);
+    },
+  });
   pi.registerCommand("approvals", {
     description:
-      "List Item 17 requests, review an ID, request a window, or browse tiers",
+      "List Item 17 requests, review or cancel an ID, request a window, or browse tiers",
     handler: async (args, ctx) => {
       const q = operator?.queue.current;
       const id = args.trim();
@@ -194,6 +242,11 @@ export default async function item17(pi: ExtensionAPI) {
         return;
       }
       if (id === "window" && isOperator(ctx)) return operator?.requestWindow();
+      const cancelArg = /^cancel(?:\s+(all|q[0-9]{14}-[0-9a-f]{8}))?$/.exec(id);
+      if (cancelArg) {
+        void cancel(ctx, cancelArg[1] === "all" ? undefined : cancelArg[1], cancelArg[1] === "all");
+        return;
+      }
       if (id && q?.reviews.some((r) => r.id === id)) {
         operator?.queue.prefer(id);
         return;
@@ -220,6 +273,7 @@ export default async function item17(pi: ExtensionAPI) {
   pi.on("session_switch", (_event, ctx) => start(ctx));
   pi.on("session_before_switch", () => {
     tierDialog?.abort();
+    cancelDialog?.abort();
   });
   pi.on("session_shutdown", stop);
   pi.on("tool_call", async (event, ctx) => {

@@ -93,6 +93,10 @@ export class OperatorQueue {
     this.#shown.delete(id);
     if (this.current) this.update(this.current);
   }
+  /** The request the review pop-up shows now, if any. */
+  get showing(): string | undefined {
+    return this.#dialog?.review.id;
+  }
   #cancel() {
     this.#dialog?.controller.abort();
     this.#dialog = undefined;
