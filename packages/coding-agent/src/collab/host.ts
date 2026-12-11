@@ -22,6 +22,7 @@ import type {
 	AgentEvent as WireAgentEvent,
 	SessionEntry as WireSessionEntry,
 } from "@oh-my-pi/pi-wire";
+import { isPrivateDialog } from "../modes/controllers/private-dialog";
 import { cfgContinueShortcuts } from "../modes/settings";
 import type { InteractiveModeContext } from "../modes/types";
 import { AgentLifecycleManager } from "../registry/agent-lifecycle";
@@ -447,6 +448,10 @@ export class CollabHost {
 	): Promise<CollabGuestUiResult> | null {
 		if (!this.#guestTrafficAllowed() || signal?.aborted || this.#pendingUi.size >= MAX_PENDING_UI_REQUESTS)
 			return null;
+		if (isPrivateDialog()) {
+			this.#ctx.session.emitNotice("info", "Host is answering a private prompt.", "collab");
+			return null;
+		}
 		const reqId = ++this.#uiReqSeq;
 		const fullRequest: CollabUiRequest = { ...request, reqId };
 		// Never send or retain a truncated approval. Measure the actual JSON (including

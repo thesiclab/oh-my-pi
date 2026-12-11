@@ -451,6 +451,20 @@ function prepareProviderRequest(model: Model<Api>, options: StreamOptions): Prep
 	return definition?.prepareRequest?.(requestModel, options) ?? { model: requestModel, options };
 }
 
+function verifiedChatOptions<T extends { privateChat?: StreamOptions["privateChat"] }>(model: Model, options: T): T {
+	if (!options.privateChat) return options;
+	if (
+		model.transport !== "pi-native" &&
+		!getProviderHooks(model.provider)?.stream &&
+		!getCustomApi(model.api) &&
+		((model.provider === "anthropic" && model.api === "anthropic-messages") ||
+			(model.provider === "openai-codex" && model.api === "openai-codex-responses"))
+	)
+		return options;
+	options.privateChat.omit("the transport destination cannot be verified");
+	return { ...options, privateChat: undefined };
+}
+
 function streamDispatch<TApi extends Api>(
 	model: Model<TApi>,
 	context: Context,
@@ -461,7 +475,7 @@ function streamDispatch<TApi extends Api>(
 	assertProviderEnabled(model.provider);
 	const requestOptions = withSupportedSamplingParams(
 		model,
-		withTransportFetch(model, (options || {}) as StreamOptions),
+		withTransportFetch(model, verifiedChatOptions(model, (options || {}) as StreamOptions)),
 	) as OptionsForApi<TApi>;
 	assertExplicitOpenAIResponsesPromptCacheSupport(model, requestOptions);
 
@@ -767,6 +781,10 @@ export function streamSimple<TApi extends Api>(
 	context: Context,
 	options?: SimpleStreamOptions,
 ): AssistantMessageEventStream {
+	if (options?.privateChat && options.fetch) {
+		options.privateChat.omit("the custom HTTP transport destination cannot be verified");
+		options = { ...options, privateChat: undefined };
+	}
 	return withThinkingLoopGuard(model, context, withInferenceSessionId(options), (ctx, opts) =>
 		streamSimpleAttempt(model, ctx, opts),
 	);
@@ -1001,6 +1019,7 @@ function streamSimpleDispatch<TApi extends Api>(
 	context: Context,
 	requestOptions: SimpleStreamOptions,
 ): AssistantMessageEventStream {
+	requestOptions = verifiedChatOptions(model, requestOptions);
 	// Pi-native transport short-circuits the per-provider dispatch entirely:
 	// the gateway resolves provider + credential server-side, so we don't
 	// need an `apiKey` from `getEnvApiKey` here — `options.apiKey` carries
@@ -1433,6 +1452,7 @@ function mapOptionsForApi<TApi extends Api>(
 		stallSignal: options?.stallSignal,
 		execHandlers: options?.execHandlers,
 		fetch: options?.fetch,
+		privateChat: options?.privateChat,
 		fallbacks: options?.fallbacks,
 		acceptEmptyResponse: options?.acceptEmptyResponse,
 		onDiscardedAttempt: options?.onDiscardedAttempt,

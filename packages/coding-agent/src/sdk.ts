@@ -312,6 +312,7 @@ import {
 } from "./session/cache-warmer";
 import { SessionModelRestoreError } from "./session/model-restore-error";
 import { resolvePrewalkTarget } from "./session/prewalk-target";
+import { bindPrivateChatReference } from "./session/private-chat-reference";
 import { createSettingsAwareStreamFn } from "./session/settings-stream-fn";
 import { SettingsToolCallLoopGuard } from "./session/settings-tool-call-loop-guard";
 import { SnapcompactInlineTransformer } from "./session/snapcompact-inline";
@@ -5592,6 +5593,9 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 				const stream = primaryStreamFn(streamModel, context, {
 					...merged,
 					...request.instrument(merged),
+					privateChat: bindPrivateChatReference(sessionManager, streamModel, message =>
+						session.emitNotice("info", message),
+					),
 					...(fallbackCreditRedemption !== undefined ? { fallbackCreditRedemption } : {}),
 					onPayload: (payload, payloadModel, signal) => {
 						session.markPromptCacheDispatched(context);

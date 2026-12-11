@@ -11,6 +11,7 @@ const lazyCoworkFetch: FetchImpl = async (input, init) => {
 	return fn(input, init);
 };
 import type { Api, FetchImpl, Model } from "../types";
+import { privateChatBody } from "./private-chat-fetch";
 import { getProxyForProvider, withProxyInit } from "./proxy";
 import { createFetchRequestDebugSession, isRequestDebugEnabled } from "./request-debug";
 
@@ -63,6 +64,13 @@ export function transportFetch(
 		if (extraCa) init = withExtraCaInit(init, extraCa);
 		if (proxyUrl || proxyFallback) init = withProxyInit(input, init, proxyUrl, proxyFallback);
 		if (!isRequestDebugEnabled()) return base(input, init);
+		if (init && privateChatBody in init) {
+			await createFetchRequestDebugSession(input, {
+				method: init.method,
+				body: "[private chat request redacted]",
+			});
+			return base(input, init);
+		}
 		const session = await createFetchRequestDebugSession(input, init);
 		return session.wrapResponse(await base(input, init));
 	};

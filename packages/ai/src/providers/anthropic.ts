@@ -191,6 +191,7 @@ import {
 	stripClaudeToolPrefix,
 } from "./anthropic-identity";
 import { fitBedrockAnthropicPayload } from "./bedrock-anthropic";
+import { privateChatFetch } from "../utils/private-chat-fetch";
 import { buildClaudeCodeTlsFetchOptions, resolveAnthropicBaseUrl } from "./anthropic-http-options";
 import {
 	buildBetaHeader,
@@ -679,6 +680,7 @@ export type AnthropicClientOptionsArgs = {
 	/** The request advertises the cache-keepalive beta (OAuth profile). */
 	cacheKeepalive?: boolean;
 	fetch?: FetchImpl;
+	privateChat?: StreamOptions["privateChat"];
 	maxRetryDelayMs?: number;
 	sessionId?: string;
 	/** Parent conversation of a side request; routes OpenCode's `x-opencode-session` (see `applyInferenceHeaders`). */
@@ -1747,6 +1749,7 @@ const streamAnthropicOnce = (
 					thinkingEnabled: options?.thinkingEnabled,
 					thinkingDisplay: options?.thinkingDisplay,
 					fetch: options?.fetch,
+					privateChat: options?.privateChat,
 					maxRetryDelayMs: options?.maxRetryDelayMs,
 					copilotCacheKey,
 					copilotCacheSnapshot: copilotCached ?? null,
@@ -3257,7 +3260,13 @@ export function buildAnthropicClientOptions(args: AnthropicClientOptionsArgs): A
 	const result = (
 		auth: Pick<AnthropicClientOptionsResult, "isOAuthToken" | "apiKey" | "authToken">,
 		defaultHeaders: Record<string, string>,
-		resultFetch: FetchImpl = cchFetch,
+		resultFetch: FetchImpl = privateChatFetch(
+			cchFetch,
+			args.privateChat,
+			model,
+			baseUrl ?? "https://api.anthropic.com",
+			`${baseUrl ?? "https://api.anthropic.com"}/v1/messages`,
+		),
 	): AnthropicClientOptionsResult => ({
 		...auth,
 		baseURL: baseUrl,
