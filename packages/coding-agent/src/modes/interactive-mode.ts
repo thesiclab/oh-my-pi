@@ -178,7 +178,12 @@ import {
 import { replaceTabs, truncateToWidth } from "../utils/text-width";
 import { type AutoQaGrievance, setAutoQaConsentHandler } from "../tools/report-tool-issue";
 import { type CfgApproval, type CfgChangeRequest, setCfgApprovalHost } from "../internal-urls/cfg-protocol";
-import { createTodoHudStateData, getTodoHudVisibility, phasesToMarkdown, TODO_HUD_STATE_CUSTOM_TYPE } from "../tools/todo";
+import {
+	createTodoHudStateData,
+	getTodoHudVisibility,
+	phasesToMarkdown,
+	TODO_HUD_STATE_CUSTOM_TYPE,
+} from "../tools/todo";
 import { isClosedTodo, type TodoItem, type TodoPhase } from "../tools/details/todo";
 import type { SpotlightDetails } from "../tools/details/spotlight";
 import { readArtifactText } from "../spotlight/sink";
@@ -2711,12 +2716,20 @@ export class InteractiveMode implements InteractiveModeContext {
 					});
 					return dispose;
 				});
-				this.#eventBusUnsubscribers.push(() => { stop(); resolve(); });
+				this.#eventBusUnsubscribers.push(() => {
+					stop();
+					resolve();
+				});
 				await promise;
 			}
-			return destinationReady && this.isInitialized && this.collabGuest === guest &&
-				this.sessionManager.getSessionId() === session && this.sessionManager.getCwd() === cwd &&
-				this.shell.focused() === composer.field;
+			return (
+				destinationReady &&
+				this.isInitialized &&
+				this.collabGuest === guest &&
+				this.sessionManager.getSessionId() === session &&
+				this.sessionManager.getCwd() === cwd &&
+				this.shell.focused() === composer.field
+			);
 		});
 	}
 
@@ -4093,7 +4106,8 @@ export class InteractiveMode implements InteractiveModeContext {
 			return keys === undefined ? ASK_COMPOSER_HINT : [{ t: keys, s: "dim" }];
 		}
 		return resolveComposerHint({
-			runningAgents: this.#frame.splitDetails() && this.hud.subagents.entries().length ? 0 : this.#runningSubagentCount,
+			runningAgents:
+				this.#frame.splitDetails() && this.hud.subagents.entries().length ? 0 : this.#runningSubagentCount,
 			focusedOnAgent: this.focusedAgentId !== undefined,
 			conversationStarted: this.viewSession.messages.length > 0,
 			keybindings: this.keybindings,
@@ -4352,7 +4366,8 @@ export class InteractiveMode implements InteractiveModeContext {
 		batch(() => {
 			if (shelf) {
 				const root = this.collabGuest ? undefined : this.sessionManager.getSessionFile();
-				const refs = getRunningSubagentBadgeRegistry(this.collabGuest, AgentRegistry.global()).list()
+				const refs = getRunningSubagentBadgeRegistry(this.collabGuest, AgentRegistry.global())
+					.list()
 					.filter(ref => ref.kind === "sub" && !this.#trayReviving.has(ref.id) && isSessionTreeRef(ref, root));
 				this.#frame.workShelf.updateRoster(sessions, entries, refs);
 			}
@@ -7695,7 +7710,9 @@ export class InteractiveMode implements InteractiveModeContext {
 			const shelf = this.#frame.workShelf;
 			if (shelf.active() || shelf.summary()) {
 				this.#commandController.showCommandReport({
-					title: "Work review", body: () => () => reportTextView(shelf.report()), toggle: "app.agents.hub",
+					title: "Work review",
+					body: () => () => reportTextView(shelf.report()),
+					toggle: "app.agents.hub",
 				});
 				return;
 			}
@@ -8055,7 +8072,8 @@ export class InteractiveMode implements InteractiveModeContext {
 			const owner = this.#todoPhasesOwner ?? this.viewSession;
 			this.#cancelTodoAutoClearTimer();
 			this.#todoHudHidden = false;
-			if (this.splitToolDetails && this.todoPhases.length) this.showStatus(phasesToMarkdown(this.todoPhases).trimEnd());
+			if (this.splitToolDetails && this.todoPhases.length)
+				this.showStatus(phasesToMarkdown(this.todoPhases).trimEnd());
 			const appendReveal = (): boolean => {
 				const data = createTodoHudStateData(owner.sessionManager.getBranch(), this.todoPhases, "revealed");
 				if (data) owner.sessionManager.appendCustomEntry(TODO_HUD_STATE_CUSTOM_TYPE, data);

@@ -808,7 +808,7 @@ async function runInteractiveMode(
 			show[notify.kind].call(mode, notify.message);
 		}
 
-		const workspaceReady = !offersStartupWorktree || await mode.maybeAutoCreateWorktree();
+		const workspaceReady = !offersStartupWorktree || (await mode.maybeAutoCreateWorktree());
 
 		if (foreignConfigTools.length > 0) {
 			try {
@@ -2157,7 +2157,7 @@ export async function runRootCommand(
 		let startupTopLevelExtensions: CreateAgentSessionOptions["topLevelExtensions"];
 		if (productCliEntry && !parsedArgs.noExtensions && !parsedArgs.noTools && !parsedArgs.trustedExtensions?.length) {
 			const env = getLaunchShellEnv();
-			const essence = env && await activateEssence(launchCwd, env, startupWarning);
+			const essence = env && (await activateEssence(launchCwd, env, startupWarning));
 			if (essence) startupTopLevelExtensions = [essence];
 			if (env) {
 				const imported = await importedHooks(launchCwd, getAgentDir(), env, startupWarning);

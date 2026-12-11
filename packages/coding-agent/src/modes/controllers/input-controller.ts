@@ -1688,7 +1688,8 @@ export class InputController {
 			}
 			if (bareSlashCommand) text = bareSlashCommand.command;
 			const submittedMode = parseSlashCommand(text)?.name;
-			const draftDetached = submittedMode !== undefined &&
+			const draftDetached =
+				submittedMode !== undefined &&
 				(DETACHED_DRAFT_COMMANDS.has(submittedMode) || this.ctx.composer.text() !== draftText);
 
 			// Handle built-in slash commands

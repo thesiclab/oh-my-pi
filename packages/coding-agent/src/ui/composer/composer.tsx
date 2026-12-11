@@ -2604,7 +2604,10 @@ export class Composer {
 		if (!queued) return;
 		// A pending image's Enter must join the queue before its draft is moved or reset.
 		while (this.waitingForAttachments() || queued.length) {
-			if (this.waitingForAttachments()) { await this.whenAttached(); continue; }
+			if (this.waitingForAttachments()) {
+				await this.whenAttached();
+				continue;
+			}
 			const allowed = await canDispatch();
 			if (this.waitingForAttachments()) continue;
 			if (allowed) {
@@ -2614,7 +2617,10 @@ export class Composer {
 				this.#restoreState(draft, draft.document.text.length);
 				const accepted = this.#submitDraft(draft.document.text);
 				this.#restoreState(tail, cursor);
-				if (accepted) { queued.shift(); continue; }
+				if (accepted) {
+					queued.shift();
+					continue;
+				}
 			}
 			// Route changed or transform vetoed: leave this and later entries editable, in order.
 			for (let i = queued.length - 1; i >= 0; i--) {
