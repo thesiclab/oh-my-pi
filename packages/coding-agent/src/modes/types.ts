@@ -375,6 +375,8 @@ export interface InteractiveModeInitOptions {
 	clearInitialTerminalHistory?: boolean;
 	/** Opt into hosting when the caller owns outer startup readiness and shutdown. */
 	autoStartCollab?: boolean;
+	/** The launch caller must finish setup, worktree selection and any requested room join first. */
+	deferStartupSubmissions?: boolean;
 	/** A command-line prompt runs once startup ends: report `working` from the first frame. */
 	startupRun?: boolean;
 	/** Host-owned work that can wait until the live composer has had time to handle input. */
