@@ -4,6 +4,8 @@ Trailcam never runs an Essence installer at startup. The packaged CLI pins the s
 
 Essence is on by default. With a compatible companion installed, the first interactive, persistent session that has a chat model creates this profile's private store, turns on chat context, learning and native checks, and tells you once that Essence is on. Before you log in or choose a model, nothing happens. Without a companion, nothing happens and nothing is shown.
 
+The notice also offers the identity interview: the model asks about 20 short questions, one at a time, drafts the portrait's Identity section with you, and saves it with `essence_identity` only after you confirm the exact text. Run it any time with `/essence interview`. If Identity is still empty, the next two sessions each show one short reminder, then never again.
+
 `/essence` shows the current binding, store format and engine version. **Turn Essence off** is the off switch: it keeps all files, and `/essence` turns Essence back on with the same store. **Change store** starts another fresh store or binds an existing store read-only; an explicitly selected existing path can be shared and is never migrated by Trailcam.
 
 ## Session learning
