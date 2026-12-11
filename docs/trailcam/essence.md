@@ -14,6 +14,14 @@ At compaction or session end, Trailcam saves range identifiers and integrity pro
 
 Use **Pause** to stop capture and dispatch, **Preview next range** to inspect the exact outbound JSON without contacting the provider or refreshing credentials, or **Cancel queued ranges** to discard work. Retry can send unsent work; for a possibly sent request it only checks for a recorded proposal and recovers a pending automatic approval. Neither cancellation nor disconnect can recall an already sent request. Unsafe work is quarantined without changing the chat journal.
 
+## Browse memory
+
+Use `/essence browse` to open the portrait, a landscape, a stroke, a brush or a sketchbook month. Use the arrow keys to scroll a document and `n` or `p` to move between pages. `l` opens a linked description. Trailcam displays strokes and brushes as text; it never runs them.
+
+In a writable landscape, press `t` to edit its triggers, one per line. If the landscape changes while the editor is open, reopen it and edit the new version. `/essence sketch` opens the monthly archive or appends a timestamped note to the current month. Press `/` inside a month to search that month. Neither browsing nor appending sends text to a provider.
+
+`/essence context` controls what reaches chat. It starts off, including for profiles bound by older clients. Choose identity alone or identity plus an action-rules landscape, and confirm the chat model and endpoint. Trailcam reloads them on start, resume, session switch and compaction. It matches additional landscape triggers against the current prompt locally. At most 16 KiB of memory accompanies a main chat request to the approved destination. Use the same menu to inspect omitted material locally. `/essence context off` revokes sharing even when the companion or store is unavailable, without disconnecting the store. Turning sharing off cannot recall text already sent.
+
 ## Setup and opt-out
 
 - `TRAILCAM_NO_ESSENCE=1 trailcam` skips both first-run setup and the built-in adapter. Export the variable to keep it off across launches. This never removes existing data. To leave the optional package out of an npm installation, use `npm install --global --omit=optional @thesiclab/trailcam` (this omits all optional dependencies).

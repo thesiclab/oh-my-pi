@@ -1,0 +1,175 @@
+import { decodeKey } from "@oh-my-pi/pi-tui/driver/input/keys";
+import type { ExtensionUIContext } from "../../extensibility/extensions/types";
+import { type Content, display, type Kind, kindOf, kinds } from "./content";
+
+const back = "Back";
+const next = "Next page";
+const prev = "Previous page";
+export async function pickDocument(ui: ExtensionUIContext, content: Content, kind: Kind) {
+	const cursors = [0];
+	for (;;) {
+		const page = await content.list(kind, cursors.at(-1)!);
+		const names = page.items.map(item => `${display(item.title).replace(/\s+/gu, " ")} · ${item.id}`);
+		const selected = await ui.select(`Essence • ${kinds[kind]}${names.length ? "" : " (empty)"}`, [
+			...names,
+			...(page.next !== null ? [next] : []),
+			...(cursors.length > 1 ? [prev] : []),
+			back,
+		]);
+		if (!selected || selected === back) return;
+		if (selected === next && page.next !== null) cursors.push(page.next);
+		else if (selected === prev) cursors.pop();
+		else return page.items[names.indexOf(selected)]?.id;
+	}
+}
+
+export async function openDocument(ui: ExtensionUIContext, content: Content, id: string, writable: boolean) {
+	const parent: string[] = [];
+	let cursors = [0],
+		query: string | undefined,
+		base: string | undefined;
+	for (;;) {
+		const kind = kindOf(id);
+		const page = await content.read(id, cursors.at(-1)!, query);
+		if (base && base !== page.hash) throw new Error("This document changed while you were paging. Open it again.");
+		base = page.hash;
+		const links = page.links.filter(link => kindOf(link) === "stroke" || kindOf(link) === "brush");
+		const editable = writable && kind === "landscape" && !!page.triggers;
+		const title = `${id}${kind === "stroke" || kind === "brush" ? " · description only" : ""} · page ${cursors.length}`;
+		const summary = query
+			? `Search: ${display(query)}`
+			: page.triggers
+				? `Triggers: ${page.triggers.map(display).join(", ") || "none"}`
+				: "";
+		const actions = [
+			"↑↓ scroll",
+			...(page.next !== null ? ["n next"] : []),
+			...(cursors.length > 1 ? ["p previous"] : []),
+			...(kind === "month" ? ["/ search"] : []),
+			...(links.length ? ["l links"] : []),
+			...(editable ? ["t edit triggers"] : []),
+			"Esc back",
+		].join(" · ");
+		const body = page.text || (query ? "No matching lines on this page." : "(empty)");
+		const key = await ui.custom<string>(
+			(host, theme, _bindings, done) => {
+				let top = 0,
+					cols = 0,
+					rows: string[] = [],
+					height = 1;
+				return {
+					render(width) {
+						if (cols !== width) {
+							cols = width;
+							rows = Bun.wrapAnsi(body, Math.max(1, width), {
+								hard: true,
+								trim: false,
+							}).split("\n");
+						}
+						const header = [theme.bold(`Essence • ${title}`), ...(summary ? [summary] : []), actions, ""];
+						height = Math.max(1, host.size().rows - header.length - 2);
+						top = Math.max(0, Math.min(top, rows.length - height));
+						return [...header, ...rows.slice(top, top + height)];
+					},
+					handleInput(raw) {
+						const key = decodeKey(raw, {
+							kitty: true,
+							backspaceIsCtrl: false,
+						})?.id;
+						if (!key) return;
+						if (key === "escape" || key === "q") return done(back);
+						if (
+							(key === "n" && page.next !== null) ||
+							(key === "p" && cursors.length > 1) ||
+							(key === "/" && kind === "month") ||
+							(key === "l" && links.length) ||
+							(key === "t" && editable)
+						)
+							return done(key);
+						if (["j", "down", "k", "up", "space", "pageDown", "pageUp"].includes(key)) {
+							top +=
+								key === "j" || key === "down"
+									? 1
+									: key === "k" || key === "up"
+										? -1
+										: key === "pageUp"
+											? -height
+											: height;
+							host.requestRender();
+						}
+					},
+				};
+			},
+			{ overlay: true, fullscreen: true },
+		);
+		if (key === "n") {
+			cursors.push(page.next!);
+			continue;
+		}
+		if (key === "p") {
+			cursors.pop();
+			continue;
+		}
+		if (key === "t") {
+			const edit = await ui.editor("Landscape triggers • one per line", page.triggers!.map(display).join("\n"));
+			if (edit !== undefined) {
+				await content.triggers(
+					id,
+					page.hash,
+					edit
+						.split("\n")
+						.map(t => t.trim())
+						.filter(Boolean),
+				);
+				base = undefined;
+			}
+			continue;
+		}
+		if (key === "/") {
+			const entered = await ui.input("Search this month • empty clears search");
+			if (entered === undefined) continue;
+			query = entered.trim() || undefined;
+		} else if (key === "l") {
+			const link = await ui.select("Open linked description (never executed)", [...links, back]);
+			if (!link || !links.includes(link)) continue;
+			parent.push(id);
+			id = link;
+			query = undefined;
+		} else {
+			const previous = parent.pop();
+			if (!previous) return;
+			id = previous;
+			query = undefined;
+		}
+		cursors = [0];
+		base = undefined;
+	}
+}
+
+export async function browse(
+	ui: ExtensionUIContext,
+	content: Content,
+	writable: boolean,
+	sketches: boolean,
+	append: boolean,
+) {
+	for (;;) {
+		const option = await ui.select(sketches ? "Essence • Sketchbook" : "Essence • Memory browser", [
+			...(sketches ? [kinds.month] : Object.values(kinds)),
+			...(sketches && append ? ["Append a sketch"] : []),
+			back,
+		]);
+		if (!option || option === back) return;
+		let id: string | undefined;
+		if (option === "Append a sketch" && append) {
+			const note = await ui.editor("Append a timestamped sketch to the current month");
+			if (!note?.trim()) continue;
+			id = await content.append(note);
+			ui.notify(`Sketch appended to ${id}.`, "info");
+		} else {
+			const kind = (Object.keys(kinds) as Kind[]).find(k => kinds[k] === option);
+			if (kind) id = await pickDocument(ui, content, kind);
+		}
+		if (id) await openDocument(ui, content, id, writable);
+	}
+}

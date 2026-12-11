@@ -1,0 +1,130 @@
+import { withFileLock } from "@oh-my-pi/pi-utils/file-lock";
+import { EssenceClient, EssenceError } from "./client";
+
+export const kinds = {
+	portrait: "Portrait",
+	landscape: "Landscapes",
+	stroke: "Strokes",
+	brush: "Brushes",
+	month: "Monthly sketches",
+} as const;
+export type Kind = keyof typeof kinds;
+export type ContentOperation = "browse.list" | "browse.read" | "browse.triggers" | "sketch.append" | "context.select";
+export type LoadEvent = "start" | "resume" | "switch" | "compact" | "input";
+export type Item = { id: string; title: string; triggers?: string[] };
+export const budget = 16_384;
+export function invalid(): never {
+	throw new EssenceError("transport");
+}
+function obj(v: unknown): Record<string, unknown> {
+	if (!v || typeof v !== "object" || Array.isArray(v)) invalid();
+	return v as Record<string, unknown>;
+}
+export function kindOf(id: string): Kind | undefined {
+	if (id === "portrait") return "portrait";
+	return /^(landscape|stroke|brush|month):[\w.-]{1,160}$/u.exec(id)?.[1] as Kind | undefined;
+}
+function identifier(v: unknown): string {
+	return typeof v === "string" && kindOf(v) ? v : invalid();
+}
+function next(v: unknown, at: number) {
+	return v === null || (typeof v === "number" && Number.isSafeInteger(v) && v > at) ? v : invalid();
+}
+function digest(v: unknown) {
+	return typeof v === "string" && /^[a-f0-9]{64}$/.test(v) ? v : invalid();
+}
+export function display(s: string) {
+	return s.replace(/\r\n/g, "\n").replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, c => (c === "\n" || c === "\t" ? c : "�"));
+}
+export class Content {
+	constructor(
+		private client: EssenceClient,
+		private path: string,
+		private lockFile: string,
+		private check: (write: boolean) => void,
+	) {}
+	private async call(op: ContentOperation, args: Record<string, unknown>, write = false) {
+		const invoke = async () => {
+			this.check(write);
+			const value = await this.client.request(op, { ...args, path: this.path });
+			this.check(false);
+			return obj(value);
+		};
+		return write ? withFileLock(this.lockFile, invoke) : invoke();
+	}
+	async list(kind: Kind, cursor: number) {
+		const res = await this.call("browse.list", { kind, cursor });
+		if (!Array.isArray(res.items)) invalid();
+		const items: Item[] = res.items.map(v => {
+			const { id, title, triggers } = obj(v);
+			if (
+				kindOf(identifier(id)) !== kind ||
+				typeof title !== "string" ||
+				(triggers !== undefined && !(Array.isArray(triggers) && triggers.every(t => typeof t === "string")))
+			)
+				invalid();
+			return {
+				id: identifier(id),
+				title,
+				triggers: triggers as string[] | undefined,
+			};
+		});
+		return { items, next: next(res.nextCursor, cursor) };
+	}
+	async read(id: string, cursor: number, query?: string) {
+		const res = await this.call("browse.read", {
+			id,
+			cursor,
+			...(query && { query }),
+		});
+		if (res.id !== id || typeof res.text !== "string") invalid();
+		const links = res.links ?? [];
+		if (!Array.isArray(links)) invalid();
+		const triggers = res.triggers;
+		if (triggers !== undefined && !(Array.isArray(triggers) && triggers.every(t => typeof t === "string"))) invalid();
+		return {
+			text: display(res.text),
+			hash: digest(res.baseHash),
+			next: next(res.nextCursor, cursor),
+			links: links.map(identifier),
+			triggers: triggers as string[] | undefined,
+		};
+	}
+	async triggers(id: string, baseHash: string, triggers: string[]) {
+		const res = await this.call("browse.triggers", { id, baseHash, triggers }, true);
+		if (res.id !== id) invalid();
+		digest(res.baseHash);
+	}
+	async append(text: string) {
+		const res = await this.call("sketch.append", { text }, true);
+		const id = identifier(res.id);
+		return kindOf(id) === "month" ? id : invalid();
+	}
+	async select(event: LoadEvent, bytes: number, actionLandscape?: string, query?: string) {
+		const res = await this.call("context.select", {
+			event,
+			budgetBytes: bytes,
+			...(actionLandscape && { actionLandscape }),
+			...(query && { query }),
+		});
+		if (!Array.isArray(res.items) || !Array.isArray(res.omittedIds)) invalid();
+		const omitted = new Set(res.omittedIds.map(identifier));
+		const documents = new Map<string, string>();
+		for (const v of res.items) {
+			const { id: key, text, omitted: partial } = obj(v);
+			const id = identifier(key);
+			if (
+				typeof text !== "string" ||
+				typeof partial !== "boolean" ||
+				documents.has(id) ||
+				(event === "input" ? kindOf(id) !== "landscape" : id !== "portrait" && id !== actionLandscape)
+			)
+				invalid();
+			bytes -= Buffer.byteLength(text);
+			if (bytes < 0) invalid();
+			documents.set(id, text);
+			if (partial) omitted.add(id);
+		}
+		return { documents, omitted };
+	}
+}
