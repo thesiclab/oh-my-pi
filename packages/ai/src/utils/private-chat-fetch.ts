@@ -59,11 +59,18 @@ export function privateChatFetch(
 						body[field].unshift({ role: "user", content: text });
 						const bound: RequestInit & { [privateChatBody]: true } = {
 							...init,
-							redirect: "error",
+							redirect: "manual",
 							body: JSON.stringify(body),
 							[privateChatBody]: true,
 						};
-						init = bound;
+						return base(input, bound).then(response => {
+							if (![301, 302, 303, 307, 308].includes(response.status) || !response.headers.has("location"))
+								return response;
+							grant.omit("the chat endpoint redirected");
+							void response.body?.cancel();
+							// Retry the original, reference-free request; the transport keeps its normal redirect and credential policy.
+							return base(input, init);
+						});
 					}
 				}
 			}

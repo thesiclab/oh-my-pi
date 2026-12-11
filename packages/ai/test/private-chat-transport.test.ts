@@ -111,3 +111,24 @@ it.each([
 	expect(privateChat.read).not.toHaveBeenCalled();
 	expect(privateChat.omit).toHaveBeenCalledTimes(1);
 });
+
+it("completes a redirected request without forwarding the private reference", async () => {
+	const received: string[] = [];
+	using server = Bun.serve({
+		hostname: "127.0.0.1",
+		port: 0,
+		async fetch(request) {
+			if (new URL(request.url).pathname === "/v1/messages")
+				return Response.redirect(new URL("/upstream", request.url), 307);
+			received.push(await request.text());
+			return new Response("completed");
+		},
+	});
+	const privateChat = grant();
+	const target = new URL("/v1/messages", server.url).href;
+	const send = privateChatFetch(fetch, privateChat, model, server.url.origin, target, undefined);
+	const request = JSON.stringify({ model: model.id, messages: [{ role: "user", content: "hello" }] });
+	expect(await (await send(target, { method: "POST", body: request })).text()).toBe("completed");
+	expect(received).toEqual([request]);
+	expect(privateChat.omit).toHaveBeenCalledWith("the chat endpoint redirected");
+});
