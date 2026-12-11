@@ -3,120 +3,119 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 
-const api = path.resolve(
-  import.meta.dir,
-  "../../../../extensions/item17/api.ts",
-);
+const api = path.resolve(import.meta.dir, "../../../../extensions/item17/api.ts");
 const host = "approval.fixture.invalid";
 
 test.skipIf(process.platform !== "linux")(
-  "tier wire uses a verified origin, exact methods and body, and refuses redirects and incomplete responses",
-  async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "item17-wire-"));
-    try {
-      const key = path.join(dir, "server.key");
-      const cert = path.join(dir, "server.pem");
-      const openssl = Bun.spawnSync([
-        "openssl",
-        "req",
-        "-config",
-        "/dev/null",
-        "-x509",
-        "-newkey",
-        "ec",
-        "-pkeyopt",
-        "ec_paramgen_curve:P-256",
-        "-nodes",
-        "-subj",
-        `/CN=${host}`,
-        "-addext",
-        `subjectAltName=DNS:${host}`,
-        "-days",
-        "1",
-        "-keyout",
-        key,
-        "-out",
-        cert,
-      ]);
-      if (openssl.exitCode !== 0) throw new Error(openssl.stderr.toString());
-      const traffic: {
-        path: string;
-        method: string;
-        host: string | null;
-        origin: string | null;
-        body: string;
-      }[] = [];
-      const stalled = Promise.withResolvers<void>();
-      const switched = Promise.withResolvers<void>();
-      using server = Bun.serve({
-        hostname: "127.0.0.1",
-        port: 0,
-        tls: { key: Bun.file(key), cert: Bun.file(cert) },
-        async fetch(req) {
-          const route = new URL(req.url).pathname;
-          const index = traffic.push({
-            path: route,
-            method: req.method,
-            host: req.headers.get("host"),
-            origin: req.headers.get("origin"),
-            body: await req.text(),
-          });
-          switch (index) {
-            case 1:
-              return Response.json({ v: 1, rows: [], tier_edit: 1 });
-            case 2:
-              return Response.json({ v: 1, ok: true, line: "fixture" });
-            case 3:
-              return Response.redirect(`${origin}/unexpected`, 307);
-            case 4:
-              return new Response("x".repeat(512 * 1024 + 1));
-            case 5:
-              return new Response(
-                new ReadableStream({
-                  start(controller) {
-                    controller.enqueue(new Uint8Array(512 * 1024));
-                    controller.enqueue(new Uint8Array([0]));
-                    controller.close();
-                  },
-                }),
-              );
-            case 6:
-              return new Response(new Uint8Array([0x22, 0xff, 0x22]));
-            case 7:
-              return new Response('{"v":1}{"v":1}');
-            case 8:
-              return new Response(
-                new ReadableStream({
-                  start(controller) {
-                    controller.enqueue(new TextEncoder().encode('{"v":'));
-                  },
-                  async pull(controller) {
-                    await stalled.promise;
-                    controller.close();
-                  },
-                }),
-              );
-            case 9:
-            case 10:
-            case 12:
-              return Response.json({ v: 1, tier_edit: 1, rows: [
-                { id: "publish", action: "Publish release", tier: "window", fixed: false },
-              ] });
-            case 11:
-              probe.send("switch");
-              await switched.promise;
-              return Response.json({ v: 1, ok: true, request: "q20261210150200-01234569", link: "ignored" });
-            default:
-              return new Response(null, { status: 500 });
-          }
-        },
-      });
-      const origin = `https://${host}:${server.port}`;
-      const probe = Bun.spawn(
-        [
-          process.execPath,
-          "-e",
-          `
+	"tier wire uses a verified origin, exact methods and body, and refuses redirects and incomplete responses",
+	async () => {
+		const dir = await fs.mkdtemp(path.join(os.tmpdir(), "item17-wire-"));
+		try {
+			const key = path.join(dir, "server.key");
+			const cert = path.join(dir, "server.pem");
+			const openssl = Bun.spawnSync([
+				"openssl",
+				"req",
+				"-config",
+				"/dev/null",
+				"-x509",
+				"-newkey",
+				"ec",
+				"-pkeyopt",
+				"ec_paramgen_curve:P-256",
+				"-nodes",
+				"-subj",
+				`/CN=${host}`,
+				"-addext",
+				`subjectAltName=DNS:${host}`,
+				"-days",
+				"1",
+				"-keyout",
+				key,
+				"-out",
+				cert,
+			]);
+			if (openssl.exitCode !== 0) throw new Error(openssl.stderr.toString());
+			const traffic: {
+				path: string;
+				method: string;
+				host: string | null;
+				origin: string | null;
+				body: string;
+			}[] = [];
+			const stalled = Promise.withResolvers<void>();
+			const switched = Promise.withResolvers<void>();
+			using server = Bun.serve({
+				hostname: "127.0.0.1",
+				port: 0,
+				tls: { key: Bun.file(key), cert: Bun.file(cert) },
+				async fetch(req) {
+					const route = new URL(req.url).pathname;
+					const index = traffic.push({
+						path: route,
+						method: req.method,
+						host: req.headers.get("host"),
+						origin: req.headers.get("origin"),
+						body: await req.text(),
+					});
+					switch (index) {
+						case 1:
+							return Response.json({ v: 1, rows: [], tier_edit: 1 });
+						case 2:
+							return Response.json({ v: 1, ok: true, line: "fixture" });
+						case 3:
+							return Response.redirect(`${origin}/unexpected`, 307);
+						case 4:
+							return new Response("x".repeat(512 * 1024 + 1));
+						case 5:
+							return new Response(
+								new ReadableStream({
+									start(controller) {
+										controller.enqueue(new Uint8Array(512 * 1024));
+										controller.enqueue(new Uint8Array([0]));
+										controller.close();
+									},
+								}),
+							);
+						case 6:
+							return new Response(new Uint8Array([0x22, 0xff, 0x22]));
+						case 7:
+							return new Response('{"v":1}{"v":1}');
+						case 8:
+							return new Response(
+								new ReadableStream({
+									start(controller) {
+										controller.enqueue(new TextEncoder().encode('{"v":'));
+									},
+									async pull(controller) {
+										await stalled.promise;
+										controller.close();
+									},
+								}),
+							);
+						case 9:
+						case 10:
+						case 12:
+							return Response.json({
+								v: 1,
+								tier_edit: 1,
+								rows: [{ id: "publish", action: "Publish release", tier: "window", fixed: false }],
+							});
+						case 11:
+							probe.send("switch");
+							await switched.promise;
+							return Response.json({ v: 1, ok: true, request: "q20261210150200-01234569", link: "ignored" });
+						default:
+							return new Response(null, { status: 500 });
+					}
+				},
+			});
+			const origin = `https://${host}:${server.port}`;
+			const probe = Bun.spawn(
+				[
+					process.execPath,
+					"-e",
+					`
 			import assert from "node:assert/strict";
 			import { operatorApi } from ${JSON.stringify(api)};
 			import { showTiers } from ${JSON.stringify(path.join(path.dirname(api), "tiers.ts"))};
@@ -152,46 +151,59 @@ test.skipIf(process.platform !== "linux")(
 			assert.ok(nextSession[0].includes(origin + "/r/q20261210150200-01234569"));
 			process.disconnect();
 		`,
-        ],
-        {
-          ipc(message) { if (message === "closed") switched.resolve(); },
-          env: { ...process.env, NODE_EXTRA_CA_CERTS: cert },
-          stdout: "pipe",
-          stderr: "pipe",
-          timeout: 10000,
-        },
-      );
-      try {
-        const [, stderr, code] = await Promise.all([
-          new Response(probe.stdout).text(),
-          new Response(probe.stderr).text(),
-          probe.exited,
-        ]);
-        if (code !== 0)
-          throw new Error(stderr || `TLS probe exited with status ${code}`);
-      } finally {
-        stalled.resolve();
-        switched.resolve();
-      }
-      const get = {
-        path: "/api/tiers",
-        method: "GET",
-        host: new URL(origin).host,
-        origin: null,
-        body: "",
-      };
-      const post = {
-        path: "/api/tier/begin",
-        method: "POST",
-        host: new URL(origin).host,
-        origin,
-        body: '{"v":2,"row":"publish","from":"free","to":"touch"}',
-      };
-      expect(traffic).toEqual([get, post, post, get, get, get, get, get, get, get,
-        { ...post, body: '{"v":2,"row":"publish","from":"window","to":"free"}' }, get]);
-    } finally {
-      await fs.rm(dir, { recursive: true, force: true });
-    }
-  },
-  15000,
+				],
+				{
+					ipc(message) {
+						if (message === "closed") switched.resolve();
+					},
+					env: { ...process.env, NODE_EXTRA_CA_CERTS: cert },
+					stdout: "pipe",
+					stderr: "pipe",
+					timeout: 10000,
+				},
+			);
+			try {
+				const [, stderr, code] = await Promise.all([
+					new Response(probe.stdout).text(),
+					new Response(probe.stderr).text(),
+					probe.exited,
+				]);
+				if (code !== 0) throw new Error(stderr || `TLS probe exited with status ${code}`);
+			} finally {
+				stalled.resolve();
+				switched.resolve();
+			}
+			const get = {
+				path: "/api/tiers",
+				method: "GET",
+				host: new URL(origin).host,
+				origin: null,
+				body: "",
+			};
+			const post = {
+				path: "/api/tier/begin",
+				method: "POST",
+				host: new URL(origin).host,
+				origin,
+				body: '{"v":2,"row":"publish","from":"free","to":"touch"}',
+			};
+			expect(traffic).toEqual([
+				get,
+				post,
+				post,
+				get,
+				get,
+				get,
+				get,
+				get,
+				get,
+				get,
+				{ ...post, body: '{"v":2,"row":"publish","from":"window","to":"free"}' },
+				get,
+			]);
+		} finally {
+			await fs.rm(dir, { recursive: true, force: true });
+		}
+	},
+	15000,
 );

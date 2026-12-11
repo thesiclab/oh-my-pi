@@ -298,8 +298,13 @@ export function HookSelector(props: HookSelectorProps): JSXNode {
 				props.selectionMarker && index < markable
 					? { kind: props.selectionMarker, checked: checked.has(index) }
 					: undefined;
-			return { label: option.label, description: option.description, literalDescription: props.literalDescriptions,
-				disabled: disabled.has(index), marker };
+			return {
+				label: option.label,
+				description: option.description,
+				literalDescription: props.literalDescriptions,
+				disabled: disabled.has(index),
+				marker,
+			};
 		});
 		return {
 			look: "omp.hook",
