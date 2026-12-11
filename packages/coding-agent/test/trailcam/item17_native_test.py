@@ -46,14 +46,27 @@ class NativeLauncher(unittest.TestCase):
             mocks.enter_context(patch.object(os, 'geteuid', return_value=1001))
             mocks.enter_context(patch.object(launcher.pwd, 'getpwuid', return_value=types.SimpleNamespace(pw_dir=home)))
             mocks.enter_context(patch.object(launcher, 'GATEWAY', ('agw', 'https://example.org/agentgateway', sha(binary), 9)))
+            mocks.enter_context(patch.object(launcher, 'RELEASE', {'revision': 'test-release', 'sha256': sha(source)}, create=True))
             real_prepare = launcher.prepare
             def fetch(url, timeout):
                 return Artifact(binary if url.endswith('agentgateway') else source)
             mocks.enter_context(patch.object(launcher, 'prepare', side_effect=lambda cache, item: real_prepare(cache, item, fetch)))
             sudo = mocks.enter_context(patch.object(launcher.subprocess, 'Popen'))
-            self.assertEqual(launcher.launch('prepare', 'test-release', sha(source)), 0)
+            self.assertEqual(launcher.launch('prepare'), 0)
             sudo.assert_not_called()
             self.assertEqual({p.read_bytes() for p in Path(home).rglob('*') if p.is_file()}, {source, binary})
+
+    def test_symlinked_cache_directory_and_fifo_artifact_are_rejected(self):
+        with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as target:
+            cache = Path(home) / '.cache'
+            cache.symlink_to(target, target_is_directory=True)
+            with self.assertRaisesRegex(ValueError, 'unsafe cache directory'):
+                launcher.cache_dir(home, '.cache', 'trailcam')
+            self.assertFalse(any(Path(target).iterdir()))
+            fifo = Path(home) / 'source.tar'
+            os.mkfifo(fifo)
+            with self.assertRaisesRegex(ValueError, 'regular release artifact'):
+                launcher.open_artifact(fifo)
 
     def test_oversized_download_is_never_promoted(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -74,17 +87,17 @@ class NativeLauncher(unittest.TestCase):
             overrides.enter_context(patch.object(os, 'umask'))
             overrides.enter_context(patch.object(tempfile, 'TemporaryDirectory', side_effect=lambda **kw: temp_dir(dir=testroot)))
             overrides.enter_context(patch.object(launcher.sys, 'stdin', types.SimpleNamespace(buffer=io.BytesIO(len(data).to_bytes(8, 'big') + data))))
-            overrides.enter_context(patch.object(launcher.sys, 'argv', ['', 'install', 'operator', digest, digest]))
+            overrides.enter_context(patch.object(launcher.sys, 'argv', ['', 'install', 'operator']))
             spawn = overrides.enter_context(patch.object(launcher.subprocess, 'run'))
             with self.assertRaisesRegex(SystemExit, 'digest mismatch'):
-                exec(launcher.STAGE, {})
+                exec(launcher.STAGE, {'fw': digest, 'agw': digest})
             spawn.assert_not_called()
             self.assertFalse(any(Path(testroot).iterdir()))
 
     def test_unsupported_host_stops_before_cache_or_elevation(self):
         with patch.object(launcher.platform, 'machine', return_value='aarch64'), patch.object(launcher, 'prepare') as prepare:
             with self.assertRaisesRegex(ValueError, 'Linux x64'):
-                launcher.launch('install', 'release', 'pin')
+                launcher.launch('install')
             prepare.assert_not_called()
 
 

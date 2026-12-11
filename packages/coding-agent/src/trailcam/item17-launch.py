@@ -5,6 +5,7 @@ from pathlib import Path
 import platform
 import pwd
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -46,14 +47,33 @@ def copy_and_hash(reader, target, limit):
     return digest.hexdigest()
 
 
+def cache_dir(home, *parts):
+    path = Path(home)
+    for component in ('', *parts):
+        if component:
+            path /= component
+            path.mkdir(mode=0o700, exist_ok=True)
+        st = path.lstat()
+        if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o022:
+            raise ValueError(f'unsafe cache directory: {path}')
+    return path
+
+
+def open_artifact(path):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise ValueError(f'expected a regular release artifact: {path}')
+    return os.fdopen(fd, 'rb')
+
+
 def prepare(cache, item, opener=urllib.request.urlopen):
     name, url, expected, limit = item
     path = cache / name
-    if path.exists():
-        with path.open('rb') as src:
+    if os.path.lexists(path):
+        with open_artifact(path) as src:
             if copy_and_hash(src, None, limit) == expected:
                 return path
-    cache.mkdir(parents=True, exist_ok=True, mode=0o700)
     print(f'Preparing {name} from {url}', flush=True)
     with tempfile.NamedTemporaryFile(dir=cache, delete=False) as tmp:
         try:
@@ -74,7 +94,7 @@ import hashlib, os, pwd, subprocess, sys, tempfile
 from pathlib import Path
 os.umask(0o077)
 os.chdir('/')
-mode, operator, fw, agw = sys.argv[1:]
+mode, operator = sys.argv[1:]
 if mode not in ('install', 'uninstall') or os.geteuid() != 0 or pwd.getpwnam(operator).pw_uid == 0:
     sys.exit('invalid native install invocation')
 with tempfile.TemporaryDirectory(prefix='trailcam-item17-', dir='/var/lib') as temp:
@@ -103,22 +123,25 @@ with tempfile.TemporaryDirectory(prefix='trailcam-item17-', dir='/var/lib') as t
 '''
 
 
-def launch(mode, revision, digest):
+def launch(mode):
     if mode not in ('prepare', 'install', 'uninstall'):
         raise ValueError('usage: trailcam item17 prepare|install|uninstall')
-    supported()
+    if mode != 'uninstall':
+        supported()
     if os.geteuid() == 0:
         raise ValueError('run as your own user, not as root')
     user = pwd.getpwuid(os.getuid())
-    cache = Path(user.pw_dir) / '.cache/trailcam/item17'
+    # RELEASE is embedded from Trailcam's package, never read from argv or cwd.
+    revision, digest = RELEASE['revision'], RELEASE['sha256']
+    cache = cache_dir(user.pw_dir, '.cache', 'trailcam', 'item17')
     source = ('item17-native.tar', f'https://github.com/thesiclab/item17/releases/download/native-{revision}/item17-native.tar', digest, 32 << 20)
     if mode != 'prepare':
         with open('/dev/tty', 'rb', buffering=0) as tty:
             if not os.isatty(tty.fileno()):
                 raise ValueError('a controlling terminal is required')
-    paths = [prepare(cache / revision, source)]
+    paths = [prepare(cache_dir(cache, revision), source)]
     if mode != 'uninstall':
-        paths.append(prepare(cache / 'agentgateway-v1.7.0', GATEWAY))
+        paths.append(prepare(cache_dir(cache, 'agentgateway-v1.7.0'), GATEWAY))
     if mode == 'prepare':
         print('Verified Item 17. No system changes. To install: trailcam item17 install')
         return 0
@@ -127,13 +150,14 @@ def launch(mode, revision, digest):
           'No upstreams or keys are enrolled.' if mode == 'install' else
           'Uninstall reverses this native installation only; remove its classes and seals first.', flush=True)
     print('The reviewed root installer will show paths and units, ask y/N, save undo, then run TEST.', flush=True)
+    program = f'fw, agw = {digest!r}, {GATEWAY[2]!r}\n' + STAGE
     cmd = ['/usr/bin/sudo', '--', '/usr/bin/env', '-i', 'PATH=/usr/sbin:/usr/bin:/sbin:/bin', 'HOME=/root',
-           '/usr/bin/python3', '-ISB', '-c', STAGE, mode, user.pw_name, digest, GATEWAY[2]]
+           '/usr/bin/python3', '-ISB', '-c', program, mode, user.pw_name]
     with subprocess.Popen(cmd, stdin=subprocess.PIPE, cwd='/') as proc:
         try:
             with proc.stdin as stream:
                 for path in paths:
-                    with path.open('rb') as src:
+                    with open_artifact(path) as src:
                         stream.write(os.fstat(src.fileno()).st_size.to_bytes(8, 'big'))
                         shutil.copyfileobj(src, stream, 1 << 20)
         except BrokenPipeError:
