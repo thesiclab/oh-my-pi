@@ -300,7 +300,9 @@ question selected.
 
 In the interactive composer, one leading `?` followed by question text is a
 shortcut for `/btw <question>`. A bare `?` or a draft starting with consecutive
-question marks (`??`) submits as a normal prompt.
+question marks (`??`) submits as a normal prompt. By default, typing `?` on an
+empty prompt opens the shortcut list (`app.hotkeys.show`) instead, so start the
+draft with `/btw`, or rebind `app.hotkeys.show` to type the shortcut.
 
 Saved side questions are not appended to the main transcript or sent as history
 to unrelated turns. Each new `/btw <question>` remains independent; explicit

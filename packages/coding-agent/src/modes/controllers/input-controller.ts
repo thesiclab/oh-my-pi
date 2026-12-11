@@ -756,6 +756,10 @@ export class InputController {
 			this.#handleLeftAtStart();
 			return true;
 		}
+		if (km.matches(key, "app.hotkeys.show") && (key.text === undefined || (empty && this.#typesText()))) {
+			this.ctx.handleHotkeysCommand();
+			return true;
+		}
 		if (empty && key.kind === "press") {
 			if (key.id === "b" && this.ctx.handlesBtwBranchKey()) {
 				void this.ctx.handleBtwBranchKey();
@@ -877,6 +881,12 @@ export class InputController {
 		return this.ctx.composer.vimConsumesEscape();
 	}
 
+	/** Whether a printable key would type into the prompt: Vim off or in Insert mode, not a Normal-mode command such as `?`. */
+	#typesText(): boolean {
+		const mode = this.ctx.composer.vimMode();
+		return mode === null || mode === "insert";
+	}
+
 	/** Shift+Tab, Tab's way back: from the composer to the ask waiting above it, else the effort cycle. */
 	cycleThinkingFromComposer(): void {
 		if (this.ctx.focusAsk()) return;
@@ -931,6 +941,11 @@ export class InputController {
 			return true;
 		}
 		if (this.ctx.shell.overlays.open()) return false;
+		// A typing key (`?`) opens the shortcuts only from an empty prompt, in the composer above.
+		if (km.matches(key, "app.hotkeys.show") && key.text === undefined) {
+			this.ctx.handleHotkeysCommand();
+			return true;
+		}
 		if (km.matches(key, "app.thinking.toggle")) {
 			this.toggleThinkingBlockVisibility();
 			return true;
