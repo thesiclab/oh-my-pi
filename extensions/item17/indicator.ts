@@ -118,11 +118,19 @@ export async function operatorApi(
   }
 }
 
+function sameReview(a: Review | undefined, b: Review) {
+  return (
+    a?.id === b.id &&
+    a.who === b.who &&
+    a.operation === b.operation &&
+    a.tier === b.tier
+  );
+}
 type UI = Pick<ExtensionUIContext, "reviewRequest" | "notify" | "setStatus">;
 export class OperatorQueue {
   current?: Queue;
   #dialog?: { review: Review; controller: AbortController };
-  #shown = new Set<string>();
+  #shown = new Map<string, Review>();
   #priority?: string;
   #status?: string;
   constructor(
@@ -133,7 +141,7 @@ export class OperatorQueue {
   prefer(id: string) {
     this.#priority = id;
     this.#shown.delete(id);
-    if (this.#dialog && this.#dialog.review.id !== id) this.#cancel();
+    if (this.current) this.update(this.current);
   }
   #cancel() {
     this.#dialog?.controller.abort();
@@ -148,24 +156,22 @@ export class OperatorQueue {
     if (nextStatus !== this.#status)
       this.ui.setStatus("item17", (this.#status = nextStatus));
     const active = this.#dialog?.review;
+    const priority =
+      this.#priority && reviews?.find((r) => r.id === this.#priority);
     if (
       active &&
-      !reviews?.some(
-        (r) =>
-          r.id === active.id &&
-          r.who === active.who &&
-          r.operation === active.operation &&
-          r.tier === active.tier,
-      )
+      (!reviews?.some((r) => sameReview(r, active)) ||
+        (priority && active.id !== priority.id))
     )
       this.#cancel();
     if (!reviews) return;
-    for (const id of this.#shown)
+    for (const r of reviews)
+      if (!sameReview(this.#shown.get(r.id), r)) this.#shown.delete(r.id);
+    for (const id of this.#shown.keys())
       if (!reviews.some((r) => r.id === id)) this.#shown.delete(id);
+    if (priority) this.#priority = undefined;
     if (this.#dialog) return;
-    const r =
-      reviews.find((x) => x.id === this.#priority && !this.#shown.has(x.id)) ??
-      reviews.find((x) => !this.#shown.has(x.id));
+    const r = priority || reviews.find((x) => !this.#shown.has(x.id));
     if (!r || !this.ui.reviewRequest) return;
     const controller = new AbortController();
     this.#dialog = { review: r, controller };
@@ -188,16 +194,16 @@ export class OperatorQueue {
           now() - this.current.at > 60
         )
           return;
-        this.#shown.add(r.id);
-        if (answer === "action" || answer === "deny")
-          void this.open(
-            `${this.origin}/r/${r.id}${answer === "deny" ? "#deny" : r.tier === "touch" ? "#touch" : ""}`,
-          ).catch(() =>
+        if (answer === "action" || answer === "deny") {
+          const url = `${this.origin}/r/${r.id}${answer === "deny" ? "#deny" : r.tier === "touch" ? "#touch" : ""}`;
+          this.ui.notify(`Confirm on your enrolled device: ${url}`, "info");
+          void this.open(url).catch(() =>
             this.ui.notify(
-              "Could not open the approval page. See /approvals.",
+              `No browser opened. Open this exact link on your enrolled device: ${url}`,
               "warning",
             ),
           );
+        }
       })
       .catch(() => {
         if (!controller.signal.aborted)
@@ -208,7 +214,7 @@ export class OperatorQueue {
       })
       .finally(() => {
         if (controller.signal.aborted) return;
-        this.#shown.add(r.id);
+        this.#shown.set(r.id, r);
         this.#dialog = undefined;
         this.update(this.current);
       });

@@ -56,6 +56,7 @@ export type ApprovalChoice =
 export interface ApprovalDialogOptions {
 	readonly actionLabel?: string;
 	onDismiss?(): void;
+	readonly reviewInput?: { key(key: KeyEvent): boolean; paste(paste: PasteEvent): boolean };
 	/** The whole call, shown by Details. */
 	readonly fullPrompt?: string;
 	readonly grants?: readonly ApprovalGrant[];
@@ -305,9 +306,10 @@ export function ApprovalDialog(props: ApprovalDialogProps): JSXNode {
 					draft.handleInput(key);
 					return true;
 				}
-				return false;
+				return options.reviewInput?.key(key) ?? false;
 			}}
 			onPaste={paste => {
+				if (options.reviewInput) return options.reviewInput.paste(paste);
 				if (!options.draft) return false;
 				resetCountdown();
 				options.draft.handlePaste(paste);

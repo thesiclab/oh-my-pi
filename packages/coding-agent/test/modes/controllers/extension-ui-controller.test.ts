@@ -617,6 +617,36 @@ describe("ExtensionUiController tool approval", () => {
 		return { h, pending };
 	}
 
+	it("preserves focus in another view when a review appears or resolves elsewhere", async () => {
+		const h = makeHarness();
+		const ui = await h.init();
+		const elsewhere = new UiNode("row", {});
+		h.ctx.shell.focus(elsewhere);
+		const life = new AbortController();
+		const review = ui.reviewRequest!("Background review", "Inspect", life.signal);
+		expect(h.screen()).toContain("Background review");
+		expect(h.ctx.shell.focused()).toBe(elsewhere);
+		life.abort();
+		await review;
+		expect(h.ctx.shell.focused()).toBe(elsewhere);
+	});
+
+	it("lets the operator draft and reclaim the same pending review without answering it", async () => {
+		const h = makeHarness();
+		const ui = await h.init();
+		const review = ui.reviewRequest!("Background review", "Inspect", new AbortController().signal);
+		h.press("tab");
+		expect(h.composerFocused()).toBe(true);
+		h.term.type("keep working");
+		expect(h.controller.focusAsk()).toBe(true);
+		h.term.paste(" on this");
+		expect(h.composer.text()).toBe("keep working on this");
+		expect(h.approvalSlot()).toBe(true);
+		h.controller.focusAsk();
+		h.press("escape");
+		expect(await review).toBeUndefined();
+	});
+
 	it("runs a tool permission ahead of an unanswered operator review and then restores the review", async () => {
 		const h = makeHarness();
 		const ui = await h.init();

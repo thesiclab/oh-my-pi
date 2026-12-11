@@ -53,22 +53,14 @@ const names = new Map(
 );
 const badConfig = "Item 17: configure site.json in the trusted extension directory. Tool calls are blocked.";
 
-// The gate answers a parked call with HTTP 423 "<row>: <tier> required; <origin>/r/<request id>".
-const parkedRe = /([A-Za-z0-9_.:-]{1,120}): (window|touch) (?:approval )?required; (\S{1,240})\/r\/(q\d{14}-[0-9a-f]{8})(?![0-9A-Za-z_/-])/;
-
-/**
- * Plain words for a tool result the gate parked, or undefined. The link must sit on the configured origin and the
- * request must be one the adapter lists as waiting, so tool output cannot invent an approval to chase. The
- * note rebuilds the link from the origin and the id instead of echoing the text.
- */
-export function parkedNote(text: string, origin: string, waiting: ReadonlySet<string>): string | undefined {
+// An MCP error is not an authenticated receipt. Never infer who owns a request or link to a ceremony from it.
+const parkedRe = /(?:(?:[\w.-]+: (window|touch) (?:approval )?required; )|(?:Cloudflare approval required: ))(https:\/\/[^\s/]{1,240})\/r\/(q\d{14}-[0-9a-f]{8})(?=$|[ ;\n])/;
+export function parkedNote(text: string, origin: string, waiting: readonly { id: string; tier: "window" | "touch" }[]): string | undefined {
 	const m = parkedRe.exec(text);
-	if (!m) return;
-	const [, row, tier, prefix, id] = m;
-	if (prefix !== origin || !waiting.has(id)) return;
-	const link = `${origin}/r/${id}${tier === "touch" ? "#touch" : ""}`;
-	const how = tier === "window" ? "review this request" : "approve this one request (one touch)";
-	return `Item 17: this call is waiting for approval (${row}, ${tier}). The operator needs to ${how} at ${link}, then the call can be run again. Do not retry another way.`;
+	if (!m || m[2] !== origin) return;
+	const review = waiting.find(r => r.id === m[3]);
+	if (!review || (m[1] && m[1] !== review.tier)) return;
+	return `Item 17 lists a pending ${review.tier} request. The operator can inspect it in Trailcam with /approvals ${review.id}. Do not retry this call by another route.`;
 }
 
 /**
@@ -94,6 +86,7 @@ export function guardTargets(
 
 export default async function item17(pi: ExtensionAPI) {
 	const config = await loadSite();
+	const shortcut = config?.windowShortcut ?? "ctrl+alt+w";
 	let operator: OperatorMonitor | undefined;
 	function start(ctx: ExtensionContext) {
 		operator?.stop();
@@ -103,6 +96,10 @@ export default async function item17(pi: ExtensionAPI) {
 			ctx.ui.notify(badConfig, "error");
 			return;
 		}
+		if (pi.getShortcutConflict(shortcut)) ctx.ui.notify(
+			`Item 17: ${shortcut} conflicts with a Trailcam binding. Use /approvals window or change windowShortcut in site.json.`,
+			"warning",
+		);
 		operator = monitor(config.approvalOrigin, ctx.ui, async url => {
 			const launcher = Bun.spawn([...config.openPage, url], {
 				cwd: os.homedir(), stdin: "ignore", stdout: "ignore", stderr: "ignore",
@@ -110,20 +107,20 @@ export default async function item17(pi: ExtensionAPI) {
 			if ((await launcher.exited) !== 0) throw new Error("Approval page did not open");
 		}, (origin, route, signal) => operatorApi(origin, route, signal, config.approvalAddress));
 	}
-	pi.registerShortcut(config?.windowShortcut ?? "ctrl+alt+w", {
+	pi.registerShortcut(shortcut, {
 		description: "Request an Item 17 approval window",
 		handler: ctx => {
 			if (ctx.agent.kind === "main" && ctx.mode === "tui" && ctx.hasUI) return operator?.requestWindow();
 		},
 	});
 	pi.registerCommand("approvals", {
-		description: "List waiting Item 17 requests or review one by ID",
+		description: "List Item 17 requests, review an ID, or request a window",
 		handler: async (args, ctx) => {
 			const q = operator?.queue.current;
 			const id = args.trim();
+			if (id === "window" && ctx.agent.kind === "main" && ctx.mode === "tui" && ctx.hasUI) return operator?.requestWindow();
 			if (id && q?.reviews.some(r => r.id === id)) {
 				operator?.queue.prefer(id);
-				operator?.queue.update(q);
 				return;
 			}
 			ctx.ui.notify(config ? approvalsText(q, config.approvalOrigin) : badConfig, q?.reviews.length ? "warning" : "info");
@@ -135,8 +132,7 @@ export default async function item17(pi: ExtensionAPI) {
 		const queue = operator?.queue.current;
 		if (!config || !queue || Date.now() / 1000 - queue.at > 60) return;
 		const text = event.content.map(c => (c.type === "text" ? c.text : "")).join("\n");
-		const waiting = new Set(queue.reviews.map(r => r.id));
-		const note = parkedNote(text, config.approvalOrigin, waiting);
+		const note = parkedNote(text, config.approvalOrigin, queue.reviews);
 		if (!note) return;
 		return { content: [...event.content, { type: "text", text: note }] };
 	});

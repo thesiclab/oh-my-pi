@@ -18,8 +18,8 @@ for await (const line of createInterface({input:process.stdin})) {
  if(res.status!==202) process.stdout.write((await res.text())+'\\n');
 }`;
 
-test.skipIf(process.platform !== "linux")(
-  "the active TUI discovers MCP over the configured pipe and hands a pending review to the authenticated page",
+for (const shortcut of ["ctrl+alt+w", "ctrl+o"] as const) test.skipIf(process.platform !== "linux")(
+  `the active TUI hands off Touch and requests a window with ${shortcut} configured`,
   async () => {
     using temp = TempDir.createSync("item17-");
     const home = temp.path();
@@ -61,12 +61,18 @@ test.skipIf(process.platform !== "linux")(
     ]);
     if (made.exitCode !== 0)
       throw new Error("Could not create offline fixture certificate");
+    let transportProbe = false;
+    const probePaths: string[] = [];
     using service = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
       tls: { cert: Bun.file(cert), key: Bun.file(key) },
       fetch(req) {
         const route = new URL(req.url).pathname;
+        if (transportProbe) {
+          probePaths.push(route);
+          return route === "/api/reviews" ? Response.redirect(`${origin}/redirected`, 307) : Response.json({ ok: true });
+        }
         if (
           !["/api/reviews", "/api/window/begin"].includes(route) ||
           req.method !== "POST" ||
@@ -85,26 +91,10 @@ test.skipIf(process.platform !== "linux")(
           window_until: windowOpen
             ? Math.floor(Date.now() / 1000) + 3600
             : null,
-          reviews:
-            windowRequested && !windowOpen
-              ? [
-                  {
-                    id: windowId,
-                    tier: "touch",
-                    who: "approval service",
-                    operation: "Open fixture window",
-                  },
-                ]
-              : pending
-                ? [
-                    {
-                      id: rid,
-                      who: "job:sample",
-                      operation: "Review sample change",
-                      tier: "touch",
-                    },
-                  ]
-                : [],
+          reviews: [
+            ...(pending ? [{ id: rid, who: "job:sample", operation: "Review sample change", tier: "touch" }] : []),
+            ...(windowRequested && !windowOpen ? [{ id: windowId, tier: "touch", who: "approval service", operation: "Open fixture window" }] : []),
+          ],
         });
       },
     });
@@ -119,7 +109,7 @@ test.skipIf(process.platform !== "linux")(
       JSON.stringify({
         approvalOrigin: origin,
         approvalAddress: "127.0.0.1",
-        windowShortcut: "ctrl+alt+w",
+        windowShortcut: shortcut,
         openPage: [process.execPath, opener, socket],
         guard: [process.execPath, "-e", "await Bun.stdin.text()"],
       }),
@@ -201,6 +191,18 @@ test.skipIf(process.platform !== "linux")(
       HTTPS_PROXY: "http://127.0.0.1:9",
       AWS_EC2_METADATA_DISABLED: "true",
     };
+    if (shortcut !== "ctrl+o") {
+      transportProbe = true;
+      const probe = Bun.spawn([process.execPath, "-e", `
+        import { operatorApi } from ${JSON.stringify(path.join(root, "extensions/item17/indicator.ts"))};
+        for (const name of ["wrong.fixture.invalid", "approval.fixture.invalid"]) {
+          try { await operatorApi("https://" + name + ":${service.port}", "reviews", new AbortController().signal, "127.0.0.1"); process.exit(1); }
+          catch { /* both must fail closed */ }
+        }`], { env, cwd: project, stderr: "pipe" });
+      expect(await probe.exited).toBe(0);
+      expect(probePaths).toEqual(["/api/reviews"]); // no HTTP on a name mismatch, no redirect hop
+      transportProbe = false;
+    }
     // Trust through the public command, not by manufacturing trust-store entries.
     const trust = Bun.spawn([launcher, "trust", app], {
       cwd: project,
@@ -253,6 +255,7 @@ test.skipIf(process.platform !== "linux")(
           throw new Error(`Pipe not discovered:\n${vt.text()}`);
         }),
       ]);
+      if (shortcut === "ctrl+o") await until(() => vt.text().includes("conflicts with a Trailcam binding"));
       // A call from the site's operator identity parks at the gate after this TUI is running.
       const parked = await fetch("http://localhost/mcp/cloudflare", {
         unix: socket,
@@ -270,16 +273,12 @@ test.skipIf(process.platform !== "linux")(
           vt.text().includes("Review sample change") &&
           vt.text().includes("Open approval page"),
       );
-      await Bun.sleep(550); // native approval arming interval
-      tty.write("\r");
-      await until(() => !vt.text().includes("Open approval page"));
-      // The configured opener receives only the pinned origin and the gate's request id.
-      expect(await Promise.race([opened.promise, proc.exited])).toBe(
-        `${origin}/r/${rid}#touch`,
-      );
-      expect(pending).toBe(true);
-      pending = false;
-      tty.write("\x1b[119;7u"); // Kitty protocol: Ctrl+Alt+W
+      if (shortcut === "ctrl+o") {
+        // Reserved key: preserve Trailcam's binding. The slash command still works over SSH.
+        tty.write("\t");
+        tty.write("/approvals window");
+        tty.write("\r");
+      } else tty.write("\x1b[119;7u"); // Kitty protocol: Ctrl+Alt+W
       await until(
         () =>
           vt.text().includes("Open fixture window") &&
@@ -289,9 +288,18 @@ test.skipIf(process.platform !== "linux")(
       windowOpen = true; // the fixture phone completed its own ceremony
       await until(
         () =>
-          !vt.text().includes("Open fixture window") &&
+          vt.text().includes("Review sample change") &&
           vt.text().includes("Window open until"),
       );
+      await Bun.sleep(550); // native approval arming interval
+      tty.write("\r");
+      await until(() => !vt.text().includes("Open approval page"));
+      // The configured opener receives only the pinned origin and the gate's request id.
+      expect(await Promise.race([opened.promise, proc.exited])).toBe(
+        `${origin}/r/${rid}#touch`,
+      );
+      expect(pending).toBe(true);
+      pending = false;
     } finally {
       proc.kill();
       await proc.exited;

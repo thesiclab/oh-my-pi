@@ -86,6 +86,7 @@ defineRolePainter("col", "omp.editor.ask.approval", (node, cx): Block => {
 					approve,
 					deny,
 				];
+	if (term.dismissible) hints.push(`Tab draft · ${bindingGlyph("app.thinking.cycle", "shift+tab", theme)} review`);
 	if (term.expandable) hints.push(`${expandKeyLabel(theme)} ${term.expanded ? "less" : "details"}`);
 	// A draft holds the keys: no scrolling, and typing already steers.
 	if (!term.drafting) {
