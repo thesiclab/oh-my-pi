@@ -5,6 +5,8 @@ export function brandCliText(text: string, appName: string): string {
 	return text.replace(
 		/[A-Za-z][\w+.-]*:\/\/[^\s`"'<>]+|"(?:[^"\\\n]|\\.)*"|(^|[\s`([{>$;&|])((?:\x1b\[[\d;]*m)*)(Oh My Pi|OMP|omp)(?=(?:\x1b\[[\d;]*m)*(?:$|[\s`"')\]},!?;&|]|[.:](?=\s|$)))/gu,
 		(match, before: string, sgr: string, brand: string | undefined) =>
-			brand === undefined ? match : `${before}${sgr}${brand === "omp" ? appName : brand === "OMP" ? "Trailcam" : "Trailcam CLI"}`,
+			brand === undefined
+				? match
+				: `${before}${sgr}${brand === "omp" ? appName : brand === "OMP" ? "Trailcam" : "Trailcam CLI"}`,
 	);
 }

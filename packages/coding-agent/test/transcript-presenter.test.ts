@@ -319,7 +319,10 @@ describe("extension transcript presenters", () => {
 		const pane = (side: "left" | "right") => {
 			const rows = term.screen();
 			return rows
-				.slice(0, rows.findIndex(row => row.includes("F6 view")))
+				.slice(
+					0,
+					rows.findIndex(row => row.includes("F6 view")),
+				)
 				.map(row => (side === "left" ? row.slice(0, 60) : row.slice(60)))
 				.join("\n");
 		};

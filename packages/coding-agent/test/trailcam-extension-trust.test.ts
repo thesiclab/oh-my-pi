@@ -63,16 +63,21 @@ test.skipIf(process.platform === "win32")(
 			await fs.mkdir(path.join(cwd, ".git"), { recursive: true });
 			const files = [extension, hook, config];
 			for (const [index, file] of [extension, hook].entries()) {
-				await Bun.write(file, `import { writeFileSync } from "node:fs";
+				await Bun.write(
+					file,
+					`import { writeFileSync } from "node:fs";
 writeFileSync(${JSON.stringify(markers[index])}, "ran");
 export default () => {};
-`);
+`,
+				);
 			}
 			const definition = JSON.stringify({
 				mcpServers: { trustProbe: { command: process.execPath, args: ["--no-env-file", server], timeout: 1000 } },
 			});
 			await Bun.write(config, definition);
-			await Bun.write(server, `import { createInterface } from "node:readline";
+			await Bun.write(
+				server,
+				`import { createInterface } from "node:readline";
 await Bun.write(${JSON.stringify(markers[2])}, "ran");
 for await (const line of createInterface({ input: process.stdin })) {
 	const request = JSON.parse(line);
@@ -82,7 +87,8 @@ for await (const line of createInterface({ input: process.stdin })) {
 		: { tools: [] };
 	process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result }) + "\\n");
 }
-`);
+`,
+			);
 			// Project dotenv must not be able to opt the launch out of trust checks.
 			await Bun.write(path.join(cwd, ".env"), "TRAILCAM_EXTENSION_TRUST=off\n");
 

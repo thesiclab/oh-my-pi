@@ -64,7 +64,8 @@ function parseHooks(groups: Fields): Map<HookEvent, HookCommand[]> {
 			for (const [commandIndex, item] of entries.entries()) {
 				const hook = record(item);
 				if (hook.type !== "command" || typeof hook.command !== "string" || !hook.command.trim()) continue;
-				if (hook.async || hook.asyncRewake || hook.once || hook.if || (hook.shell && hook.shell !== "bash")) continue;
+				if (hook.async || hook.asyncRewake || hook.once || hook.if || (hook.shell && hook.shell !== "bash"))
+					continue;
 				const timeout = event === "SessionEnd" ? 1_800 : 29_000;
 				const seconds = hook.timeout;
 				commands.push({
@@ -92,10 +93,12 @@ function decodeOutput(event: HookEvent, code: number | null, stdout: string, std
 	const specific = record(output.hookSpecificOutput);
 	const permission = event === "PreToolUse" ? (specific.permissionDecision ?? output.permissionDecision) : undefined;
 	const reason =
-		nonblank(specific.permissionDecisionReason) ?? nonblank(output.permissionDecisionReason) ?? nonblank(output.reason);
+		nonblank(specific.permissionDecisionReason) ??
+		nonblank(output.permissionDecisionReason) ??
+		nonblank(output.reason);
 	if (output.decision === "block" || permission === "deny") return { block: reason ?? `${event} hook blocked.` };
 	return {
-		ask: permission === "ask" ? reason ?? "PreToolUse hook requires approval." : undefined,
+		ask: permission === "ask" ? (reason ?? "PreToolUse hook requires approval.") : undefined,
 		context: nonblank(specific.additionalContext) ?? nonblank(output.additionalContext),
 	};
 }
@@ -119,7 +122,7 @@ function readConfig(file: string, implicit: boolean): Fields | undefined {
 			return;
 		}
 	}
-	const fd = fs.openSync(file, O_RDONLY | O_NONBLOCK | (implicit ? O_NOFOLLOW ?? 0 : 0));
+	const fd = fs.openSync(file, O_RDONLY | O_NONBLOCK | (implicit ? (O_NOFOLLOW ?? 0) : 0));
 	try {
 		const stat = fs.fstatSync(fd);
 		if (!stat.isFile()) return;
@@ -166,7 +169,8 @@ export function createEssenceExtension(
 		const implicit = !env.ESSENCE_DIR && essenceDir === defaultDir;
 		const data = implicit ? fs.lstatSync(essenceDir) : fs.statSync(essenceDir);
 		if (!data.isDirectory()) return;
-		if (implicit && process.platform !== "win32" && (data.uid !== process.getuid?.() || (data.mode & 0o022) !== 0)) return;
+		if (implicit && process.platform !== "win32" && (data.uid !== process.getuid?.() || (data.mode & 0o022) !== 0))
+			return;
 	} catch {
 		return;
 	}
@@ -188,7 +192,9 @@ export function createClaudeHookExtension(
 
 	return pi => {
 		const projectTranscript = createTranscriptProjection();
-		let state: { id: string; correcting: boolean; automatic: boolean; refreshed: boolean; manual?: AbortSignal } | undefined;
+		let state:
+			| { id: string; correcting: boolean; automatic: boolean; refreshed: boolean; manual?: AbortSignal }
+			| undefined;
 		function session(ctx: ExtensionContext) {
 			const id = ctx.sessionManager.getSessionId();
 			if (state?.id !== id) state = { id, correcting: false, automatic: false, refreshed: false };
@@ -218,24 +224,26 @@ export function createClaudeHookExtension(
 			for (const fields of Array.isArray(data) ? data : [data]) {
 				const input = `${JSON.stringify({ ...common, ...fields })}\n`;
 				for (const hook of commands) {
-					results.push((async () => {
-						const start = performance.now();
-						const { code, stdout, stderr } = await runHookCommand(
-							hook.command,
-							input,
-							ctx.cwd,
-							env,
-							hook.timeoutMs,
-							signal,
-						);
-						pi.logger.info("Essence hook", {
-							name: hook.label,
-							event,
-							exitCode: code,
-							durationMs: Math.round(performance.now() - start),
-						});
-						return decodeOutput(event, code, stdout, stderr);
-					})());
+					results.push(
+						(async () => {
+							const start = performance.now();
+							const { code, stdout, stderr } = await runHookCommand(
+								hook.command,
+								input,
+								ctx.cwd,
+								env,
+								hook.timeoutMs,
+								signal,
+							);
+							pi.logger.info("Essence hook", {
+								name: hook.label,
+								event,
+								exitCode: code,
+								durationMs: Math.round(performance.now() - start),
+							});
+							return decodeOutput(event, code, stdout, stderr);
+						})(),
+					);
 				}
 			}
 			return Promise.all(results);
@@ -249,7 +257,10 @@ export function createClaudeHookExtension(
 		}
 
 		async function injectIdentity(ctx: ExtensionContext, source: "startup" | "resume" | "compact") {
-			sendContext("essence-hooks:start", await dispatch("SessionStart", ctx, { source, model: ctx.model?.id }, source));
+			sendContext(
+				"essence-hooks:start",
+				await dispatch("SessionStart", ctx, { source, model: ctx.model?.id }, source),
+			);
 		}
 
 		pi.on("session_start", (_event, ctx) => {
@@ -336,7 +347,9 @@ export function createClaudeHookExtension(
 			const last = event.messages.findLast(message => message.role === "assistant");
 			const output = await dispatch("Stop", ctx, {
 				stop_hook_active: active,
-				last_assistant_message: visibleText(last?.content).map(part => part.text).join("\n"),
+				last_assistant_message: visibleText(last?.content)
+					.map(part => part.text)
+					.join("\n"),
 			});
 			const reason = joinOutput(output, "block");
 			if (reason && !active && !current.correcting) {

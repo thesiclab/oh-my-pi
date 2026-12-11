@@ -3495,10 +3495,14 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 		// and this session's own autoresearch/custom-tool factories stay with this session.
 		const rebindableInlineExtensionCount = options.extensions?.length ?? 0;
 		if (!restrictToolNames && options.topLevelExtensions?.length) {
-			const factories = options.topLevelExtensions.filter(({ fallbackFor }) => !fallbackFor || !(
-				extensionsResult.extensions.some(ext => ext.resolvedPath === fallbackFor) ||
-				options.deferredExtensionPaths?.includes(fallbackFor)
-			));
+			const factories = options.topLevelExtensions.filter(
+				({ fallbackFor }) =>
+					!fallbackFor ||
+					!(
+						extensionsResult.extensions.some(ext => ext.resolvedPath === fallbackFor) ||
+						options.deferredExtensionPaths?.includes(fallbackFor)
+					),
+			);
 			inlineExtensions.splice(rebindableInlineExtensionCount, 0, ...factories);
 		}
 		if (inlineExtensions.length > 0) {

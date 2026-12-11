@@ -618,49 +618,65 @@ export class ExtensionUiController {
 	async #reviewRequest(message: string, action: string, signal: AbortSignal): Promise<"action" | "deny" | undefined> {
 		// Never hold a tool permission, forward to collab, or interpret steering as an operator decision.
 		while (!signal.aborted) {
-			const answer = await this.#presentDialog<"action" | "deny" | "resume">({ kind: "user" }, signal, settle => {
-				const { composer, shell } = this.ctx;
-				const takeFocus = this.#composerFocused() && !composer.text() && !composer.pendingImages.length;
-				const fieldPath = () => pathTo([composer.node], composer.field);
-				const contextFor = (path: UiNode[]) => widgetContext(path, {
-					focus: target => shell.focus(target), pageRows: shell.size().rows,
-				});
-				const slot = shell.dock.slot("approval");
-				let node: UiNode | undefined;
-				slot.set(() => (node = singleNode(ApprovalDialog({
-					prompt: message,
-					options: {
-						actionLabel: action, fullPrompt: message, onDismiss: () => settle(undefined),
-						reviewInput: {
-							key: key => {
-								this.#focusComposer();
-								if (key.id === "tab") return true;
-								const path = fieldPath();
-								if (!bubbleKey(path, key)) widgetFor(composer.field)?.key?.(composer.field, key, contextFor(path));
-								return true;
-							},
-							paste: paste => {
-								this.#focusComposer();
-								const path = fieldPath();
-								if (!bubblePaste(path, paste)) widgetFor(composer.field)?.paste?.(composer.field, paste, contextFor(path));
-								return true;
-							},
-						},
-					},
-					onApprove: () => settle("action"),
-					onDeny: () => settle("deny"),
-				}))));
-				this.#reviewNode = node;
-				if (takeFocus && node) shell.focus(node);
-				this.#pauseReview = () => settle("resume");
-				return () => {
-					const heldKeys = node !== undefined && shell.focused() === node;
-					this.#pauseReview = undefined;
-					this.#reviewNode = undefined;
-					slot.clear();
-					if (heldKeys) this.#focusComposer();
-				};
-			}, true);
+			const answer = await this.#presentDialog<"action" | "deny" | "resume">(
+				{ kind: "user" },
+				signal,
+				settle => {
+					const { composer, shell } = this.ctx;
+					const takeFocus = this.#composerFocused() && !composer.text() && !composer.pendingImages.length;
+					const fieldPath = () => pathTo([composer.node], composer.field);
+					const contextFor = (path: UiNode[]) =>
+						widgetContext(path, {
+							focus: target => shell.focus(target),
+							pageRows: shell.size().rows,
+						});
+					const slot = shell.dock.slot("approval");
+					let node: UiNode | undefined;
+					slot.set(
+						() =>
+							(node = singleNode(
+								ApprovalDialog({
+									prompt: message,
+									options: {
+										actionLabel: action,
+										fullPrompt: message,
+										onDismiss: () => settle(undefined),
+										reviewInput: {
+											key: key => {
+												this.#focusComposer();
+												if (key.id === "tab") return true;
+												const path = fieldPath();
+												if (!bubbleKey(path, key))
+													widgetFor(composer.field)?.key?.(composer.field, key, contextFor(path));
+												return true;
+											},
+											paste: paste => {
+												this.#focusComposer();
+												const path = fieldPath();
+												if (!bubblePaste(path, paste))
+													widgetFor(composer.field)?.paste?.(composer.field, paste, contextFor(path));
+												return true;
+											},
+										},
+									},
+									onApprove: () => settle("action"),
+									onDeny: () => settle("deny"),
+								}),
+							)),
+					);
+					this.#reviewNode = node;
+					if (takeFocus && node) shell.focus(node);
+					this.#pauseReview = () => settle("resume");
+					return () => {
+						const heldKeys = node !== undefined && shell.focused() === node;
+						this.#pauseReview = undefined;
+						this.#reviewNode = undefined;
+						slot.clear();
+						if (heldKeys) this.#focusComposer();
+					};
+				},
+				true,
+			);
 			if (answer !== "resume") return answer;
 		}
 	}
@@ -1579,33 +1595,41 @@ export class ExtensionUiController {
 		dialogOptions?: InteractiveSelectorDialogOptions,
 		extra?: { slider?: HookSelectorSlider; kind?: DialogKind },
 	): Promise<string | undefined> {
-		return this.#presentDialog({ kind: dialogOptions?.hostOnly ? "user" : extra?.kind ?? "question", msg: title, hostOnly: dialogOptions?.hostOnly }, dialogOptions?.signal, settle => {
-			const maxVisible = Math.max(4, Math.min(15, this.ctx.shell.size().rows - 12));
-			// Left/Right report the key, then dismiss the selector.
-			const thenCancel = (key: "onLeft" | "onRight") =>
-				dialogOptions?.[key] &&
-				(() => {
-					dialogOptions[key]?.();
-					settle(undefined);
-				});
-			this.ctx.hookSelector = this.#showEditorAreaDialog(
-				() =>
-					HookSelector({
-						...dialogOptions,
-						initialIndex: dialogOptions?.initialIndex,
-						title,
-						options,
-						onSelect: option => settle(option),
-						onCancel: () => settle(undefined),
-						onLeft: thenCancel("onLeft"),
-						onRight: thenCancel("onRight"),
-						maxVisible,
-						slider: extra?.slider,
-					}),
-				focusKind("picker", "list"),
-			);
-			return () => this.hideHookSelector();
-		});
+		return this.#presentDialog(
+			{
+				kind: dialogOptions?.hostOnly ? "user" : (extra?.kind ?? "question"),
+				msg: title,
+				hostOnly: dialogOptions?.hostOnly,
+			},
+			dialogOptions?.signal,
+			settle => {
+				const maxVisible = Math.max(4, Math.min(15, this.ctx.shell.size().rows - 12));
+				// Left/Right report the key, then dismiss the selector.
+				const thenCancel = (key: "onLeft" | "onRight") =>
+					dialogOptions?.[key] &&
+					(() => {
+						dialogOptions[key]?.();
+						settle(undefined);
+					});
+				this.ctx.hookSelector = this.#showEditorAreaDialog(
+					() =>
+						HookSelector({
+							...dialogOptions,
+							initialIndex: dialogOptions?.initialIndex,
+							title,
+							options,
+							onSelect: option => settle(option),
+							onCancel: () => settle(undefined),
+							onLeft: thenCancel("onLeft"),
+							onRight: thenCancel("onRight"),
+							maxVisible,
+							slider: extra?.slider,
+						}),
+					focusKind("picker", "list"),
+				);
+				return () => this.hideHookSelector();
+			},
+		);
 	}
 
 	hideHookSelector(): void {
@@ -1632,24 +1656,32 @@ export class ExtensionUiController {
 		dialogOptions?: ExtensionUIDialogOptions,
 		extra?: { kind?: DialogKind },
 	): Promise<string | undefined> {
-		return this.#presentDialog({ kind: dialogOptions?.hostOnly ? "user" : extra?.kind ?? "question", msg: title, hostOnly: dialogOptions?.hostOnly }, dialogOptions?.signal, settle => {
-			this.ctx.hookInput = this.#showEditorAreaDialog(
-				() =>
-					HookInput({
-						title,
-						placeholder,
-						options: {
-							timeout: dialogOptions?.timeout,
-							onTimeout: dialogOptions?.onTimeout,
-							secret: dialogOptions?.secret,
-						},
-						onSubmit: value => settle(value),
-						onCancel: () => settle(undefined),
-					}),
-				focusKind("input"),
-			);
-			return () => this.hideHookInput();
-		});
+		return this.#presentDialog(
+			{
+				kind: dialogOptions?.hostOnly ? "user" : (extra?.kind ?? "question"),
+				msg: title,
+				hostOnly: dialogOptions?.hostOnly,
+			},
+			dialogOptions?.signal,
+			settle => {
+				this.ctx.hookInput = this.#showEditorAreaDialog(
+					() =>
+						HookInput({
+							title,
+							placeholder,
+							options: {
+								timeout: dialogOptions?.timeout,
+								onTimeout: dialogOptions?.onTimeout,
+								secret: dialogOptions?.secret,
+							},
+							onSubmit: value => settle(value),
+							onCancel: () => settle(undefined),
+						}),
+					focusKind("input"),
+				);
+				return () => this.hideHookInput();
+			},
+		);
 	}
 
 	hideHookInput(): void {
@@ -1672,25 +1704,33 @@ export class ExtensionUiController {
 		dialogOptions?: ExtensionUIDialogOptions,
 		extra?: { promptStyle?: boolean; kind?: DialogKind },
 	): Promise<string | undefined> {
-		return this.#presentDialog({ kind: dialogOptions?.hostOnly ? "user" : extra?.kind ?? "question", msg: title, hostOnly: dialogOptions?.hostOnly }, dialogOptions?.signal, settle => {
-			this.ctx.hookEditor = this.#showEditorAreaDialog(
-				() =>
-					HookEditor({
-						title,
-						prefill,
-						options: {
-							promptStyle: extra?.promptStyle,
-							externalEditor: this.#editDialogExternally,
-							maxHeight: this.#dialogEditorRows(),
-						},
-						vim: this.ctx.dialogVim(),
-						onSubmit: value => settle(value),
-						onCancel: () => settle(undefined),
-					}),
-				focusKind("editor"),
-			);
-			return () => this.hideHookEditor();
-		});
+		return this.#presentDialog(
+			{
+				kind: dialogOptions?.hostOnly ? "user" : (extra?.kind ?? "question"),
+				msg: title,
+				hostOnly: dialogOptions?.hostOnly,
+			},
+			dialogOptions?.signal,
+			settle => {
+				this.ctx.hookEditor = this.#showEditorAreaDialog(
+					() =>
+						HookEditor({
+							title,
+							prefill,
+							options: {
+								promptStyle: extra?.promptStyle,
+								externalEditor: this.#editDialogExternally,
+								maxHeight: this.#dialogEditorRows(),
+							},
+							vim: this.ctx.dialogVim(),
+							onSubmit: value => settle(value),
+							onCancel: () => settle(undefined),
+						}),
+					focusKind("editor"),
+				);
+				return () => this.hideHookEditor();
+			},
+		);
 	}
 
 	hideHookEditor(): void {

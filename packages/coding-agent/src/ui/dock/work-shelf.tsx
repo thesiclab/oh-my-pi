@@ -18,10 +18,15 @@ interface Result {
 
 /** Render the current plan and observer roster, not a second log of work transitions. */
 export class WorkShelf {
-	readonly #roster = signal<{ sessions: readonly ObservableSession[]; refs: readonly AgentRecordLike[] } | undefined>(undefined);
+	readonly #roster = signal<{ sessions: readonly ObservableSession[]; refs: readonly AgentRecordLike[] } | undefined>(
+		undefined,
+	);
 	readonly #plan = computed(() => this.todo.phases().flatMap(phase => phase.tasks));
-	readonly #open = computed(() => this.#plan().filter(task => !isClosedTodo(task)).sort((a, b) =>
-		Number(b.status === "in_progress") - Number(a.status === "in_progress")));
+	readonly #open = computed(() =>
+		this.#plan()
+			.filter(task => !isClosedTodo(task))
+			.sort((a, b) => Number(b.status === "in_progress") - Number(a.status === "in_progress")),
+	);
 	readonly active = computed(() => this.#open().length > 0 || this.agents.entries().length > 0);
 	readonly summary = computed(() => {
 		if (this.active()) return "";
@@ -31,13 +36,23 @@ export class WorkShelf {
 			else if (task.status === "abandoned") counts.cancelled++;
 		}
 		for (const agent of this.#results().values()) counts[agent.status]++;
-		return Object.entries(counts).filter(([, n]) => n).map(([status, n]) => `${n} ${status}`).join(" · ");
+		return Object.entries(counts)
+			.filter(([, n]) => n)
+			.map(([status, n]) => `${n} ${status}`)
+			.join(" · ");
 	});
 
-	constructor(readonly todo: TodoHudModel, readonly agents: SubagentHudModel) {}
+	constructor(
+		readonly todo: TodoHudModel,
+		readonly agents: SubagentHudModel,
+	) {}
 
 	/** Some message-woken agents have a registry run but no new task-observer start. */
-	updateRoster(sessions: readonly ObservableSession[], entries: SubagentEntry[], refs: readonly AgentRecordLike[]): void {
+	updateRoster(
+		sessions: readonly ObservableSession[],
+		entries: SubagentEntry[],
+		refs: readonly AgentRecordLike[],
+	): void {
 		for (const ref of refs) {
 			if (ref.status === "running" && !entries.some(entry => entry.id === ref.id)) {
 				entries.push({ id: ref.id, description: ref.activity ?? ref.displayName });
@@ -57,7 +72,8 @@ export class WorkShelf {
 			results.set(session.id, {
 				status: session.status === "aborted" ? "cancelled" : session.status,
 				observedAt: session.lastUpdate,
-				description: (session.status === "failed" && session.progress?.retryFailure?.errorMessage) || session.description,
+				description:
+					(session.status === "failed" && session.progress?.retryFailure?.errorMessage) || session.description,
 			});
 		}
 		for (const ref of refs) {
@@ -72,9 +88,14 @@ export class WorkShelf {
 			const reply = ref.session?.agent?.state.messages.findLast(message => message.role === "assistant");
 			// Do not replace an explicit task outcome with the later registry idle notification.
 			if (observed && ref.status !== "aborted" && (!reply || reply.timestamp <= observed.observedAt)) continue;
-			const status = ref.status === "aborted" || reply?.stopReason === "aborted" ? "cancelled"
-				: reply?.stopReason === "error" ? "failed"
-				: reply?.stopReason === "stop" || ref.lifecycle?.acceptedAt !== undefined ? "completed" : "settled";
+			const status =
+				ref.status === "aborted" || reply?.stopReason === "aborted"
+					? "cancelled"
+					: reply?.stopReason === "error"
+						? "failed"
+						: reply?.stopReason === "stop" || ref.lifecycle?.acceptedAt !== undefined
+							? "completed"
+							: "settled";
 			results.set(ref.id, { status, description: reply?.errorMessage ?? ref.displayName, observedAt: end });
 		}
 		return results;
@@ -92,7 +113,9 @@ export class WorkShelf {
 			rows.push(`running · ${singleLine(agent.id)}${agent.description ? `: ${singleLine(agent.description)}` : ""}`);
 		}
 		for (const [id, result] of this.#results()) {
-			rows.push(`${result.status} · ${singleLine(id)}${result.description ? `: ${singleLine(result.description)}` : ""}`);
+			rows.push(
+				`${result.status} · ${singleLine(id)}${result.description ? `: ${singleLine(result.description)}` : ""}`,
+			);
 		}
 		return rows.join("\n");
 	}
@@ -117,26 +140,42 @@ export class WorkShelf {
 		const more = tasks.length + agents.length - taskRows - agentRows;
 		return (
 			<col>
-				<text spans={[
-					{ t: " Work", s: "accent strong" },
-					{ t: `${more ? ` · ${more} more` : ""}${hint}`, s: "dim" },
-				]} wrap="none" truncate="end" />
+				<text
+					spans={[
+						{ t: " Work", s: "accent strong" },
+						{ t: `${more ? ` · ${more} more` : ""}${hint}`, s: "dim" },
+					]}
+					wrap="none"
+					truncate="end"
+				/>
 				{tasks.slice(0, taskRows).map(task => (
-					<text spans={[
-						{ t: `   ${task.status === "in_progress" ? "Doing" : "Todo"} · `, s: "muted" },
-						{ t: singleLine(task.content) },
-					]} wrap="none" truncate="end" />
+					<text
+						spans={[
+							{ t: `   ${task.status === "in_progress" ? "Doing" : "Todo"} · `, s: "muted" },
+							{ t: singleLine(task.content) },
+						]}
+						wrap="none"
+						truncate="end"
+					/>
 				))}
 				{agents.slice(0, agentRows).map(agent => {
 					const call = this.agents.livePreview() && agent.call;
-					const detail = call && (call.live || call.error)
-						? `${call.error ? "failed: " : ""}${call.tool}${call.detail ? ` · ${call.detail}` : ""}`
-						: agent.description ?? agent.preview;
-					return <text spans={[
-						{ t: `   ${agent.waiting ? "Waiting" : "Agent"} · `, s: "muted" },
-						{ t: singleLine(agent.id), s: "accent strong" },
-						...(detail ? [{ t: `: ${singleLine(detail)}` }] : []),
-					]} wrap="none" truncate="end" actions={{ click: `subagents.focus=${agent.id}` }} />;
+					const detail =
+						call && (call.live || call.error)
+							? `${call.error ? "failed: " : ""}${call.tool}${call.detail ? ` · ${call.detail}` : ""}`
+							: (agent.description ?? agent.preview);
+					return (
+						<text
+							spans={[
+								{ t: `   ${agent.waiting ? "Waiting" : "Agent"} · `, s: "muted" },
+								{ t: singleLine(agent.id), s: "accent strong" },
+								...(detail ? [{ t: `: ${singleLine(detail)}` }] : []),
+							]}
+							wrap="none"
+							truncate="end"
+							actions={{ click: `subagents.focus=${agent.id}` }}
+						/>
+					);
 				})}
 			</col>
 		);

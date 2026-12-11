@@ -131,24 +131,40 @@ async function createHarness(factory: ExtensionFactory) {
 afterEach(() => vi.restoreAllMocks());
 
 describe("interactive native input ingress", () => {
-	it.each([[ENTER, "steer"], [FOLLOW_UP, "followUp"]])("Essence leaves queued %s input unchanged", async (key, mode) => {
+	it.each([
+		[ENTER, "steer"],
+		[FOLLOW_UP, "followUp"],
+	])("Essence leaves queued %s input unchanged", async (key, mode) => {
 		using temp = TempDir.createSync("trailcam-essence-input-");
 		const settings = temp.join("hooks.json");
-		await Bun.write(settings, JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [
-			{ type: "command", command: "printf 'Private fixture reminder'" },
-		] }] } }));
-		const factory = createEssenceExtension(temp.path(), {
-			PATH: process.env.PATH, ESSENCE_DIR: temp.path(), ESSENCE_HOOKS_FILE: settings,
-		}, temp.path());
+		await Bun.write(
+			settings,
+			JSON.stringify({
+				hooks: {
+					UserPromptSubmit: [{ hooks: [{ type: "command", command: "printf 'Private fixture reminder'" }] }],
+				},
+			}),
+		);
+		const factory = createEssenceExtension(
+			temp.path(),
+			{
+				PATH: process.env.PATH,
+				ESSENCE_DIR: temp.path(),
+				ESSENCE_HOOKS_FILE: settings,
+			},
+			temp.path(),
+		);
 		if (!factory) throw new Error("Missing adapter for interactive input test");
 		const h = await createHarness(factory);
 		h.editor.setText("What changed?");
 		await h.pressSubmit(key);
 		expect(h.prompt.mock.calls).toEqual([["What changed?", expect.objectContaining({ streamingBehavior: mode })]]);
-		expect(h.sentMessages.mock.calls).toEqual([[
-			{ customType: "essence-hooks:prompt", content: "Private fixture reminder", display: false },
-			{ deliverAs: "nextTurn" },
-		]]);
+		expect(h.sentMessages.mock.calls as unknown[]).toEqual([
+			[
+				{ customType: "essence-hooks:prompt", content: "Private fixture reminder", display: false },
+				{ deliverAs: "nextTurn" },
+			],
+		]);
 	});
 
 	it("Ctrl+Enter chains partial text/image transforms and restores materialized images after rejection", async () => {

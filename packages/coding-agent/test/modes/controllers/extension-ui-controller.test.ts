@@ -650,7 +650,11 @@ describe("ExtensionUiController tool approval", () => {
 	it("runs a tool permission ahead of an unanswered operator review and then restores the review", async () => {
 		const h = makeHarness();
 		const ui = await h.init();
-		const review = ui.reviewRequest!("Review background change\nWaiting for phone", "Open approval page", new AbortController().signal);
+		const review = ui.reviewRequest!(
+			"Review background change\nWaiting for phone",
+			"Open approval page",
+			new AbortController().signal,
+		);
 		expect(h.screen()).toContain("Waiting for phone");
 		const tool = h.controller.showCollabAwareApproval(prompt);
 		expect(h.screen()).toContain("Allow tool: bash");

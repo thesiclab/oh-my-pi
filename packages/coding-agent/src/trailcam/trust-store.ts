@@ -207,7 +207,8 @@ export function matchesApproval(entry: Approval, canonical: string, project: boo
 }
 
 export function displayPath(file: string): string {
-	return JSON.stringify(file).replace(/[\u007f-\u009f\p{Cf}\u2028\u2029]/gu, char =>
-		`\\u{${char.codePointAt(0)!.toString(16)}}`,
+	return JSON.stringify(file).replace(
+		/[\u007f-\u009f\p{Cf}\u2028\u2029]/gu,
+		char => `\\u{${char.codePointAt(0)!.toString(16)}}`,
 	);
 }
