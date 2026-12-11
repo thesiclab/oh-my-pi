@@ -1,0 +1,113 @@
+import { expect, it, mock } from "bun:test";
+import { complete } from "../src/stream";
+import { privateChatFetch } from "../src/utils/private-chat-fetch";
+import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import { textEvents } from "./helpers/tai10-anthropic";
+
+const model = getBundledModel("anthropic", "claude-sonnet-4-5");
+const context = {
+	messages: [{ role: "user" as const, content: "hello", timestamp: 1 }],
+};
+const secret = "private-test-note";
+const grant = () => ({
+	read: mock(() => secret),
+	omit: mock((_reason: string) => {}),
+});
+const sse = () =>
+	new Response(
+		textEvents(secret)
+			.map(e => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`)
+			.join(""),
+		{ headers: { "Content-Type": "text/event-stream" } },
+	);
+
+it("omits private notes from public complete with a caller-supplied transport", async () => {
+	const privateChat = grant();
+	const bodies: string[] = [];
+	const reply = await complete(model, context, {
+		apiKey: "test",
+		privateChat,
+		fetch: async (_input, init) => {
+			bodies.push(String(init?.body));
+			return sse();
+		},
+	});
+	expect(reply.stopReason).toBe("stop");
+	expect(bodies).toHaveLength(1);
+	expect(bodies[0]).not.toContain(secret);
+	expect(privateChat.read).not.toHaveBeenCalled();
+	expect(privateChat.omit).toHaveBeenCalledTimes(1);
+});
+
+it("keeps the configured wire alias private on streaming chat but not prewarm or raw diagnostics", async () => {
+	const bodies: string[] = [];
+	using server = Bun.serve({
+		hostname: "127.0.0.1",
+		port: 0,
+		async fetch(request) {
+			const body = await request.text();
+			bodies.push(body);
+			return JSON.parse(body).stream
+				? sse()
+				: Response.json({
+						id: "prewarm",
+						type: "message",
+						role: "assistant",
+						content: [],
+						stop_reason: "max_tokens",
+						usage: { input_tokens: 1, output_tokens: 0 },
+					});
+		},
+	});
+	const alias = {
+		...model,
+		baseUrl: server.url.origin,
+		requestModelId: "configured-wire-model",
+	};
+	const privateChat = grant();
+	const frames: string[] = [];
+	const reply = await complete(alias, context, {
+		apiKey: "test",
+		privateChat,
+		onSseEvent: event => {
+			frames.push(event.data);
+		},
+	});
+	expect(reply.stopReason).toBe("stop");
+	expect(JSON.parse(bodies[0]).model).toBe(alias.requestModelId);
+	expect(bodies[0]).toContain(secret);
+	expect(frames.join("")).not.toContain(secret);
+	const warm = await complete(alias, context, {
+		apiKey: "test",
+		privateChat,
+		prewarm: true,
+	});
+	expect(warm.stopReason).toBe("length");
+	expect(bodies).toHaveLength(2);
+	expect(bodies[1]).not.toContain(secret);
+	expect(privateChat.read).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+	["http://example.invalid", "example.invalid"],
+	["https://example.invalid", "different.invalid"],
+])("omits notes before dispatch to an unverified authority %s (%s)", async (baseUrl, host) => {
+	const privateChat = grant();
+	const target = `${baseUrl}/v1/messages`;
+	const fn = privateChatFetch(
+		async (_input, init) => new Response(String(init?.body)),
+		privateChat,
+		model,
+		baseUrl,
+		target,
+		undefined,
+	);
+	const response = await fn(target, {
+		method: "POST",
+		headers: { host },
+		body: JSON.stringify({ model: model.id, messages: [] }),
+	});
+	expect(await response.text()).not.toContain(secret);
+	expect(privateChat.read).not.toHaveBeenCalled();
+	expect(privateChat.omit).toHaveBeenCalledTimes(1);
+});

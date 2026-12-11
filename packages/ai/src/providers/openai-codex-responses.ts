@@ -1926,7 +1926,7 @@ function codexRawEventObserver(
 	options: OpenAICodexResponsesOptions | undefined,
 	model: Model<"openai-codex-responses">,
 ): ((event: RawSseEvent) => void) | undefined {
-	return options?.onSseEvent ? event => options.onSseEvent?.(event, model) : undefined;
+	return !options?.privateChat && options?.onSseEvent ? event => options.onSseEvent?.(event, model) : undefined;
 }
 
 async function openCodexSseTransport(
@@ -1967,6 +1967,7 @@ async function openCodexSseTransport(
 					model,
 					requestContext.baseUrl,
 					requestContext.url,
+					options?.fetch,
 				),
 				options?.onResponse
 					? response => notifyProviderResponse(options, response, model, response.headers.get("x-request-id"))

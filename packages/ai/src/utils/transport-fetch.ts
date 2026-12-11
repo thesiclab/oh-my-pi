@@ -11,7 +11,6 @@ const lazyCoworkFetch: FetchImpl = async (input, init) => {
 	return fn(input, init);
 };
 import type { Api, FetchImpl, Model } from "../types";
-import { privateChatBody } from "./private-chat-fetch";
 import { getProxyForProvider, withProxyInit } from "./proxy";
 import { createFetchRequestDebugSession, isRequestDebugEnabled } from "./request-debug";
 
@@ -19,6 +18,13 @@ import { createFetchRequestDebugSession, isRequestDebugEnabled } from "./request
 const TRANSPORT_FETCH = Symbol("omp.transportFetch");
 
 type TransportFetch = FetchImpl & { [TRANSPORT_FETCH]?: true };
+/** Internal marker preserved through body signing/compression; never transmitted. */
+export const privateChatBody = Symbol("private chat request body");
+const defaultTransports = new WeakSet<FetchImpl>();
+
+export function usesDefaultTransport(impl: FetchImpl | undefined): boolean {
+	return impl === undefined || defaultTransports.has(impl);
+}
 
 /**
  * The one fetch every inference request goes through. Per call it applies, in
@@ -76,6 +82,7 @@ export function transportFetch(
 	};
 	if (base.preconnect) fetch.preconnect = base.preconnect;
 	fetch[TRANSPORT_FETCH] = true;
+	if (!given) defaultTransports.add(fetch);
 	return fetch;
 }
 

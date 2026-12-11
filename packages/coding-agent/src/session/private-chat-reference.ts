@@ -51,11 +51,13 @@ export function bindPrivateChatReference(
 		omit("the transport destination cannot be verified");
 		return undefined;
 	}
+	const wireModel = model.requestModelId ?? model.id;
 	return {
 		omit,
-		read(provider, id, baseUrl) {
+		read(provider, id, baseUrl, outboundWireModel) {
 			if (
 				source.model !== `${provider}/${id}` ||
+				outboundWireModel !== wireModel ||
 				source.endpoint !== new Bun.CryptoHasher("sha256").update(baseUrl).digest("hex")
 			) {
 				omit("the outbound destination differs from the approved destination");

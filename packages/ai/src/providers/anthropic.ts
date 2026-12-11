@@ -1463,7 +1463,7 @@ const streamAnthropicOnce = (
 		let transportPayload: unknown;
 		let activeAbortTracker = createAbortSourceTracker(options?.signal);
 
-		const onSseEvent = options?.onSseEvent;
+		const onSseEvent = options?.privateChat ? undefined : options?.onSseEvent;
 		const rawSseObserver = onSseEvent ? (event: RawSseEvent) => onSseEvent(event, sourceModel) : undefined;
 		// With server-side fallbacks, tool-call events wait for the turn end: a model that
 		// declines later hands the turn over, and its calls must reach no one.
@@ -1749,7 +1749,7 @@ const streamAnthropicOnce = (
 					thinkingEnabled: options?.thinkingEnabled,
 					thinkingDisplay: options?.thinkingDisplay,
 					fetch: options?.fetch,
-					privateChat: options?.privateChat,
+					privateChat: options?.prewarm ? undefined : options?.privateChat,
 					maxRetryDelayMs: options?.maxRetryDelayMs,
 					copilotCacheKey,
 					copilotCacheSnapshot: copilotCached ?? null,
@@ -3267,6 +3267,7 @@ export function buildAnthropicClientOptions(args: AnthropicClientOptionsArgs): A
 			model,
 			baseUrl ?? "https://api.anthropic.com",
 			`${baseUrl ?? "https://api.anthropic.com"}/v1/messages`,
+			args.fetch,
 		),
 	): AnthropicClientOptionsResult => ({
 		...auth,

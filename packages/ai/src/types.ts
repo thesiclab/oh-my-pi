@@ -565,7 +565,7 @@ export type DiscardedAttemptReason = "empty-completion" | "provider-error";
 export interface StreamOptions {
 	/** Main-chat-only reference. The HTTP transport resolves it after verifying the wire route. */
 	privateChat?: {
-		read(provider: string, model: string, baseUrl: string): string | undefined;
+		read(provider: string, model: string, baseUrl: string, wireModel: string): string | undefined;
 		omit(reason: string): void;
 	};
 	temperature?: number;
