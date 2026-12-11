@@ -191,6 +191,7 @@ import {
 	stripClaudeToolPrefix,
 } from "./anthropic-identity";
 import { fitBedrockAnthropicPayload } from "./bedrock-anthropic";
+import { privateChatFetch } from "../utils/private-chat-fetch";
 import { buildClaudeCodeTlsFetchOptions, resolveAnthropicBaseUrl } from "./anthropic-http-options";
 import {
 	buildBetaHeader,
@@ -679,6 +680,7 @@ export type AnthropicClientOptionsArgs = {
 	/** The request advertises the cache-keepalive beta (OAuth profile). */
 	cacheKeepalive?: boolean;
 	fetch?: FetchImpl;
+	privateChat?: StreamOptions["privateChat"];
 	maxRetryDelayMs?: number;
 	sessionId?: string;
 	/** Parent conversation of a side request; routes OpenCode's `x-opencode-session` (see `applyInferenceHeaders`). */
@@ -1461,7 +1463,7 @@ const streamAnthropicOnce = (
 		let transportPayload: unknown;
 		let activeAbortTracker = createAbortSourceTracker(options?.signal);
 
-		const onSseEvent = options?.onSseEvent;
+		const onSseEvent = options?.privateChat ? undefined : options?.onSseEvent;
 		const rawSseObserver = onSseEvent ? (event: RawSseEvent) => onSseEvent(event, sourceModel) : undefined;
 		// With server-side fallbacks, tool-call events wait for the turn end: a model that
 		// declines later hands the turn over, and its calls must reach no one.
@@ -1747,6 +1749,7 @@ const streamAnthropicOnce = (
 					thinkingEnabled: options?.thinkingEnabled,
 					thinkingDisplay: options?.thinkingDisplay,
 					fetch: options?.fetch,
+					privateChat: options?.prewarm ? undefined : options?.privateChat,
 					maxRetryDelayMs: options?.maxRetryDelayMs,
 					copilotCacheKey,
 					copilotCacheSnapshot: copilotCached ?? null,
@@ -1769,6 +1772,7 @@ const streamAnthropicOnce = (
 			const threadSessionId = options?.sessionId;
 			const threadTurn =
 				!transport &&
+				!options?.privateChat &&
 				!options?.client &&
 				providerSessionState &&
 				threadSessionId &&
@@ -3257,7 +3261,14 @@ export function buildAnthropicClientOptions(args: AnthropicClientOptionsArgs): A
 	const result = (
 		auth: Pick<AnthropicClientOptionsResult, "isOAuthToken" | "apiKey" | "authToken">,
 		defaultHeaders: Record<string, string>,
-		resultFetch: FetchImpl = cchFetch,
+		resultFetch: FetchImpl = privateChatFetch(
+			cchFetch,
+			args.privateChat,
+			model,
+			baseUrl ?? "https://api.anthropic.com",
+			`${baseUrl ?? "https://api.anthropic.com"}/v1/messages`,
+			args.fetch,
+		),
 	): AnthropicClientOptionsResult => ({
 		...auth,
 		baseURL: baseUrl,

@@ -79,6 +79,15 @@ describe("openInEditor", () => {
 		});
 	});
 
+	it.skipIf(process.platform === "win32")("isolates drafts and removes the editor directory after use", async () => {
+		const inspect = `const fs = require("node:fs"), path = require("node:path"), file = process.argv.at(-1); fs.writeFileSync(file, JSON.stringify([file, ...[file, path.dirname(file)].map(p => fs.statSync(p).mode & 511)]));`;
+		const result = await openInEditor(`"${process.execPath}" -e '${inspect}'`, "draft");
+		const [file, fileMode, directoryMode] = JSON.parse(result!);
+		expect(fileMode).toBe(0o600);
+		expect(directoryMode).toBe(0o700);
+		expect(fs.existsSync(path.dirname(file))).toBe(false);
+	});
+
 	it.skipIf(process.platform === "win32")("supports quoted editor paths containing spaces", async () => {
 		const tempDir = TempDir.createSync("external-editor-");
 		try {

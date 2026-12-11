@@ -12,6 +12,7 @@
  *
  * Modes use this class and add their own I/O layer on top.
  */
+import { beginCollabTurn, endCollabTurn } from "./collab-private-turn";
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import * as fs from "node:fs";
@@ -5701,6 +5702,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			// The previous loop's end lost the race to this start: announce its pause first,
 			// so every subscriber sees it before the next loop.
 			if (this.#loopEnd) this.#pauseLoop(this.#loopEnd);
+			if (!this.isRetrying) beginCollabTurn(this.sessionManager);
 			this.#loopEnd = undefined;
 			this.#openRun();
 			this.#runEpoch++;
@@ -7146,6 +7148,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 
 	/** Close the open run; without a following `agent_end`, a transition or dispose abandons it. */
 	#closeRun(): void {
+		endCollabTurn(this.sessionManager);
 		this.#runActive = false;
 		if (this.backgroundLifecycle === "externalHost") this.#closePassiveDeliveries();
 		this.#loopEnd = undefined;

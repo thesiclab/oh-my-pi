@@ -4,7 +4,7 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { $env, $which, Snowflake } from "@oh-my-pi/pi-utils";
+import { $env, $which } from "@oh-my-pi/pi-utils";
 
 /**
  * Returns the user's preferred editor command, or a platform default.
@@ -64,10 +64,12 @@ export async function openInEditor(
 	options?: OpenInEditorOptions,
 ): Promise<string | null> {
 	const ext = options?.extension ?? ".md";
-	const tmpFile = path.join(os.tmpdir(), `omp-editor-${Snowflake.next()}${ext}`);
+	if (/[/\\]/.test(ext)) throw new Error("Editor extension must not contain path separators");
+	const dir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-editor-"));
+	const tmpFile = path.join(dir, `draft${ext}`);
 
 	try {
-		await Bun.write(tmpFile, content);
+		await fs.writeFile(tmpFile, content, { flag: "wx", mode: 0o600 });
 		const exitCode = await openEditorOnPath(editorCmd, tmpFile);
 		if (exitCode === 0) {
 			const text = await Bun.file(tmpFile).text();
@@ -78,11 +80,7 @@ export async function openInEditor(
 		}
 		return null;
 	} finally {
-		try {
-			await fs.rm(tmpFile, { force: true });
-		} catch {
-			// Ignore cleanup errors
-		}
+		await fs.rm(dir, { recursive: true, force: true });
 	}
 }
 

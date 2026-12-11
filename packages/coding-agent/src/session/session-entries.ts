@@ -200,6 +200,8 @@ export interface SessionEntryBase {
 	id: string;
 	parentId: string | null;
 	timestamp: string;
+	/** Contents stay in the host's transcript; guests receive only a placeholder. */
+	privateTurn?: string;
 	/**
 	 * omp build that wrote this entry, set on every entry this session's process authors. Copies
 	 * (forks, branches, collab replicas) keep the original writer. Absent on older entries.

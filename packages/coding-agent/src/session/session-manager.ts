@@ -1,3 +1,4 @@
+import { privateTurnId } from "./collab-private-turn";
 import type { Settings } from "../config/settings";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -2566,6 +2567,8 @@ export class SessionManager {
 			logger.warn("Dropped session entry appended after terminal release", { type: entry.type });
 			return;
 		}
+		const privateTurn = privateTurnId(this);
+		if (privateTurn) entry.privateTurn = privateTurn;
 		if (entry.type === "message" && entry.message.role === "assistant" && normalizeAssistantUsage(entry.message)) {
 			logger.warn("Assistant message recorded with incomplete usage", { id: entry.id });
 		}

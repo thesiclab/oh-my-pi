@@ -22,6 +22,7 @@ import type {
 	AgentEvent as WireAgentEvent,
 	SessionEntry as WireSessionEntry,
 } from "@oh-my-pi/pi-wire";
+import { isPrivateDialog, PRIVATE_DIALOG_STATUS } from "../modes/controllers/private-dialog";
 import { cfgContinueShortcuts } from "../modes/settings";
 import type { InteractiveModeContext } from "../modes/types";
 import { AgentLifecycleManager } from "../registry/agent-lifecycle";
@@ -29,6 +30,7 @@ import { sendOperatorMessage } from "../registry/agent-chat";
 import { type AgentRef, AgentRegistry } from "../registry/agent-registry";
 import type { AgentSessionEvent } from "../session/agent-session";
 import { toWireEvent } from "../session/loop-end-wire";
+import { privateTurnId, observeCollabGuests } from "../session/collab-private-turn";
 import { stripImagesFromMessage, USER_INTERRUPT_LABEL } from "../session/messages";
 import type { SessionEntry as StoredSessionEntry } from "../session/session-entries";
 import { TASK_SUBAGENT_LIFECYCLE_CHANNEL, TASK_SUBAGENT_PROGRESS_CHANNEL } from "../task/types";
@@ -165,10 +167,24 @@ function wireAncestorId(id: string | null, getEntry: (id: string) => StoredSessi
  * and is null past a `/clear` boundary, where the host's context starts ({@link wireAncestorId}).
  * Returns a copy when a link changes, else `entry` itself; never changes `entry`.
  */
-function linkToWireAncestors<E extends StoredSessionEntry>(
-	entry: E,
+function linkToWireAncestors(
+	entry: ReplicatedEntry,
 	getEntry: (id: string) => StoredSessionEntry | undefined,
-): E {
+	hasPrivateHistory: boolean,
+): ReplicatedEntry {
+	if (entry.privateTurn || (hasPrivateHistory && (entry.type === "compaction" || entry.type === "branch_summary"))) {
+		const { id, parentId, activeLeafId, timestamp } = entry;
+		entry = {
+			type: "custom_message",
+			id,
+			parentId,
+			activeLeafId,
+			timestamp,
+			customType: "private-turn",
+			content: "[private turn]",
+			display: true,
+		};
+	}
 	const parentId = wireAncestorId(entry.parentId, getEntry);
 	if (typeof entry.activeLeafId !== "string") return parentId === entry.parentId ? entry : { ...entry, parentId };
 	const activeLeafId = wireAncestorId(entry.activeLeafId, getEntry);
@@ -293,6 +309,8 @@ export class CollabHost {
 	/** Rejects the in-flight first-open wait when `stop()` overtakes `start()`. */
 	#abortStart: ((reason: Error) => void) | null = null;
 	#unsubscribe?: () => void;
+	#releaseGuestObserver?: () => void;
+	#hasPrivateEntries = false;
 	/**
 	 * Guest identity and permission, keyed by relay peer id. Drives the
 	 * participant list, notices, the status segment and the writable-peer fan-out.
@@ -331,6 +349,7 @@ export class CollabHost {
 
 	constructor(ctx: InteractiveModeContext, options: CollabHostOptions = {}) {
 		this.#ctx = ctx;
+		this.#hasPrivateEntries = !!ctx.sessionManager.getEntriesView?.().some(entry => !!entry.privateTurn);
 		this.#instanceId = options.instanceId ?? randomBytes(8).toString("hex");
 		this.#generation = options.generation ?? 1;
 		this.#access = options.access ?? "control";
@@ -423,6 +442,10 @@ export class CollabHost {
 		return list;
 	}
 
+	notifyPrivateDialog(): void {
+		if (this.#guestTrafficAllowed()) this.#ctx.session.emitNotice("info", PRIVATE_DIALOG_STATUS, "collab");
+	}
+
 	/**
 	 * Mirror a host-side question to writable guests. Accepted from
 	 * construction until teardown — including while the relay connection is
@@ -447,6 +470,10 @@ export class CollabHost {
 	): Promise<CollabGuestUiResult> | null {
 		if (!this.#guestTrafficAllowed() || signal?.aborted || this.#pendingUi.size >= MAX_PENDING_UI_REQUESTS)
 			return null;
+		if (isPrivateDialog()) {
+			this.notifyPrivateDialog();
+			return null;
+		}
 		const reqId = ++this.#uiReqSeq;
 		const fullRequest: CollabUiRequest = { ...request, reqId };
 		// Never send or retain a truncated approval. Measure the actual JSON (including
@@ -565,6 +592,11 @@ export class CollabHost {
 		const socket = new CollabSocket({ wsUrl: parsed.wsUrl, role: "host", key });
 		this.#socket = socket;
 
+		const connected = new Set<number>();
+		this.#releaseGuestObserver = observeCollabGuests(
+			this.#ctx.sessionManager,
+			() => connected.size > 0 || this.#peers.size > 0,
+		);
 		const relayStatus = { key: "collab-relay" };
 		let opened = false;
 		socket.onOpen = () => {
@@ -580,9 +612,14 @@ export class CollabHost {
 		socket.onPeerOverload = peer => this.#handlePeerOverload(peer);
 		socket.onFrame = (frame, fromPeer) => this.#handleFrame(frame, fromPeer);
 		socket.onControl = msg => {
-			if (msg.t === "peer-left") this.#handlePeerLeft(msg.peer);
+			if (msg.t === "peer-joined") connected.add(msg.peer);
+			if (msg.t === "peer-left") {
+				connected.delete(msg.peer);
+				this.#handlePeerLeft(msg.peer);
+			}
 		};
 		socket.onClose = (reason, willReconnect) => {
+			connected.clear();
 			this.#relayConnected = false;
 			if (this.#stopping || this.#stopped) return;
 			if (!opened) {
@@ -608,6 +645,7 @@ export class CollabHost {
 		try {
 			await firstOpen.promise;
 		} catch (err) {
+			this.#releaseGuestObserver?.();
 			this.#stopped = true;
 			socket.close();
 			this.#socket = null;
@@ -629,7 +667,30 @@ export class CollabHost {
 		this.#unsubscribe = this.#ctx.session.subscribe(event => {
 			// Guests speak the per-loop `agent_end` wire shape (see loop-end-wire.ts).
 			const wireEvent = toWireEvent(event);
-			if (isWireAgentEvent(wireEvent)) this.#broadcastEvent(wireEvent);
+			if (isWireAgentEvent(wireEvent) && !(wireEvent.type === "notice" && wireEvent.source === "private-chat")) {
+				if (this.#hasPrivateEntries && wireEvent.type === "auto_compaction_end")
+					this.#broadcastEvent({ ...wireEvent, result: undefined, errorMessage: undefined });
+				else if (this.#hasPrivateEntries && wireEvent.type === "agent_end") {
+					const end = {
+						type: "agent_end" as const,
+						messages: [],
+						isTerminal: wireEvent.isTerminal,
+						yielded: wireEvent.yielded,
+					};
+					this.#broadcastEvent(end);
+				} else if (!privateTurnId(this.#ctx.sessionManager)) this.#broadcastEvent(wireEvent);
+				else if (wireEvent.type === "message_end")
+					this.#broadcastEvent({
+						type: "message_end",
+						message: {
+							role: "custom",
+							customType: "private-turn",
+							content: "[private turn]",
+							display: true,
+							timestamp: wireEvent.message.timestamp,
+						},
+					});
+			}
 			this.#onEventForState(event);
 		});
 		// Subagent frames publish on the session tree's observability bus at
@@ -641,7 +702,8 @@ export class CollabHost {
 			for (const channel of COLLAB_BUS_CHANNELS) {
 				this.#busUnsubscribers.push(
 					observabilityBus.on(channel, data => {
-						if (!this.#broadcastAllowed()) return;
+						if (!this.#broadcastAllowed() || this.#hasPrivateEntries || privateTurnId(this.#ctx.sessionManager))
+							return;
 						// A progress frame is the subagent's whole progress so far, so a newer one
 						// supersedes any still queued for the same subagent (as message_update does):
 						// a busy host's subagents can't fill the queue behind a slow welcome.
@@ -654,9 +716,10 @@ export class CollabHost {
 		}
 		this.#registryUnsubscribe = AgentRegistry.global().onChange(() => this.#scheduleAgentsBroadcast());
 		this.#ctx.sessionManager.onEntryAppended = entry => {
+			if (entry.privateTurn) this.#hasPrivateEntries = true;
 			if (isWireSessionEntry(entry) && this.#broadcastAllowed()) {
 				const bounded = serializeReplicatedEntry(
-					linkToWireAncestors(entry, id => this.#ctx.sessionManager.getEntry(id)),
+					linkToWireAncestors(entry, id => this.#ctx.sessionManager.getEntry(id), this.#hasPrivateEntries),
 				);
 				const shrunk = bounded.value;
 				if (shrunk.type === "custom_message" && shrunk.customType === COLLAB_ENTRY_OMITTED_CUSTOM_TYPE) {
@@ -759,6 +822,7 @@ export class CollabHost {
 				.catch(err => logger.warn("Collab host registry withdrawal failed", { error: String(err) }));
 		}
 		this.#ctx.sessionManager.onEntryAppended = undefined;
+		this.#releaseGuestObserver?.();
 		this.#unsubscribe?.();
 		this.#unsubscribe = undefined;
 		for (const unsubscribe of this.#busUnsubscribers) unsubscribe();
@@ -833,7 +897,7 @@ export class CollabHost {
 			generation: this.#generation,
 			pid: process.pid,
 			sessionId: this.#sessionId,
-			sessionName: this.#ctx.session.sessionName ?? null,
+			sessionName: this.#hasPrivateEntries ? null : (this.#ctx.session.sessionName ?? null),
 			cwd: this.#ctx.sessionManager.getCwd(),
 			model: model ? { provider: model.provider, id: model.id } : null,
 			startedAt: this.#startedAt,
@@ -1026,16 +1090,27 @@ export class CollabHost {
 		// copy. Chunk frames are assembled from these strings only as the
 		// transport drains.
 		const snapshot = this.#ctx.sessionManager.snapshotForReplication();
+		this.#hasPrivateEntries =
+			!!privateTurnId(this.#ctx.sessionManager) || snapshot.entries.some(entry => !!entry.privateTurn);
 		const snapshotEntries = this.#serializeSnapshotEntries(
 			snapshot.entries
 				.filter(isWireSessionEntry)
-				.map(entry => linkToWireAncestors(entry, id => this.#ctx.sessionManager.getEntry(id))),
+				.map(entry =>
+					linkToWireAncestors(entry, id => this.#ctx.sessionManager.getEntry(id), this.#hasPrivateEntries),
+				),
 		);
 		const state = this.#buildState();
 		const welcome = encodeFrame({
 			t: "welcome",
 			proto: COLLAB_PROTO,
-			header: snapshot.header,
+			header: this.#hasPrivateEntries
+				? {
+						type: "session",
+						id: snapshot.header.id,
+						timestamp: snapshot.header.timestamp,
+						cwd: snapshot.header.cwd,
+					}
+				: snapshot.header,
 			state,
 			agents: this.#snapshotAgents(),
 			entryCount: snapshotEntries.json.length,
@@ -1449,7 +1524,7 @@ export class CollabHost {
 			isCompacting: session.isCompacting,
 			isRetrying: session.isRetrying,
 			queuedMessageCount: session.queuedMessageCount,
-			sessionName: session.sessionName,
+			sessionName: this.#hasPrivateEntries ? undefined : session.sessionName,
 			cwd: this.#ctx.sessionManager.getCwd(),
 			model: session.model,
 			thinkingLevel: session.thinkingLevel,
@@ -1486,6 +1561,8 @@ export class CollabHost {
 	}
 
 	#snapshotAgents(): AgentSnapshot[] {
+		// The process registry and raw child transcripts have no per-turn projection.
+		if (this.#hasPrivateEntries) return [];
 		return (
 			AgentRegistry.global()
 				.list()
@@ -1499,7 +1576,7 @@ export class CollabHost {
 					kind: ref.kind,
 					parentId: ref.parentId,
 					status: ref.status,
-					hasSessionFile: !!ref.sessionFile,
+					hasSessionFile: ref.kind === "sub" && !!ref.sessionFile,
 					createdAt: ref.createdAt,
 					lastActivity: ref.lastActivity,
 				}))
@@ -1519,6 +1596,10 @@ export class CollabHost {
 	#handleAgentCmd(cmd: "chat" | "kill" | "revive", agentId: string, text: string | undefined, fromPeer: number): void {
 		if (!this.#peers.get(fromPeer)?.canWrite) {
 			this.#rejectReadOnly("agent control", fromPeer);
+			return;
+		}
+		if (this.#hasPrivateEntries) {
+			this.#send({ t: "error", message: "Agent controls unavailable for this session" }, fromPeer);
 			return;
 		}
 		// Advisor refs are excluded from snapshots, but reject control by id defensively:
@@ -1580,7 +1661,8 @@ export class CollabHost {
 		const reply = (text: string, newSize: number, error?: string, file?: TranscriptFileIdentity) =>
 			this.#send({ t: "transcript", reqId, text, newSize, error, file }, fromPeer);
 		const ref = AgentRegistry.global().get(agentId);
-		if (!ref?.sessionFile || ref.kind === "advisor") {
+		// Main transcripts are shared only through the projected snapshot/entry feed, never raw byte ranges.
+		if (this.#hasPrivateEntries || !ref?.sessionFile || ref.kind !== "sub") {
 			reply("", fromByte, "no transcript available");
 			return;
 		}

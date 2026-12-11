@@ -7,6 +7,8 @@ import * as AIError from "@oh-my-pi/pi-ai/error";
 import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
 import * as registry from "@oh-my-pi/pi-coding-agent/collab/registry";
 import { MAX_REPLICATED_PAYLOAD_BYTES } from "@oh-my-pi/pi-coding-agent/collab/replication-shrink";
+import type { CollabFrame } from "@oh-my-pi/pi-coding-agent/collab/protocol";
+import { withPrivateDialog } from "@oh-my-pi/pi-coding-agent/modes/controllers/private-dialog";
 import { KeybindingsManager, setKeybindings } from "@oh-my-pi/pi-coding-agent/config/keybindings/keybindings";
 import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
 import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
@@ -391,6 +393,70 @@ describe("InteractiveMode plan review rendering", () => {
 		afterEach(async () => {
 			await runDeferred();
 			uninstallInMemoryRelay();
+		});
+
+		async function privateDialogGuest() {
+			const host = await startHost(mode);
+			const frames: CollabFrame[] = [];
+			const guest = await joinWelcomed(host.link, {
+				onFrame: frame => frames.push(frame),
+			});
+			guest.barrier();
+			await guest.expect("error");
+			frames.length = 0;
+			return async (privateText: string) => {
+				guest.barrier();
+				await guest.expect("error");
+				expect(JSON.stringify(frames)).not.toContain(privateText);
+				expect(
+					frames.flatMap(frame =>
+						frame.t === "event" && frame.event.type === "notice" ? [frame.event.message] : [],
+					),
+				).toEqual(["Host is answering a private prompt."]);
+			};
+		}
+
+		it("keeps a private plan on the host across a tier change outside its opening scope", async () => {
+			await openTieredPlanReview();
+			const body = "Unpublished rollout details";
+			await writePlan(`# Plan\n\n${body}`);
+			const checkGuest = await privateDialogGuest();
+			const { settled } = await withPrivateDialog(openReview);
+			expect(mode.getPendingPlanReview()?.planContent).toContain(body);
+			pressKey(mode.shell, "right");
+			await checkGuest(body);
+			pressKey(mode.shell, "escape");
+			await settled;
+		});
+
+		it("leaves a private form without named controls for the host to dismiss", async () => {
+			await mode.initHooksAndCustomTools();
+			const ui = mode.getToolUIContext()!;
+			const checkGuest = await privateDialogGuest();
+			const abort = new AbortController();
+			const text = "Unpublished form field";
+			const result = withPrivateDialog(() =>
+				ui.formDialog!(`<form><label>${text}<input></label></form>`, {
+					signal: abort.signal,
+				}),
+			);
+			await term.waitFor(rows => rows.some(row => row.includes(text)));
+			await checkGuest(text);
+			abort.abort();
+			expect(await result).toBeUndefined();
+		});
+
+		it("keeps a private editor title and draft on the host", async () => {
+			await mode.initHooksAndCustomTools();
+			const ui = mode.getToolUIContext()!;
+			const checkGuest = await privateDialogGuest();
+			const text = "Unpublished editor";
+			const draft = `${text} draft`;
+			const result = withPrivateDialog(() => ui.editor(text, draft));
+			await term.waitFor(rows => rows.some(row => row.includes(draft)));
+			await checkGuest(text);
+			pressKey(mode.shell, "ctrl+q");
+			expect(await result).toBe(draft);
 		});
 
 		it("offers the plan only to writers and executes their enabled pick once", async () => {
