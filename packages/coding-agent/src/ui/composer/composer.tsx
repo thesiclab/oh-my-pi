@@ -2483,7 +2483,11 @@ export class Composer {
 			}
 			return;
 		}
-		if (raw.trim() === "" && !this.onSubmit) return;
+		this.#submitDraft(raw);
+	}
+
+	#submitDraft(raw: string): boolean {
+		if (raw.trim() === "" && !this.onSubmit) return false;
 		this.#atomizeTyped(true);
 		const originalRichText = this.richText();
 		const compacted = compactImageAtoms(originalRichText, this.pendingImages);
@@ -2491,7 +2495,7 @@ export class Composer {
 		let text = richTextToLlmText(richText);
 		if (this.#submitTransform) {
 			const next = this.#submitTransform(text);
-			if (next === undefined) return;
+			if (next === undefined) return false;
 			text = next;
 		}
 		const entry: HistoryEntry = { text: this.#text(), state: this.#draftState() };
@@ -2509,6 +2513,7 @@ export class Composer {
 		this.pendingImages.push(...images);
 		this.pendingImageLinks.push(...links);
 		(this.onSubmit ?? this.#options.onSubmit)?.(text, richText);
+		return true;
 	}
 
 	#nativeSendable(): boolean {
@@ -2594,18 +2599,34 @@ export class Composer {
 		this.setDisableSubmit(true);
 	}
 
-	releaseStartupSubmissions(): void {
+	async releaseStartupSubmissions(canDispatch: () => Promise<boolean>): Promise<void> {
 		const queued = this.#startupSubmissions;
+		if (!queued) return;
+		// A pending image's Enter must join the queue before its draft is moved or reset.
+		while (this.waitingForAttachments() || queued.length) {
+			if (this.waitingForAttachments()) { await this.whenAttached(); continue; }
+			const allowed = await canDispatch();
+			if (this.waitingForAttachments()) continue;
+			if (allowed) {
+				const draft = queued[0]!;
+				const tail = this.#draftState();
+				const cursor = this.#cursor();
+				this.#restoreState(draft, draft.document.text.length);
+				const accepted = this.#submitDraft(draft.document.text);
+				this.#restoreState(tail, cursor);
+				if (accepted) { queued.shift(); continue; }
+			}
+			// Route changed or transform vetoed: leave this and later entries editable, in order.
+			for (let i = queued.length - 1; i >= 0; i--) {
+				const draft = queued[i]!;
+				this.field.fieldSelection!.anchor = null;
+				this.setCursor(0);
+				this.insertRichText([draft.document.toRichText(), this.text() ? "\n\n" : ""], draft.images, draft.links);
+			}
+			break;
+		}
 		this.#startupSubmissions = undefined;
 		this.setDisableSubmit(false);
-		if (!queued?.length) return;
-		const tail = this.#draftState();
-		const cursor = this.#cursor();
-		for (const draft of queued) {
-			this.#restoreState(draft, draft.document.text.length);
-			this.submit();
-		}
-		this.#restoreState(tail, cursor);
 	}
 
 	setDisableSubmit(disabled: boolean): void {

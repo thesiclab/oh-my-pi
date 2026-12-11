@@ -419,7 +419,7 @@ describe("startup prepaint frame", () => {
 		const local = vi.spyOn(mode, "handleHotkeysCommand").mockImplementation(() => {});
 
 		try {
-			const initializing = mode.init({ suppressWelcomeIntro: true });
+			const initializing = mode.init({ suppressWelcomeIntro: true, deferStartupSubmissions: true });
 			await enteredInit.promise;
 			term.type(text);
 			term.press("enter");
@@ -431,6 +431,10 @@ describe("startup prepaint frame", () => {
 
 			releaseInit.resolve();
 			await initializing;
+			await mode.waitForSubmissionDispatches();
+			expect(prompt).not.toHaveBeenCalled();
+			expect(local).not.toHaveBeenCalled();
+			mode.releaseStartupSubmissions(true);
 			await term.waitFor(() => (command ? local : prompt).mock.calls.length > 0);
 			if (command) {
 				expect(local).toHaveBeenCalledTimes(1);

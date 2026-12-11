@@ -767,6 +767,7 @@ async function runInteractiveMode(
 				suppressWelcomeIntro: resuming || setupScenes.length > 0 || playStartupSplash,
 				clearInitialTerminalHistory: true,
 				autoStartCollab: joinLink === undefined,
+				deferStartupSubmissions: true,
 				startupBackgroundWork: startDeferredStartupWork && (() => startDeferredStartupWork(mode)),
 				// Setup scenes, the startup worktree question and the foreign-config offer wait on
 				// the user before any prompt runs, so they keep the boot `idle`.
@@ -807,7 +808,7 @@ async function runInteractiveMode(
 			show[notify.kind].call(mode, notify.message);
 		}
 
-		if (offersStartupWorktree) await mode.maybeAutoCreateWorktree();
+		const workspaceReady = !offersStartupWorktree || await mode.maybeAutoCreateWorktree();
 
 		if (foreignConfigTools.length > 0) {
 			try {
@@ -826,6 +827,7 @@ async function runInteractiveMode(
 		}
 		// Guest mutations stay gated through setup dialogs and replay; only a successful startup opens the room.
 		mode.collabController.startupComplete();
+		mode.releaseStartupSubmissions(workspaceReady && (joinLink === undefined || !!mode.collabGuest));
 	} catch (error) {
 		// Init publishes before startup dialogs: withdraw the room before restoring the terminal.
 		try {

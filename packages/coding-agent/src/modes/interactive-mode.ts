@@ -2686,23 +2686,38 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.#syncHeaderExtras();
 		this.#refreshSlashCommandIcons();
 
-		// A startup dialog still owns input: don't run an early slash command over it.
-		if (this.shell.focused() === this.composer.field) this.composer.releaseStartupSubmissions();
-		else {
-			const stop = createRoot(dispose => {
-				effect(() => {
-					if (this.shell.focused() !== this.composer.field) return;
-					dispose();
-					untrack(() => this.composer.releaseStartupSubmissions());
-				});
-				return dispose;
-			});
-			this.#eventBusUnsubscribers.push(stop);
-		}
+		if (!options.deferStartupSubmissions) this.releaseStartupSubmissions(true);
 		this.#idleMaintenanceActivity.ready = true;
 		if (!options.suppressWelcomeIntro) this.playWelcomeIntro();
 		this.syncIdleMaintenanceView();
 		this.#scheduleStartupBackground(options.startupBackgroundWork);
+	}
+
+	/** Dispatch each early Enter only while its settled launch destination still owns input. */
+	releaseStartupSubmissions(destinationReady: boolean): void {
+		const composer = this.composer;
+		const guest = this.collabGuest;
+		const session = this.sessionManager.getSessionId();
+		const cwd = this.sessionManager.getCwd();
+		void composer.releaseStartupSubmissions(async () => {
+			await this.waitForSubmissionDispatches();
+			if (destinationReady && this.isInitialized && this.shell.focused() !== composer.field) {
+				const { promise, resolve } = Promise.withResolvers<void>();
+				const stop = createRoot(dispose => {
+					effect(() => {
+						if (this.shell.focused() !== composer.field) return;
+						dispose();
+						resolve();
+					});
+					return dispose;
+				});
+				this.#eventBusUnsubscribers.push(() => { stop(); resolve(); });
+				await promise;
+			}
+			return destinationReady && this.isInitialized && this.collabGuest === guest &&
+				this.sessionManager.getSessionId() === session && this.sessionManager.getCwd() === cwd &&
+				this.shell.focused() === composer.field;
+		});
 	}
 
 	#scheduleStartupBackground(work: (() => void) | undefined): void {
@@ -7494,23 +7509,28 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	/** Apply `worktree.onStart` to a fresh launch (no-op outside git; failures only warn). */
-	async maybeAutoCreateWorktree(): Promise<void> {
+	async maybeAutoCreateWorktree(): Promise<boolean> {
 		try {
 			if (
 				cfgWorktreeOnStart.get(this.settings) === "off" ||
 				!(await canAutoCreateWorktree(this.sessionManager.getCwd(), this.settings))
 			)
-				return;
+				return true;
 			if (
 				!this.mayAskForStartupWorktree() ||
 				(await this.showHookConfirm(
 					"Create a worktree for this session?",
 					"Work happens on a new wt/* branch; this checkout stays untouched.",
 				))
-			)
+			) {
+				const before = this.sessionManager.getCwd();
 				await this.handleWorktreeCommand(undefined, { keepChanges: false });
+				return this.sessionManager.getCwd() !== before;
+			}
+			return true;
 		} catch (err) {
 			this.showWarning(`Worktree not created: ${errorMessage(err)}`);
+			return false;
 		}
 	}
 

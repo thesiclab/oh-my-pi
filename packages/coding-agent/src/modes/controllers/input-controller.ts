@@ -1662,9 +1662,6 @@ export class InputController {
 			} finally {
 				hooksDone.resolve();
 			}
-			const submittedMode = parseSlashCommand(text)?.name;
-			const draftDetached = submittedMode !== undefined &&
-				(DETACHED_DRAFT_COMMANDS.has(submittedMode) || this.ctx.composer.text() !== draftText);
 
 			if (!text && !hasInputImages && !richText?.length) return;
 
@@ -1683,13 +1680,16 @@ export class InputController {
 			const bareSlashCommand = this.#resolveBareSlashCommand(text, submittedText, hasInputImages, armedBareCommand);
 			if (bareSlashCommand?.confirm) {
 				this.#armedBareCommand = { text, sessionId: this.ctx.sessionManager.getSessionId() };
-				this.ctx.composer.setText(text);
+				restoreDetachedDraft(this.ctx.composer, text);
 				this.ctx.showStatus(
 					`Press Enter again to run ${bareSlashCommand.command}; add a leading space to send "${text}" as a message`,
 				);
 				return;
 			}
 			if (bareSlashCommand) text = bareSlashCommand.command;
+			const submittedMode = parseSlashCommand(text)?.name;
+			const draftDetached = submittedMode !== undefined &&
+				(DETACHED_DRAFT_COMMANDS.has(submittedMode) || this.ctx.composer.text() !== draftText);
 
 			// Handle built-in slash commands
 			if (text) {
