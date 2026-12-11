@@ -7,7 +7,7 @@ import { KittyTerminal, loadModuleSync } from "kitty-vt-wasm";
 const launcher = resolve(import.meta.dir, "../../../../trailcam");
 const wasm = loadModuleSync(Bun.resolveSync("kitty-vt-wasm/kitty-vt.wasm", import.meta.dir));
 
-test.skipIf(process.platform === "win32").each([[120, 30], [52, 18]])(
+test.skipIf(process.platform === "win32").each([[120, 30], [80, 24], [52, 18]])(
 	"workshop keeps the composer steady through the first input and tool at %ix%i",
 	async (columns, rows) => {
 		using tmp = TempDir.createSync("trailcam-startup-");
@@ -83,9 +83,16 @@ test.skipIf(process.platform === "win32").each([[120, 30], [52, 18]])(
 			return -1;
 		};
 		try {
-			await until(() => lineOf("The SiC Lab") >= 0 && lineOf("❯") >= 0);
+			await until(() => lineOf("Describe a task") >= 0 && lineOf("❯") >= 0);
 			const idle = lineOf("❯");
-			if (custom) expect(vt.line(lineOf("The SiC Lab"))).toContain("Bootprint");
+			const title = lineOf("The SiC Lab");
+			expect(title).toBeGreaterThanOrEqual(0);
+			expect(title + 1).toBeLessThan(idle);
+			// Snapshot the two visible launch rows, excluding terminal padding.
+			expect([vt.line(title).trim(), vt.line(title + 1).trim()]).toEqual([
+				`${custom ? "Bootprint" : "[Si][C]"}  Trailcam  The SiC Lab · Dan & Mabus`,
+				"Describe a task, or type / for commands.",
+			]);
 			expect(vt.isMainScreen).toBe(false);
 			expect(lineOf("Tool details")).toBe(-1);
 			expect(vt.cell(columns - 2, Math.floor(rows / 2))?.bg).toBeNull();

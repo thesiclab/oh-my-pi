@@ -1,19 +1,13 @@
 /** @jsxImportSource @oh-my-pi/pi-tui */
 /**
- * The welcome card (`omp.welcome`): the lockup — the omp mark beside the
- * `omp` wordmark with the version (and any self-update activity) under it —
- * and the session's tip.
- *
- * Terminal look (`src/ui/styles/welcome/welcome.ts`): the gradient logo and
- * half-block wordmark centered, the tip under it. The intro sweeps the
- * logo's gradient on the terminal clock for {@link INTRO_MS} from
- * `introStart`; a native terminal animates its own builtin mark.
+ * The Trailcam welcome card (`omp.welcome`): the lockup, version and any
+ * self-update activity, then the session's tip.
  */
 import { type Accessor, computed, type JSXNode, Show, type Signal, signal } from "@oh-my-pi/pi-tui";
 import type { TspSpan, TspText } from "@oh-my-pi/pi-wire";
 import type { VersionUpdate } from "../../modes/view-model/prompt/welcome";
 import "../styles/welcome";
-import { INTRO_MS, WORDMARK } from "./logo";
+import { INTRO_MS, launchTitle, START_HINT, TRAILCAM_BYLINE, TRAILCAM_MARK, TRAILCAM_WORDMARK } from "./logo";
 import { isNewTip, type TipKeyStyle, tipText } from "./tips";
 
 export type { VersionUpdate };
@@ -61,6 +55,36 @@ export interface WelcomeProps {
 	readonly introStart: Accessor<number | null>;
 }
 
+/** Workshop's compact transcript masthead. An explicit theme mark, including an empty one, wins. */
+export function WorkshopWelcome(props: { readonly mark?: string }): JSXNode {
+	return (
+		<col>
+			<spacer size="sm" />
+			<text spans={[{ t: "  " }, ...launchTitle(props.mark), { t: `  ${TRAILCAM_BYLINE}`, s: "muted" }]} />
+			<text spans={[{ t: `  ${START_HINT}`, s: "muted" }]} />
+		</col>
+	);
+}
+
+/** Native lockup shared by the welcome card and startup splash. */
+export function WelcomeLockup(props: { readonly version: Accessor<readonly TspSpan[]> }): JSXNode {
+	return (
+		<row key="lockup" role="omp.welcome.lockup" align="center" gap="sm">
+			<text key="logo" role="omp.welcome.logo" wrap="none" spans={[{ t: TRAILCAM_MARK, s: "accent strong" }]} />
+			<col key="mark" role="omp.welcome.mark">
+				<text
+					key="omp.welcome.wordmark"
+					role="omp.welcome.wordmark"
+					spans={[{ t: TRAILCAM_WORDMARK, s: "strong" }]}
+					wrap="none"
+				/>
+				<text key="byline" role="omp.welcome.byline" wrap="none" spans={[{ t: TRAILCAM_BYLINE, s: "muted" }]} />
+				<text key="omp.welcome.version" role="omp.welcome.version" spans={props.version} wrap="none" />
+			</col>
+		</row>
+	);
+}
+
 export function Welcome(props: WelcomeProps): JSXNode {
 	const body = computed(() => {
 		const tip = props.tip();
@@ -78,27 +102,13 @@ export function Welcome(props: WelcomeProps): JSXNode {
 	};
 	return (
 		<card role="omp.welcome" term={look}>
-			<row key="lockup" role="omp.welcome.lockup" align="center" gap="md">
-				<image key="logo" role="omp.welcome.logo" builtin="omp" alt={WORDMARK[0]!} w={128} />
-				<col key="mark" role="omp.welcome.mark">
-					<text
-						key="omp.welcome.wordmark"
-						role="omp.welcome.wordmark"
-						spans={[{ t: WORDMARK[0]!, s: "strong" }]}
-						wrap="none"
-					/>
-					<text
-						key="omp.welcome.version"
-						role="omp.welcome.version"
-						spans={() => {
-							const update = props.update();
-							const version: TspSpan = { t: `v${props.version()}`, s: "dim mono" };
-							return update ? [version, ...updateSpans(update)] : [version];
-						}}
-						wrap="none"
-					/>
-				</col>
-			</row>
+			<WelcomeLockup
+				version={() => {
+					const update = props.update();
+					const version: TspSpan = { t: `v${props.version()}`, s: "dim mono" };
+					return update ? [version, ...updateSpans(update)] : [version];
+				}}
+			/>
 			<Show when={() => props.tip() !== undefined}>
 				<row key="tip" role="omp.welcome.tip" align="start" gap="sm">
 					<icon role="omp.welcome.tip-icon" name="lightbulb" />
@@ -124,10 +134,8 @@ export function Welcome(props: WelcomeProps): JSXNode {
 }
 
 /**
- * The welcome card's state: version, update activity, the latched tip and the
- * intro. `playIntro` starts the sweep on the terminal clock and settles it
- * after {@link INTRO_MS}; a card built with an intro due stays {@link live}
- * until the intro played or was skipped.
+ * The welcome card's state: version, update activity, and the terminal intro.
+ * A card built with an intro due stays {@link live} until it played or was skipped.
  */
 export class WelcomeModel {
 	readonly version: Signal<string>;
@@ -157,7 +165,7 @@ export class WelcomeModel {
 		this.#timer = setTimeout(() => this.stopIntro(), INTRO_MS);
 	}
 
-	/** Settle on the resting logo now. */
+	/** Settle on the resting lockup now. */
 	stopIntro(): void {
 		clearTimeout(this.#timer);
 		this.#timer = undefined;

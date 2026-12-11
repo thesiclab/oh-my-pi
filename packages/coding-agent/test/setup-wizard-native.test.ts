@@ -131,6 +131,9 @@ describe("the setup page in Tern", () => {
 		ui.type(ESCAPE);
 		await settle();
 		expect(screen(ui.page())).toEqual(["col:omp.setup.scene"]);
+		const scene = region(ui.page(), "main");
+		expect(byRole(scene, "omp.setup.mark")?.p?.spans).toEqual([{ t: "[Si][C]", s: "accent strong" }]);
+		expect(byRole(scene, "omp.setup.brand.name")?.p?.spans).toEqual([{ t: "Trailcam", s: "strong" }]);
 		expect(names(byRole(region(ui.page(), "main"), "omp.setup.scene")?.c)).toEqual([
 			"row:omp.setup.head",
 			"col:omp.setup.body",
@@ -252,6 +255,9 @@ describe("the setup page in Tern", () => {
 		await settle();
 		expect(events).toEqual(["setModel parity/alpha"]);
 		expect(screen(ui.page())).toEqual(["col:omp.setup.outro"]);
+		expect(byRole(region(ui.page(), "main"), "omp.setup.outro.status")?.p?.spans).toEqual([
+			{ t: "Starting Trailcam…", s: "muted" },
+		]);
 		expect(byRole(region(ui.page(), "main"), "omp.setup.outro.model")?.p?.spans).toEqual([
 			{ s: "muted", t: "Default model" },
 			{ s: "dim", t: " · " },
@@ -271,6 +277,15 @@ describe("the setup page in Tern", () => {
 
 		expect(ui.page()?.role).toBe("omp.app.setup");
 		expect(names(region(ui.page(), "main"))).toEqual(["col:omp.setup.splash"]);
+		const lockup = byRole(region(ui.page(), "main"), "omp.welcome.lockup");
+		expect(byRole(lockup?.c ?? [], "omp.welcome.logo")).toMatchObject({
+			k: "text",
+			p: { spans: [{ t: "[Si][C]", s: "accent strong" }] },
+		});
+		expect(byRole(lockup?.c ?? [], "omp.welcome.wordmark")?.p?.spans).toEqual([{ t: "Trailcam", s: "strong" }]);
+		expect(byRole(lockup?.c ?? [], "omp.welcome.byline")?.p?.spans).toEqual([
+			{ t: "The SiC Lab · Dan & Mabus", s: "muted" },
+		]);
 		expect(region(ui.page(), "dock")).toEqual([]);
 
 		ui.type(ENTER);

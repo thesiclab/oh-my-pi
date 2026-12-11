@@ -75,7 +75,7 @@ import { type ActivityFooter, createStatusLine, shapePlacement } from "../../ui/
 import { paintActivityFooter } from "../../ui/styles/dock/status";
 import { composerShape, type StatusAttachment } from "../../ui/styles/composer/shapes";
 import { welcomeTip } from "../../ui/welcome/tips";
-import { Welcome, WelcomeModel } from "../../ui/welcome/welcome";
+import { Welcome, WelcomeModel, WorkshopWelcome } from "../../ui/welcome/welcome";
 import type { DockModels, StatusLineView } from "../types";
 
 /** Fullscreen transcript scroll actions and the scroll each asks for. */
@@ -205,8 +205,7 @@ export class AppFrame {
 	readonly #shape: Signal<string>;
 	readonly #workshop: boolean;
 	readonly #quiet: Signal<boolean>;
-	/** Tip rolls, latched when the frame is built so the tip stays put for the session. */
-	readonly #rolls: { readonly nag: number; readonly tip: number };
+	readonly #tip: string | undefined;
 
 	readonly #terminal: AppFrameOptions["terminal"];
 	/** The symbol preset follows the shell's renderer (from the first {@link start} on, for the frame's life). */
@@ -215,7 +214,7 @@ export class AppFrame {
 	constructor(options: AppFrameOptions) {
 		this.#terminal = options.terminal;
 		this.#workshop = options.workshop === true;
-		this.#rolls = { nag: Math.random(), tip: Math.random() };
+		this.#tip = this.#workshop ? undefined : welcomeTip(Math.random());
 		this.#shape = signal(options.shape);
 		this.#quiet = signal(options.quiet === true);
 		this.composer = new Composer({
@@ -587,14 +586,9 @@ export class AppFrame {
 			() => {
 				if (this.#workshop) {
 					const mark = currentTheme().json.symbols?.overrides?.["icon.omp"];
-					return (
-						<col>
-							<spacer size="sm" />
-							<text spans={[{ t: mark ? `  ${mark}  Trailcam` : "  Trailcam", s: "accent strong" }, { t: "  The SiC Lab", s: "muted" }]} />
-						</col>
-					);
+					return <WorkshopWelcome mark={mark} />;
 				}
-				// The intro repaints the card on the terminal clock: it settles once the intro is over.
+				// Keep the card live until its terminal intro settles.
 				holdSettle(this.welcome.live);
 				return (
 					<col role="omp.welcome.block">
@@ -602,14 +596,7 @@ export class AppFrame {
 						<Welcome
 							version={this.welcome.version}
 							update={this.welcome.update}
-							tip={() => {
-								return welcomeTip({
-									nagRoll: this.#rolls.nag,
-									tipRoll: this.#rolls.tip,
-									preset: currentTheme().symbols.preset,
-									tern: this.shell.native(),
-								});
-							}}
+							tip={() => this.#tip}
 							keys={() => ({
 								...activeKeyStyle(),
 								action: (action: string) => actionKey(action as Keybinding) || undefined,
@@ -626,7 +613,7 @@ export class AppFrame {
 		this.shell.transcript.settle(this.welcomeBlock);
 	}
 
-	/** Play the welcome intro: the logo's gradient sweep in a terminal; Tern animates its own mark. */
+	/** Play the terminal welcome intro; the native lockup is immediately at rest. */
 	playWelcomeIntro(): void {
 		if (this.#workshop || this.shell.native()) this.welcome.skipIntro();
 		else this.welcome.playIntro();

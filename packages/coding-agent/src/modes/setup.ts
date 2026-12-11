@@ -6,11 +6,12 @@
  */
 import { type JSXNode, jsx, type PageProps, signal, type UiNode } from "@oh-my-pi/pi-tui";
 import { terminalCapabilities } from "@oh-my-pi/pi-tui/driver/session";
-import { getAgentDir, VERSION } from "@oh-my-pi/pi-utils";
+import { getAgentDir } from "@oh-my-pi/pi-utils";
 import { canSelfUpdate } from "../cli/update-cli";
 import { cfgDisabledProviders, cfgModelRoleStorage } from "../config/model-settings";
 import type { Settings } from "../config/settings";
 import { CURRENT_SETUP_VERSION } from "../config/setup-version";
+import { TRAILCAM_VERSION } from "../trailcam/version";
 import { presentFullscreen } from "../ui/apps/fullscreen";
 import { StartupSplash } from "../ui/setup/splash";
 import type { GlyphPreset, SetupHost, SetupScene, ThemeLook } from "../ui/setup/types";
@@ -213,7 +214,7 @@ export async function runSetupWizard(
 					jsx(SetupWizard, {
 						host,
 						scenes: shown,
-						version: VERSION,
+						version: TRAILCAM_VERSION,
 						now: clock.now,
 						rows: screen.rows,
 						animate,
@@ -251,7 +252,7 @@ export async function runStartupSplash(ctx: InteractiveModeContext): Promise<voi
 	await presentFullscreen<void>(ctx.shell, () => {
 		const { promise, resolve } = Promise.withResolvers<void>();
 		return {
-			view: (): JSXNode => jsx(StartupSplash, { version: VERSION, now: clock.now, onDone: () => resolve() }),
+			view: (): JSXNode => jsx(StartupSplash, { version: TRAILCAM_VERSION, now: clock.now, onDone: () => resolve() }),
 			done: promise,
 			page: SETUP_PAGE,
 			mouse: "click",

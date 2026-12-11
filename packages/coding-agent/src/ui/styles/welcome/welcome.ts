@@ -1,30 +1,14 @@
-/**
- * Terminal look of the welcome card (`omp.welcome`, `src/ui/welcome/welcome.tsx`).
- *
- * Content keeps a column clear on each side and centers in the full width:
- * - the gradient logo with the bold `omp` wordmark beside it and the dim
- *   version under the wordmark — the logo alone when the lockup does not fit,
- *   nothing below four columns; centered as one block;
- * - after the version, the widest form of any self-update activity that
- *   still fits (bar and percent, then just the percent);
- * - from 50 columns, a blank row and the tip, `Tip:` in the label color and
- *   the body muted, italic, wrapped to at most 72 columns, each row centered.
- *
- * While the intro runs the logo follows the terminal clock.
- */
+/** Terminal look of the Trailcam welcome card (`omp.welcome`). */
 import type { UiNode } from "@oh-my-pi/pi-tui";
 import { type Block, defineRolePainter, EMPTY_BLOCK, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { replaceTabs, spaces, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
+import { styledText } from "@oh-my-pi/pi-tui/term/painters/layout";
+import { replaceTabs, spaces, truncate, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
 import type { ColorDepth } from "@oh-my-pi/pi-tui/theme/color";
 import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
 import type { TspText } from "@oh-my-pi/pi-wire";
-import { INTRO_MS, introLogo, LOGO_WIDTH, WORDMARK, WORDMARK_WIDTH } from "../../welcome/logo";
+import { INTRO_MS, launchTitle, TRAILCAM_BYLINE } from "../../welcome/logo";
 import { updatePercent, updateTone, type VersionUpdate, type WelcomeLook } from "../../welcome/welcome";
 
-/** Columns between the logo and the wordmark. */
-const LOCKUP_GAP = 4;
-/** Lockup row holding the version: under the wordmark, which starts on the logo's second row. */
-const VERSION_ROW = WORDMARK.length + 1;
 /** Cells of the download bar. */
 const UPDATE_BAR = 10;
 /** Widest a tip wraps. */
@@ -112,24 +96,18 @@ function paintWelcome(node: UiNode, cx: PaintContext): Block {
 	const { theme, width } = cx;
 	const room = width - 2;
 	if (!look || room < 4) return EMPTY_BLOCK;
-	const depth = theme.depth;
-	// Reading the clock only while the intro runs keeps the resting card still.
-	const elapsed = look.introStart === null ? INTRO_MS : cx.reduceMotion ? INTRO_MS : cx.now(true) - look.introStart;
-	const logo = introLogo(Math.max(0, elapsed) / INTRO_MS, depth);
-	const version = theme.style("dim", `v${look.version}`);
-	const hasLockup = room >= LOGO_WIDTH + LOCKUP_GAP + Math.max(WORDMARK_WIDTH, visibleWidth(version));
-	let art: readonly string[] = [];
-	if (hasLockup) {
-		const beside = ["", ...WORDMARK.map(row => theme.style("text strong", row)), version];
-		art = logo.map((row, index) => `${row}${spaces(LOCKUP_GAP)}${beside[index] ?? ""}`);
-	} else if (room >= LOGO_WIDTH) art = logo;
-	const rows = centered(art, width);
-	const versionRow = rows[VERSION_ROW];
-	if (hasLockup && look.update && versionRow !== undefined) {
-		const free = width - 2 - visibleWidth(versionRow);
+	const elapsed = look.introStart === null || cx.reduceMotion ? INTRO_MS : cx.now(true) - look.introStart;
+	const title = styledText(theme, launchTitle(undefined, elapsed >= INTRO_MS));
+	let version = theme.style("dim", `v${look.version}`);
+	if (look.update) {
+		const free = room - visibleWidth(version) - 1;
 		const form = updateForms(theme, look.update).find(candidate => visibleWidth(candidate) <= free);
-		if (form) rows[VERSION_ROW] = `${versionRow} ${form}`;
+		if (form) version += ` ${form}`;
 	}
+	const rows = centered(
+		[title, theme.style("muted", TRAILCAM_BYLINE), version].map(line => truncate(line, room)),
+		width,
+	);
 	if (width >= TIP_MIN_COLUMNS) {
 		const phase = look.isNew && look.introStart !== null ? cx.now() / NEW_GLOW_MS : 0;
 		const tip = tipRows(look, Math.min(room, TIP_MEASURE), cx, phase);

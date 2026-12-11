@@ -1,21 +1,22 @@
 /**
  * Terminal look of the setup wizard (`omp.setup`), a full-screen frame:
  *
- * - a scene (`omp.setup.scene`): the logo, `omp`, "Setup step N of M", the
+ * - a scene (`omp.setup.scene`): the Trailcam mark, "Setup step N of M", the
  *   title and subtitle, the body (indented four cells, at least 20 wide,
  *   cut with an ellipsis where the screen is narrower), and the key hints on
  *   the last row. Too few rows for a body: the head alone, cut to the screen.
  *   Right after the splash the frame dissolves in over it, top to bottom.
- * - the outro (`omp.setup.outro`): the logo, "Setup saved", and a bar
- *   filling over the outro's length, on a starfield.
+ * - the outro (`omp.setup.outro`): the Trailcam mark, "Setup saved", and a bar
+ *   filling over the outro's length.
  * - done: blank rows.
  */
 import type { UiNode } from "@oh-my-pi/pi-tui";
 import { type Block, defineRolePainter, type Hit, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
+import { styledText } from "@oh-my-pi/pi-tui/term/painters/layout";
 import { defineRoleWidget } from "@oh-my-pi/pi-tui/term/widgets";
 import { truncate } from "@oh-my-pi/pi-tui/text/width";
-import { gradientArt, LOGO } from "../../welcome/logo";
-import { centered, splashRows, starRow } from "./splash";
+import { launchTitle, TRAILCAM_WORDMARK } from "../../welcome/logo";
+import { centered, splashRows } from "./splash";
 
 /** Terminal facts of the wizard root. */
 export type WizardTerm = { readonly rows: number };
@@ -29,7 +30,12 @@ export type SceneFrameTerm = {
 	/** Key hints on the last row. */
 	readonly footer: string;
 	/** The splash dissolving into the frame: from when, for how long, and when the splash started. */
-	readonly dissolve: { readonly from: number; readonly ms: number; readonly splashStart: number };
+	readonly dissolve: {
+		readonly from: number;
+		readonly ms: number;
+		readonly splashStart: number;
+		readonly version: string;
+	};
 };
 
 /** Terminal facts of the outro: when it began and how long it lasts. */
@@ -44,14 +50,13 @@ function termOf<T>(node: UiNode): T | undefined {
 	return (node.props() as { term?: T }).term;
 }
 
-/** The scene frame's head rows: blank, logo, brand, step counter, blank, title, subtitle, blank. */
+/** The scene frame's head rows: blank, brand, step counter, blank, title, subtitle, blank. */
 function headRows(cx: PaintContext, term: SceneFrameTerm): string[] {
 	const { theme, width } = cx;
 	const indent = " ".repeat(BODY_INDENT);
 	const room = Math.max(1, width - BODY_INDENT);
 	const rows = [""];
-	for (const row of gradientArt(LOGO, "truecolor")) rows.push(truncate(centered(row, width), width));
-	rows.push(centered(theme.style("strong", theme.fg("accent", "omp")), width));
+	rows.push(centered(styledText(theme, launchTitle()), width));
 	rows.push(centered(theme.fg("muted", term.step), width));
 	rows.push("");
 	rows.push(`${indent}${truncate(theme.style("strong", term.title), room)}`);
@@ -85,10 +90,10 @@ function paintScene(node: UiNode, cx: PaintContext): Block {
 	rows.push(centered(cx.theme.fg("dim", term.footer), cx.width));
 	const frameHits = hits.map(hit => ({ ...hit, row: hit.row + head.length }));
 	// Dissolve: rows of the frame replace the splash from the top while it plays.
-	const { from, ms, splashStart } = term.dissolve;
+	const { from, ms, splashStart, version } = term.dissolve;
 	const elapsed = cx.reduceMotion ? ms : cx.now() - from;
 	if (elapsed >= 0 && elapsed < ms) {
-		const splash = splashRows(cx.theme, cx.width, height, cx.now() - splashStart);
+		const splash = splashRows(cx.theme, cx.width, height, cx.now() - splashStart, version);
 		const shown = Math.floor((elapsed / ms) * height);
 		return { rows: rows.map((row, y) => (y < shown ? row : splash[y]!)), hits: frameHits };
 	}
@@ -109,10 +114,10 @@ function paintOutro(node: UiNode, cx: PaintContext): Block {
 	const height = cx.height ?? 30;
 	const elapsed = Math.max(0, cx.now() - (term?.at ?? 0));
 	const content: string[] = [];
-	for (const row of gradientArt(LOGO, "truecolor")) content.push(centered(row, width));
+	content.push(centered(styledText(theme, launchTitle()), width));
 	content.push("");
 	content.push(centered(theme.fg("success", `${theme.symbols.symbol("status.success")} Setup saved`), width));
-	content.push(centered(theme.fg("muted", "Handing off to the normal CLI…"), width));
+	content.push(centered(theme.fg("muted", `Starting ${TRAILCAM_WORDMARK}…`), width));
 	content.push("");
 	const barWidth = Math.max(1, width - BODY_INDENT * 2);
 	const filled = Math.max(1, Math.min(barWidth, Math.round((elapsed / (term?.ms ?? 1)) * barWidth)));
@@ -120,11 +125,10 @@ function paintOutro(node: UiNode, cx: PaintContext): Block {
 		`${" ".repeat(BODY_INDENT)}${theme.fg("accent", "━".repeat(filled))}${theme.fg("dim", "─".repeat(barWidth - filled))}`,
 	);
 	const top = Math.max(0, Math.floor((height - content.length) / 2));
-	const t = cx.reduceMotion ? 0 : cx.now();
 	const rows: string[] = [];
 	for (let y = 0; y < height; y++) {
 		const at = y - top;
-		rows.push(at >= 0 && at < content.length ? content[at]! : starRow(theme, y, width, t, 11));
+		rows.push(content[at] ?? "");
 	}
 	return { rows, hits: [{ row: 0, col: 0, width, height, node, act: "continue" }] };
 }

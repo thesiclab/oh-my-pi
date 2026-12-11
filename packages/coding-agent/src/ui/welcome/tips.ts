@@ -2,7 +2,6 @@
  * Welcome tips: one line of `tips.txt` per tip, picked once per session.
  *
  * A tip may carry markers and placeholders:
- * - `[NO-TERN] ` (leading): a Tern pitch, left out while a TSP surface is live.
  * - ` [NEW]` (trailing): a fresh affordance, picked 4× as often and tagged.
  * - `{key:ctrl+r}`, `{keys:up,down}`, `{tap:left}`, `{action:<keybinding>}`:
  *   keys, formatted through the symbol preset.
@@ -12,7 +11,6 @@ import { formatKey, formatKeys, formatKeyTwice, type KeyStyle } from "@oh-my-pi/
 import type { TspSpan, TspText } from "@oh-my-pi/pi-wire";
 import tipsText from "./tips.txt" with { type: "text" };
 
-const NO_TERN = /^\[NO-TERN\]\s*/;
 const NEW = /\s*\[NEW\]\s*$/;
 /** Pick weight of a `[NEW]` tip; others weigh 1. */
 const NEW_WEIGHT = 4;
@@ -22,23 +20,16 @@ const LINES: readonly string[] = tipsText
 	.map(line => line.trim())
 	.filter(line => line.length > 0);
 
-/** The session's tip: the nerd-font nag (unicode preset, `nagRoll` < 0.1) or a `tipRoll` pick, `[NEW]` tips weighted up. */
-export function welcomeTip(options: {
-	readonly nagRoll: number;
-	readonly tipRoll: number;
-	readonly preset: string;
-	readonly tern: boolean;
-}): string | undefined {
-	if (options.preset === "unicode" && options.nagRoll < 0.1) return "Please use nerdfont 😭.";
-	// Tern pitches are dropped under Tern and unmarked otherwise.
-	const tips = options.tern ? LINES.filter(line => !NO_TERN.test(line)) : LINES.map(line => line.replace(NO_TERN, ""));
-	const weights = tips.map(tip => (NEW.test(tip) ? NEW_WEIGHT : 1));
-	let left = options.tipRoll * weights.reduce((sum, weight) => sum + weight, 0);
-	for (let i = 0; i < tips.length; i++) {
-		left -= weights[i]!;
-		if (left < 0) return tips[i];
+const TOTAL_WEIGHT = LINES.reduce((sum, tip) => sum + (NEW.test(tip) ? NEW_WEIGHT : 1), 0);
+
+/** Pick a session tip by its weighted roll, independent of the renderer and glyph preset. */
+export function welcomeTip(roll: number): string | undefined {
+	let left = roll * TOTAL_WEIGHT;
+	for (const tip of LINES) {
+		left -= NEW.test(tip) ? NEW_WEIGHT : 1;
+		if (left < 0) return tip;
 	}
-	return tips.at(-1);
+	return LINES.at(-1);
 }
 
 /** Whether `tip` ends in the `[NEW]` marker. */
