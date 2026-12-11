@@ -1,0 +1,148 @@
+"""User-side launcher, embedded in the Trailcam CLI; never execute Trailcam as root."""
+import hashlib
+import os
+from pathlib import Path
+import platform
+import pwd
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.request
+
+
+GATEWAY = ('agentgateway-linux-amd64',
+           'https://github.com/agentgateway/agentgateway/releases/download/v1.7.0/agentgateway-linux-amd64',
+           '1b2fc01a2de29ca113bbb6258b5cae7b1eb3c724071c09d687a449132f2f42f8', 128 << 20)
+
+
+def supported():
+    if (sys.platform != 'linux' or platform.machine() != 'x86_64' or
+            not Path('/run/systemd/system').is_dir() or Path('/proc/1/comm').read_text().strip() != 'systemd'):
+        raise ValueError('requires Linux x64 with systemd running as PID 1; Trailcam can run without Item 17')
+    if tuple(map(int, platform.release().split('.')[:2])) < (6, 5) or not Path('/sys/fs/cgroup/cgroup.controllers').exists():
+        raise ValueError('requires Linux kernel 6.5+ and cgroup v2')
+    version = subprocess.check_output(['/usr/bin/systemctl', '--version'], text=True).split()[1]
+    if int(version) < 255:
+        raise ValueError('requires systemd 255 or later')
+    for name in ('nft', 'systemd-creds', 'systemd-sysusers', 'setpriv', 'runuser'):
+        if not shutil.which(name, path='/usr/sbin:/usr/bin:/sbin:/bin'):
+            raise ValueError(f'required system tool is missing: {name}')
+    if sys.version_info < (3, 11) or subprocess.run(
+            ['/usr/bin/python3', '-IB', '-c', 'import cryptography, jwt, tomllib'],
+            cwd='/', stderr=subprocess.DEVNULL).returncode:
+        raise ValueError('requires system Python 3.11+ with cryptography and PyJWT')
+
+
+def copy_and_hash(reader, target, limit):
+    digest = hashlib.sha256()
+    while block := reader.read(min(limit + 1, 1 << 20)):
+        limit -= len(block)
+        if limit < 0:
+            raise ValueError('release artifact exceeds size limit')
+        digest.update(block)
+        if target is not None:
+            target.write(block)
+    return digest.hexdigest()
+
+
+def prepare(cache, item, opener=urllib.request.urlopen):
+    name, url, expected, limit = item
+    path = cache / name
+    if path.exists():
+        with path.open('rb') as src:
+            if copy_and_hash(src, None, limit) == expected:
+                return path
+    cache.mkdir(parents=True, exist_ok=True, mode=0o700)
+    print(f'Preparing {name} from {url}', flush=True)
+    with tempfile.NamedTemporaryFile(dir=cache, delete=False) as tmp:
+        try:
+            with opener(url, timeout=30) as src:
+                if not src.geturl().startswith('https://') or copy_and_hash(src, tmp, limit) != expected:
+                    raise ValueError(f'{name}: release SHA-256 mismatch or insecure redirect; not installed')
+            tmp.flush()
+            os.replace(tmp.name, path)
+        finally:
+            Path(tmp.name).unlink(missing_ok=True)
+    return path
+
+
+# The elevated interpreter sees only fixed code, pins and a byte stream: it never opens
+# a path in the invoking user's home. Preserve neither a writable cwd nor Python/tool env.
+STAGE = '''
+import hashlib, os, pwd, subprocess, sys, tempfile
+from pathlib import Path
+os.umask(0o077)
+os.chdir('/')
+mode, operator, fw, agw = sys.argv[1:]
+if mode not in ('install', 'uninstall') or os.geteuid() != 0 or pwd.getpwnam(operator).pw_uid == 0:
+    sys.exit('invalid native install invocation')
+with tempfile.TemporaryDirectory(prefix='trailcam-item17-', dir='/var/lib') as temp:
+    base = Path(temp)
+    for name, digest, limit in [('source.tar', fw, 32 << 20)] + ([('gateway', agw, 128 << 20)] if mode == 'install' else []):
+        size = int.from_bytes(sys.stdin.buffer.read(8), 'big')
+        if not 0 < size <= limit:
+            sys.exit('invalid artifact size')
+        h = hashlib.sha256()
+        with (base / name).open('xb') as dst:
+            while size:
+                block = sys.stdin.buffer.read(min(size, 1 << 20))
+                if not block: sys.exit('truncated artifact')
+                h.update(block); dst.write(block); size -= len(block)
+        if h.hexdigest() != digest:
+            sys.exit('staged release digest mismatch; nothing installed')
+    if sys.stdin.buffer.read(1): sys.exit('unexpected trailing data')
+    subprocess.run(['/usr/bin/tar', '--no-same-owner', '--no-same-permissions', '-xf', str(base / 'source.tar'), '-C', temp], check=True, umask=0o022)
+    args = [str(base / 'framework/tools/item17-native'), mode, '--operator', operator]
+    if mode == 'install':
+        (base / 'gateway').chmod(0o700)
+        args += ['--gateway', str(base / 'gateway')]
+    with open('/dev/tty', 'rb') as tty:
+        result = subprocess.run(args, cwd=base / 'framework', stdin=tty, umask=0o022)
+    sys.exit(result.returncode)
+'''
+
+
+def launch(mode, revision, digest):
+    if mode not in ('prepare', 'install', 'uninstall'):
+        raise ValueError('usage: trailcam item17 prepare|install|uninstall')
+    supported()
+    if os.geteuid() == 0:
+        raise ValueError('run as your own user, not as root')
+    user = pwd.getpwuid(os.getuid())
+    cache = Path(user.pw_dir) / '.cache/trailcam/item17'
+    source = ('item17-native.tar', f'https://github.com/thesiclab/item17/releases/download/native-{revision}/item17-native.tar', digest, 32 << 20)
+    if mode != 'prepare':
+        with open('/dev/tty', 'rb', buffering=0) as tty:
+            if not os.isatty(tty.fileno()):
+                raise ValueError('a controlling terminal is required')
+    paths = [prepare(cache / revision, source)]
+    if mode != 'uninstall':
+        paths.append(prepare(cache / 'agentgateway-v1.7.0', GATEWAY))
+    if mode == 'prepare':
+        print('Verified Item 17. No system changes. To install: trailcam item17 install')
+        return 0
+    print(f'Item 17 {mode} (release {revision}, SHA-256 {digest}).', flush=True)
+    print('Install adds dedicated service users, mint, gate, isolated agentgateway and the status reader. '
+          'No upstreams or keys are enrolled.' if mode == 'install' else
+          'Uninstall reverses this native installation only; remove its classes and seals first.', flush=True)
+    print('The reviewed root installer will show paths and units, ask y/N, save undo, then run TEST.', flush=True)
+    cmd = ['/usr/bin/sudo', '--', '/usr/bin/env', '-i', 'PATH=/usr/sbin:/usr/bin:/sbin:/bin', 'HOME=/root',
+           '/usr/bin/python3', '-ISB', '-c', STAGE, mode, user.pw_name, digest, GATEWAY[2]]
+    with subprocess.Popen(cmd, stdin=subprocess.PIPE, cwd='/') as proc:
+        try:
+            with proc.stdin as stream:
+                for path in paths:
+                    with path.open('rb') as src:
+                        stream.write(os.fstat(src.fileno()).st_size.to_bytes(8, 'big'))
+                        shutil.copyfileobj(src, stream, 1 << 20)
+        except BrokenPipeError:
+            pass  # Return the real sudo / installer failure below.
+        return proc.wait()
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(launch(*sys.argv[1:]))
+    except (OSError, ValueError) as exc:
+        sys.exit(f'Item 17: {exc}')
