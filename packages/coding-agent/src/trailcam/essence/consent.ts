@@ -4,7 +4,8 @@ import { normalizeProfileName } from "@oh-my-pi/pi-utils/dirs";
 import { withFileLock } from "@oh-my-pi/pi-utils/file-lock";
 import { writeFileAtomically } from "../../utils/atomic-file";
 import { isProjectPath } from "../trust-store";
-import type { Scope } from "./client";
+import { EssenceError, type Scope } from "./client";
+import { trustedDirectory } from "./trusted-path";
 
 export type Consent =
   | { mode: "off" }
@@ -29,6 +30,12 @@ function valid(value: unknown): value is Consent {
       path.normalize(value.path) === value.path)
   );
 }
+export function storeIdentity(directory: string): string {
+  // Reject every symlink component, not just the leaf, on every use.
+  if (!trustedDirectory(directory)) throw new EssenceError("unsafe_store");
+  const st = fs.lstatSync(directory, { bigint: true });
+  return `${st.dev}:${st.ino}`;
+}
 /** Never resolve consent from project settings, dotenv, or an extension's working directory. */
 export class EssenceProfile {
   readonly name: string;
@@ -52,6 +59,13 @@ export class EssenceProfile {
     this.freshPath = path.join(root, "essence-store");
   }
   #parents(create: boolean) {
+    if (
+      !trustedDirectory(this.#home) ||
+      fs.statSync(this.#home).uid !== process.geteuid?.()
+    )
+      throw new Error(
+        "Unsafe Essence home directory. Check ownership and permissions.",
+      );
     if (isProjectPath(this.file, this.file, this.cwd))
       throw new Error("Profile settings must be outside the project.");
     let at = this.#home;
@@ -67,7 +81,7 @@ export class EssenceProfile {
     }
     return true;
   }
-  read(): Consent | undefined {
+  #settings(): { consent: Consent; identity?: string } | undefined {
     if (!this.#parents(false)) return;
     let fd: number;
     try {
@@ -94,7 +108,7 @@ export class EssenceProfile {
       const saved = JSON.parse(fs.readFileSync(fd, "utf8"));
       if (saved?.version !== 1 || !valid(saved.consent))
         throw new Error("Invalid profile settings.");
-      return saved.consent;
+      return saved;
     } catch {
       throw new Error(
         "Invalid or unsafe Essence settings. Check the profile's essence-consent.json file.",
@@ -103,22 +117,50 @@ export class EssenceProfile {
       fs.closeSync(fd);
     }
   }
+  /** Keep disconnect and explicit rebinding available even when the approved store is gone. */
+  readForManagement(): Consent | undefined {
+    return this.#settings()?.consent;
+  }
+  read(): Consent | undefined {
+    const settings = this.#settings();
+    if (
+      settings &&
+      settings.consent.mode !== "off" &&
+      storeIdentity(settings.consent.path) !== settings.identity
+    )
+      throw new EssenceError("conflict");
+    return settings?.consent;
+  }
   /** Recheck consent under the profile lock before touching the store or committing a choice. */
   async save(
     previous: Consent | undefined,
     next: Consent,
     prepare?: () => Promise<void>,
+    approvedIdentity?: string,
   ) {
     this.#parents(true);
     await withFileLock(this.file, async () => {
-      if (JSON.stringify(this.read()) !== JSON.stringify(previous))
+      const current = this.#settings();
+      if (JSON.stringify(current?.consent) !== JSON.stringify(previous))
         throw new Error(
           "Profile consent changed in another session. Open /essence again.",
         );
       await prepare?.();
+      const identity =
+        next.mode === "off" ? undefined : storeIdentity(next.path);
+      const expected =
+        approvedIdentity ??
+        (next.mode !== "off" &&
+        previous &&
+        previous.mode !== "off" &&
+        next.path === previous.path
+          ? current?.identity
+          : undefined);
+      if (expected !== undefined && identity !== expected)
+        throw new EssenceError("conflict");
       await writeFileAtomically(
         this.file,
-        JSON.stringify({ version: 1, consent: next }) + "\n",
+        JSON.stringify({ version: 1, consent: next, identity }) + "\n",
       );
     });
   }

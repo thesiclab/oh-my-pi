@@ -13,7 +13,7 @@ import {
   EssenceError,
   type Inventory,
 } from "./client";
-import { type Consent, EssenceProfile } from "./consent";
+import { type Consent, EssenceProfile, storeIdentity } from "./consent";
 
 type SetupUI = Pick<ExtensionUIContext, "select" | "input" | "confirm">;
 
@@ -127,9 +127,19 @@ export async function chooseEssence(
   if (!path.isAbsolute(selected))
     throw new Error("Enter an absolute store path.");
   const store = path.resolve(selected);
-  if (fs.realpathSync.native(store) !== store)
-    throw new EssenceError("unsafe_store");
-  const snapshot = await client.inspect(store);
+  const approvedIdentity = storeIdentity(store);
+  const stop = new AbortController();
+  const snapshot = await Promise.race([
+    client.inspect(store, stop.signal),
+    ui
+      .select("Inspecting existing store (read-only)…", [cancel], {
+        signal: stop.signal,
+      })
+      .then(() => undefined),
+  ]).finally(() => stop.abort());
+  if (!snapshot) return;
+  if (storeIdentity(store) !== approvedIdentity)
+    throw new EssenceError("conflict");
   compatible(snapshot, engine);
   const summary = [
     ...details(profile, store, scope, chat),
@@ -147,9 +157,19 @@ export async function chooseEssence(
     async () => {
       const current = await client.inspect(store);
       compatible(current, engine);
-      if (current.kind !== snapshot.kind || current.format !== snapshot.format)
+      if (
+        storeIdentity(store) !== approvedIdentity ||
+        current.kind !== snapshot.kind ||
+        current.format !== snapshot.format ||
+        current.writable !== snapshot.writable ||
+        current.migrationRequired !== snapshot.migrationRequired ||
+        current.documents.portrait !== snapshot.documents.portrait ||
+        current.documents.landscapes !== snapshot.documents.landscapes ||
+        current.documents.months !== snapshot.documents.months
+      )
         throw new EssenceError("conflict");
     },
+    approvedIdentity,
   );
 }
 
@@ -173,7 +193,7 @@ export function nativeEssenceExtension(
       }
       try {
         const profile = new EssenceProfile(launchHome, getActiveProfile(), cwd);
-        const saved = profile.read();
+        const saved = startup ? profile.read() : profile.readForManagement();
         if (startup && saved?.mode === "off") return;
         const chat = ctx.model
           ? `${ctx.model.provider}/${ctx.model.id}`
@@ -214,6 +234,7 @@ export function nativeEssenceExtension(
           let status = bound ? bound.mode : "not configured";
           if (bound) {
             try {
+              profile.read();
               const info = await client.inspect(bound.path);
               compatible(info, engine);
               status += ` · ${inventory(info)}`;
@@ -266,7 +287,10 @@ export function nativeEssenceExtension(
     });
     pi.registerCommand("essence", {
       description: "Show or change this profile's Essence binding",
-      handler: (_args, ctx) => open(ctx, false),
+      handler: async (_args, ctx) => {
+        await dialog;
+        return open(ctx, false);
+      },
     });
   };
 }

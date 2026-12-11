@@ -200,6 +200,10 @@ export class ExtensionUiController {
 	#composerShapeDisposers: Array<() => void> = [];
 	// One dialog at a time in the composer's place; see `#presentDialog`.
 	#dialogActive = false;
+	#privateDialogActive = false;
+	get privateDialogActive(): boolean {
+		return this.#privateDialogActive;
+	}
 	#dialogQueue: Array<() => void> = [];
 	#reviewQueue: Array<() => void> = [];
 	#pauseReview?: () => void;
@@ -1575,7 +1579,7 @@ export class ExtensionUiController {
 		dialogOptions?: InteractiveSelectorDialogOptions,
 		extra?: { slider?: HookSelectorSlider; kind?: DialogKind },
 	): Promise<string | undefined> {
-		return this.#presentDialog({ kind: dialogOptions?.hostOnly ? "user" : extra?.kind ?? "question", msg: title }, dialogOptions?.signal, settle => {
+		return this.#presentDialog({ kind: dialogOptions?.hostOnly ? "user" : extra?.kind ?? "question", msg: title, hostOnly: dialogOptions?.hostOnly }, dialogOptions?.signal, settle => {
 			const maxVisible = Math.max(4, Math.min(15, this.ctx.shell.size().rows - 12));
 			// Left/Right report the key, then dismiss the selector.
 			const thenCancel = (key: "onLeft" | "onRight") =>
@@ -1628,7 +1632,7 @@ export class ExtensionUiController {
 		dialogOptions?: ExtensionUIDialogOptions,
 		extra?: { kind?: DialogKind },
 	): Promise<string | undefined> {
-		return this.#presentDialog({ kind: dialogOptions?.hostOnly ? "user" : extra?.kind ?? "question", msg: title }, dialogOptions?.signal, settle => {
+		return this.#presentDialog({ kind: dialogOptions?.hostOnly ? "user" : extra?.kind ?? "question", msg: title, hostOnly: dialogOptions?.hostOnly }, dialogOptions?.signal, settle => {
 			this.ctx.hookInput = this.#showEditorAreaDialog(
 				() =>
 					HookInput({
@@ -1668,7 +1672,7 @@ export class ExtensionUiController {
 		dialogOptions?: ExtensionUIDialogOptions,
 		extra?: { promptStyle?: boolean; kind?: DialogKind },
 	): Promise<string | undefined> {
-		return this.#presentDialog({ kind: dialogOptions?.hostOnly ? "user" : extra?.kind ?? "question", msg: title }, dialogOptions?.signal, settle => {
+		return this.#presentDialog({ kind: dialogOptions?.hostOnly ? "user" : extra?.kind ?? "question", msg: title, hostOnly: dialogOptions?.hostOnly }, dialogOptions?.signal, settle => {
 			this.ctx.hookEditor = this.#showEditorAreaDialog(
 				() =>
 					HookEditor({
@@ -1962,7 +1966,7 @@ export class ExtensionUiController {
 	 * `blocked` on `prompt` (OSC 7501 and the title), unless the user opened it (`user`).
 	 */
 	#presentDialog<T = string>(
-		prompt: { readonly kind: DialogKind; readonly msg?: string },
+		prompt: { readonly kind: DialogKind; readonly msg?: string; readonly hostOnly?: boolean },
 		signal: AbortSignal | undefined,
 		present: (settle: (value: T | undefined) => void) => () => void,
 		background = false,
@@ -1977,6 +1981,7 @@ export class ExtensionUiController {
 		// Present the next dialog before releasing this one, so no `working`/`done` report slips out between.
 		const handOff = (): void => {
 			this.#dialogActive = false;
+			this.#privateDialogActive = false;
 			this.#advanceDialogQueue();
 			release?.();
 		};
@@ -1996,6 +2001,7 @@ export class ExtensionUiController {
 			if (settled) return this.#advanceDialogQueue();
 			started = true;
 			this.#dialogActive = true;
+			this.#privateDialogActive = prompt.hostOnly === true;
 			// Held before `present` so a synchronous settle still releases it.
 			const { kind, msg } = prompt;
 			if (kind !== "user") release = holdBlockedStatus({ state: "blocked", kind, msg });
