@@ -18,6 +18,7 @@ import type {
 	ExtensionUISelectItem,
 } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
 import { ExtensionUiController } from "@oh-my-pi/pi-coding-agent/modes/controllers/extension-ui-controller";
+import { withPrivateDialog } from "@oh-my-pi/pi-coding-agent/modes/controllers/private-dialog";
 import type { InteractiveModeContext, InteractiveSelectorDialogOptions } from "@oh-my-pi/pi-coding-agent/modes/types";
 import { MAX_AUTO_REJOINS } from "@oh-my-pi/pi-wire";
 import { createInteractiveModeContext } from "../helpers/interactive-mode-context";
@@ -385,6 +386,25 @@ describe("collab host dialog vs teardown (#4049 follow-up)", () => {
 		guest!.send({ t: "ui-response", reqId: request.reqId, value });
 		expect(await result).toBe(value);
 		expect(dialog.signal?.aborted).toBe(true);
+	});
+
+	it("keeps private editors on the host and exposes only the neutral notice", async () => {
+		const ctx = hostContext();
+		const notices = spyOn(ctx.session, "emitNotice");
+		const host = await startHost(ctx);
+		const guest = await joinWelcomed(host.link);
+		expect(
+			withPrivateDialog(() =>
+				host.requestGuestUi({
+					kind: "editor",
+					title: "secret title",
+					prefill: "private memory",
+				}),
+			),
+		).toBeNull();
+		expect(notices).toHaveBeenCalledWith("info", "Host is answering a private prompt.", "collab");
+		guest.barrier();
+		await guest.expect("error"); // No ui-request was queued ahead of the barrier.
 	});
 
 	it("preserves a guest answer of 'unavailable' as answered, not transport-unavailable (#4375)", async () => {

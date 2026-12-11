@@ -1,0 +1,115 @@
+import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
+import type { Model, StreamOptions } from "@oh-my-pi/pi-ai";
+import { isUserWrittenPrompt } from "./messages";
+import { bindPrivateChatReference, getPrivateChatReference, privateChatBaseUrl } from "./private-chat-reference";
+import type { SessionEntry } from "./session-entries";
+import type { SessionManager } from "./session-manager";
+
+type Session = Pick<SessionManager, "getSessionId">;
+const rooms = new WeakMap<Session, () => boolean>();
+const turns = new WeakMap<Session, { sessionId: string; privateId?: string; notified: boolean }>();
+
+export function observeCollabGuests(session: Session, connected: () => boolean): () => void {
+	rooms.set(session, connected);
+	return () => {
+		if (rooms.get(session) === connected) rooms.delete(session);
+	};
+}
+
+/** Decide before even the prompt is emitted. A public run can never acquire a grant halfway through. */
+export function beginCollabTurn(session: Session): void {
+	if (!getPrivateChatReference(session)) {
+		turns.delete(session);
+		return;
+	}
+	turns.set(session, {
+		sessionId: session.getSessionId(),
+		privateId: rooms.get(session)?.() ? undefined : crypto.randomUUID(),
+		notified: false,
+	});
+}
+
+export function endCollabTurn(session: Session): void {
+	turns.delete(session);
+}
+
+export function privateTurnId(session: Session): string | undefined {
+	const turn = turns.get(session);
+	return turn && turn.sessionId === session.getSessionId() ? turn.privateId : undefined;
+}
+
+export function bindCollabSafeReference(
+	session: Session,
+	model: Model,
+	notify: (message: string) => void,
+): StreamOptions["privateChat"] {
+	const turn = turns.get(session);
+	if (!turn || turn.sessionId !== session.getSessionId()) return undefined;
+	const allowed = () => {
+		if (turns.get(session) !== turn) return false;
+		if (turn.privateId && !rooms.get(session)?.()) return true;
+		if (!turn.notified) {
+			turn.notified = true;
+			notify("Private memory omitted: a collab guest is connected.");
+		}
+		return false;
+	};
+	if (!allowed()) return undefined;
+	const grant = bindPrivateChatReference(session, model, notify);
+	return grant && { ...grant, read: (...args) => (allowed() ? grant.read(...args) : undefined) };
+}
+
+// SessionManager owns this append-only view; load, rewrite, rollback and fork replace the array.
+// Index only private message timestamps (including custom rows rebuilt with their original timestamp).
+const history = new WeakMap<readonly SessionEntry[], { scanned: number; times?: Map<string, string | null> }>();
+
+function messageKey(role: AgentMessage["role"], timestamp: number): string {
+	return `${role === "hookMessage" ? "custom" : role}:${timestamp}`;
+}
+
+/** A shared turn, side request or later chat must not let the model quote an earlier private answer. */
+export function withoutPrivateTurnHistory(
+	session: SessionManager,
+	messages: AgentMessage[],
+	keepTurn?: string,
+	keepPromptOnly = false,
+): AgentMessage[] {
+	const entries = session.getEntriesView();
+	let index = history.get(entries);
+	if (!index) history.set(entries, (index = { scanned: 0 }));
+	for (; index.scanned < entries.length; index.scanned++) {
+		const entry = entries[index.scanned];
+		if (!entry.privateTurn || (entry.type !== "message" && entry.type !== "custom_message")) continue;
+		const key =
+			entry.type === "message"
+				? messageKey(entry.message.role, entry.message.timestamp)
+				: messageKey("custom", Date.parse(entry.timestamp));
+		const times = (index.times ??= new Map());
+		const previous = times.get(key);
+		// Two distinct turns can share a millisecond. Ambiguous ownership never grants replay.
+		times.set(key, previous === undefined || previous === entry.privateTurn ? entry.privateTurn : null);
+	}
+	const times = index.times;
+	if (!times) return messages;
+	return messages.filter(message => {
+		if (message.role === "compactionSummary" || message.role === "branchSummary") return false;
+		const owner = times.get(messageKey(message.role, message.timestamp));
+		return owner === undefined || (owner === keepTurn && (!keepPromptOnly || isUserWrittenPrompt(message)));
+	});
+}
+
+export function collabSafeContext(
+	session: SessionManager,
+	messages: AgentMessage[],
+	model: Model | undefined,
+): AgentMessage[] {
+	const turn = privateTurnId(session);
+	if (!turn) return withoutPrivateTurnHistory(session, messages);
+	const source = getPrivateChatReference(session);
+	const baseUrl = model && privateChatBaseUrl(model);
+	const approved =
+		baseUrl &&
+		source?.model === `${model.provider}/${model.id}` &&
+		source.endpoint === new Bun.CryptoHasher("sha256").update(baseUrl).digest("hex");
+	return withoutPrivateTurnHistory(session, messages, turn, !approved || !!rooms.get(session)?.());
+}

@@ -18,6 +18,13 @@ import { createFetchRequestDebugSession, isRequestDebugEnabled } from "./request
 const TRANSPORT_FETCH = Symbol("omp.transportFetch");
 
 type TransportFetch = FetchImpl & { [TRANSPORT_FETCH]?: true };
+/** Internal marker preserved through body signing/compression; never transmitted. */
+export const privateChatBody = Symbol("private chat request body");
+const defaultTransports = new WeakSet<FetchImpl>();
+
+export function usesDefaultTransport(impl: FetchImpl | undefined): boolean {
+	return impl === undefined || defaultTransports.has(impl);
+}
 
 /**
  * The one fetch every inference request goes through. Per call it applies, in
@@ -63,11 +70,19 @@ export function transportFetch(
 		if (extraCa) init = withExtraCaInit(init, extraCa);
 		if (proxyUrl || proxyFallback) init = withProxyInit(input, init, proxyUrl, proxyFallback);
 		if (!isRequestDebugEnabled()) return base(input, init);
+		if (init && privateChatBody in init) {
+			await createFetchRequestDebugSession(input, {
+				method: init.method,
+				body: "[private chat request redacted]",
+			});
+			return base(input, init);
+		}
 		const session = await createFetchRequestDebugSession(input, init);
 		return session.wrapResponse(await base(input, init));
 	};
 	if (base.preconnect) fetch.preconnect = base.preconnect;
 	fetch[TRANSPORT_FETCH] = true;
+	if (!given) defaultTransports.add(fetch);
 	return fetch;
 }
 

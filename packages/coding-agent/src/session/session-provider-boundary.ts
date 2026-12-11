@@ -20,6 +20,7 @@ import {
 	type SessionContext,
 	type TranscriptSessionContextOptions,
 } from "./session-context";
+import { withoutPrivateTurnHistory } from "./collab-private-turn";
 import type { SessionManager } from "./session-manager";
 
 import {
@@ -199,7 +200,7 @@ export class SessionProviderBoundary {
 		options?: { withImageDescriptions: boolean },
 	): Message[] {
 		const obfuscator = this.#host.obfuscator();
-		let converted = convertToLlm(messages, reader, obfuscator);
+		let converted = convertToLlm(withoutPrivateTurnHistory(this.#host.sessionManager, messages), reader, obfuscator);
 		const descriptions = this.#host.imageDescriptions;
 		if (options?.withImageDescriptions && descriptions) {
 			converted = converted.map(message => descriptions.withDescriptions(message));
@@ -218,7 +219,11 @@ export class SessionProviderBoundary {
 
 	/** Describe the images of `messages` for `model`, a model that cannot see them. */
 	async prepareImageDescriptions(messages: AgentMessage[], model: Model, signal?: AbortSignal): Promise<void> {
-		await this.#host.imageDescriptions?.prepare(convertToLlm(messages), model, signal);
+		await this.#host.imageDescriptions?.prepare(
+			convertToLlm(withoutPrivateTurnHistory(this.#host.sessionManager, messages)),
+			model,
+			signal,
+		);
 	}
 
 	/** Converts session messages using the configured pre-LLM pipeline. */
@@ -227,7 +232,10 @@ export class SessionProviderBoundary {
 		model: Model | undefined,
 		signal?: AbortSignal,
 	): Promise<Message[]> {
-		const transformedMessages = await this.#host.transformContext(messages, signal);
+		const transformedMessages = await this.#host.transformContext(
+			withoutPrivateTurnHistory(this.#host.sessionManager, messages),
+			signal,
+		);
 		return await this.#host.convertToLlm(transformedMessages, model);
 	}
 

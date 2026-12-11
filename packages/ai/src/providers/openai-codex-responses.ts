@@ -75,6 +75,7 @@ import {
 } from "../utils/idle-iterator";
 import { getProxyForUrl } from "../utils/proxy";
 import { notifyProviderResponse } from "../utils/provider-response";
+import { privateChatFetch } from "../utils/private-chat-fetch";
 import { wrapFetchForRequestCompression } from "../utils/request-compression";
 import { getHeadersFromError, getRetryAfterMsFromHeaders, type HeadersLike } from "../utils/retry-after";
 import { adaptSchemaForStrict, NO_STRICT, sanitizeSchemaForOpenAIResponses, toolWireSchema } from "../utils/schema";
@@ -1504,7 +1505,11 @@ async function openInitialCodexEventStream(
 	transport: CodexTransport;
 }> {
 	const { transformedBody, websocketState } = requestContext;
-	if (websocketState && shouldUseCodexWebSocket(model, websocketState, options?.preferWebsockets)) {
+	if (
+		!options?.privateChat &&
+		websocketState &&
+		shouldUseCodexWebSocket(model, websocketState, options?.preferWebsockets)
+	) {
 		const websocketRetryBudget = CODEX_WEBSOCKET_RETRY_BUDGET;
 		let websocketRetries = 0;
 		while (true) {
@@ -1921,7 +1926,7 @@ function codexRawEventObserver(
 	options: OpenAICodexResponsesOptions | undefined,
 	model: Model<"openai-codex-responses">,
 ): ((event: RawSseEvent) => void) | undefined {
-	return options?.onSseEvent ? event => options.onSseEvent?.(event, model) : undefined;
+	return !options?.privateChat && options?.onSseEvent ? event => options.onSseEvent?.(event, model) : undefined;
 }
 
 async function openCodexSseTransport(
@@ -1956,7 +1961,14 @@ async function openCodexSseTransport(
 				requestSetup.firstEventTimeoutMs,
 				options?.codexSseMaxAttempts,
 				codexRawEventObserver(options, model),
-				wrapFetchForRequestCompression(options?.fetch ?? fetch, model),
+				privateChatFetch(
+					wrapFetchForRequestCompression(options?.fetch ?? fetch, model),
+					options?.privateChat,
+					model,
+					requestContext.baseUrl,
+					requestContext.url,
+					options?.fetch,
+				),
 				options?.onResponse
 					? response => notifyProviderResponse(options, response, model, response.headers.get("x-request-id"))
 					: undefined,
