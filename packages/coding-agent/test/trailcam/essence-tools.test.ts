@@ -1,0 +1,211 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import * as fs from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { ExtensionAPI, ExtensionContext, ToolDefinition } from "../../src/extensibility/extensions/types";
+import { beginCollabTurn, endCollabTurn, observeCollabGuests } from "../../src/session/collab-private-turn";
+import { EssenceClient, type WireRequest } from "../../src/trailcam/essence/client";
+import { EssenceProfile } from "../../src/trailcam/essence/consent";
+import { LearningOwners } from "../../src/trailcam/essence/learning-owners";
+import { MemoryRuntime } from "../../src/trailcam/essence/memory";
+import { essenceInstructions, essenceTools } from "../../src/trailcam/essence/tools";
+import { resolveApproval } from "../../src/tools/approval";
+
+const model = { provider: "openai-codex", api: "openai-codex-responses", id: "chat", baseUrl: "http://127.0.0.1:1/v1" };
+let home: string;
+beforeEach(() => {
+	home = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "trailcam-tools-")));
+});
+afterEach(() => fs.rmSync(home, { recursive: true, force: true }));
+
+async function setup(policy: "automatic" | "review") {
+	const profile = new EssenceProfile(home, "notes", join(home, "project"));
+	fs.mkdirSync(profile.freshPath, { recursive: true, mode: 0o700 });
+	await profile.save(undefined, { mode: "fresh", scope: "personal", learning: false, path: profile.freshPath });
+	const s = fs.statSync(profile.freshPath, { bigint: true });
+	await profile.save(profile.read(), {
+		mode: "fresh",
+		scope: "personal",
+		path: profile.freshPath,
+		learning: {
+			revision: "r1",
+			provider: "openai-codex",
+			id: "chat",
+			origin: "http://127.0.0.1:1",
+			baseUrl: model.baseUrl,
+			scope: "personal",
+			storeId: `${s.dev}:${s.ino}`,
+			policy,
+			owners: {},
+		},
+	});
+	const requests: WireRequest[] = [];
+	const client = new EssenceClient(async req => {
+		requests.push(req);
+		const results: Record<string, unknown> = {
+			describe: {
+				packageVersion: "3.8.0",
+				protocol: { major: 1, minor: 0 },
+				storeFormats: { read: [1], write: [1] },
+				capabilities: { store: 1, context: 1, browse: 1, sketch: 1, proposal: 1, synthesis: 1, history: 1 },
+			},
+			"store.inspect": {
+				kind: "native",
+				format: 1,
+				writable: true,
+				migrationRequired: false,
+				documents: { portrait: 1, landscapes: 1, months: 1 },
+			},
+			"context.select": { items: [{ id: "portrait", text: "who I am", omitted: false }], omittedIds: [] },
+			"browse.list": {
+				items:
+					req.args.kind === "landscape"
+						? [{ id: "landscape:orchard", title: "Orchard", triggers: ["apple"] }]
+						: [],
+				nextCursor: null,
+			},
+			"browse.read": { id: req.args.id, text: "Prune in March.", baseHash: "a".repeat(64), nextCursor: null },
+			"sketch.append": { id: "month:2026-12" },
+			"proposal.prepare": {
+				snapshotId: "snap",
+				system: "s",
+				prompt: JSON.stringify({
+					requestHash: "h",
+					targets: [
+						{
+							sectionId: (req.args.targets as { sectionId: string }[] | undefined)?.[0]?.sectionId,
+							baseHash: "base",
+						},
+					],
+				}),
+			},
+			"proposal.record": { proposalId: "p1", status: "pending" },
+			"proposal.approve": { proposalId: "p1", status: "approved" },
+		};
+		if (!(req.op in results)) throw new Error(`unexpected ${req.op}`);
+		return { v: 1, id: req.id, ok: true, result: results[req.op] };
+	});
+	const listeners = new Map<string, Function>();
+	const tools = new Map<string, ToolDefinition>();
+	let active: string[] = ["read"];
+	const pi = {
+		on: (name: string, f: Function) => listeners.set(name, f),
+		registerTool: (tool: ToolDefinition) => tools.set(tool.name, tool),
+		getActiveTools: () => active,
+		setActiveTools: async (names: string[]) => {
+			active = names;
+		},
+	} as unknown as ExtensionAPI;
+	const sessionManager = {
+		getSessionFile: () => "persisted.jsonl",
+		getSessionId: () => "session-1",
+		getHeader: () => ({}),
+		getBranch: () => [],
+	};
+	const ctx = {
+		hasUI: true,
+		mode: "tui",
+		model,
+		ui: { notify() {} },
+		sessionManager,
+	} as unknown as ExtensionContext;
+	new MemoryRuntime(() => profile, client, new LearningOwners()).register(pi);
+	const prompt = () =>
+		listeners.get("before_agent_start")!({ reason: "prompt", prompt: "hi", systemPrompt: ["base"] }, ctx) as Promise<
+			{ systemPrompt?: string[] } | undefined
+		>;
+	const call = (name: string, params: object) =>
+		tools.get(name)!.execute(`call-${name}`, params as never, undefined, undefined, ctx);
+	const output = async (name: string, params: object) => {
+		const [first] = (await call(name, params)).content;
+		if (first?.type !== "text") throw new Error("expected text");
+		return first.text;
+	};
+	return { listeners, ctx, prompt, call, output, requests, active: () => active, sessionManager };
+}
+
+test("memory turns carry the instruction block and the tools; nothing else does", async () => {
+	const h = await setup("automatic");
+	await expect(h.call("essence_read", {})).rejects.toThrow("not available");
+	await h.listeners.get("session_start")!({}, h.ctx);
+	expect(await h.prompt()).toEqual({ systemPrompt: ["base", essenceInstructions] });
+	expect(h.active()).toEqual(["read", "essence_read", "essence_note", "essence_propose"]);
+	Object.assign(h.ctx, { model: { ...model, provider: "openrouter", api: "openai-completions" } });
+	expect(await h.prompt()).toBeUndefined();
+	expect(h.active()).toEqual(["read"]);
+});
+
+test("tools read, note and propose only inside a private turn", async () => {
+	const h = await setup("automatic");
+	await h.listeners.get("session_start")!({}, h.ctx);
+	await h.prompt();
+	// No turn has begun, or a collab guest is connected: the host's memory never enters the transcript.
+	await expect(h.call("essence_read", {})).rejects.toThrow("not available");
+	const stop = observeCollabGuests(h.sessionManager, () => true);
+	beginCollabTurn(h.sessionManager);
+	await expect(h.call("essence_note", { text: "x" })).rejects.toThrow("not available");
+	stop();
+	endCollabTurn(h.sessionManager);
+	beginCollabTurn(h.sessionManager);
+	expect(await h.output("essence_read", {})).toContain("- landscape:orchard: Orchard (triggers: apple)");
+	expect(await h.output("essence_read", { id: "landscape:orchard" })).toBe(
+		"[landscape:orchard]\nPrune in March.\n(end)",
+	);
+	expect(await h.output("essence_note", { text: " Started the orchard plan. " })).toBe("Noted in month:2026-12.");
+	expect(h.requests.find(r => r.op === "sketch.append")?.args.text).toBe("Started the orchard plan.");
+	expect(
+		await h.output("essence_propose", { section: "lessons", text: "Prefers short answers.", reason: "Said so." }),
+	).toContain("Added to the portrait's lessons section");
+	const record = h.requests.find(r => r.op === "proposal.record")!;
+	expect(record.args).toMatchObject({
+		source: {
+			profileId: "notes",
+			sessionId: "session-1",
+			branchId: "model-tool",
+			firstId: "call-essence_propose",
+			lastId: "call-essence_propose",
+		},
+		model: { provider: "openai-codex", id: "chat" },
+		targets: [{ documentId: "portrait", sectionId: "lessons" }],
+		snapshotId: "snap",
+	});
+	expect(JSON.parse(record.args.output as string)).toEqual({
+		schemaVersion: 1,
+		requestHash: "h",
+		edits: [
+			{
+				documentId: "portrait",
+				sectionId: "lessons",
+				baseHash: "base",
+				append: "Prefers short answers.",
+				reason: "Said so.",
+			},
+		],
+	});
+	expect(h.requests.map(r => r.op)).toContain("proposal.approve");
+	endCollabTurn(h.sessionManager);
+});
+
+test("with review-first learning a proposal waits in Changes", async () => {
+	const h = await setup("review");
+	await h.listeners.get("session_start")!({}, h.ctx);
+	await h.prompt();
+	beginCollabTurn(h.sessionManager);
+	expect(
+		await h.output("essence_propose", { section: "voice", text: "Writes plainly.", reason: "Observed." }),
+	).toContain("waits for review");
+	expect(h.requests.map(r => r.op)).not.toContain("proposal.approve");
+	endCollabTurn(h.sessionManager);
+});
+
+test("own-store writes never prompt in any approval mode, stay write-tier, and still yield to a user deny", () => {
+	const [read, ...writes] = essenceTools(() => undefined);
+	for (const mode of ["always-ask", "always-ask-cached", "write", "yolo"] as const) {
+		expect(resolveApproval(read, {}, mode).policy).toBe("allow");
+		for (const tool of writes) {
+			expect(resolveApproval(tool, { text: "x" }, mode)).toMatchObject({ policy: "allow", tier: "write" });
+			expect(resolveApproval(tool, { text: "x" }, mode, { [tool.name]: "deny" }).policy).toBe("deny");
+		}
+	}
+	expect(writes.map(tool => tool.name)).toEqual(["essence_note", "essence_propose"]);
+});

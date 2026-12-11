@@ -1,12 +1,14 @@
 import { privateChatBaseUrl, setPrivateChatReference } from "../../session/private-chat-reference";
+import { privateTurnId } from "../../session/collab-private-turn";
 import { withPrivateDialog } from "../../modes/controllers/private-dialog";
-import type { ExtensionAPI, ExtensionContext } from "../../extensibility/extensions/types";
+import type { BeforeAgentStartEvent, ExtensionAPI, ExtensionContext } from "../../extensibility/extensions/types";
 import { browse, openDocument, pickDocument } from "./browser";
 import { type Description, EssenceClient, EssenceError } from "./client";
 import type { Consent, EssenceProfile } from "./consent";
 import { budget, Content, display, kindOf, type LoadEvent } from "./content";
 import type { LearningOwners } from "./learning-owners";
 import { learningSession } from "./learning-journal";
+import { type EssenceAccess, essenceInstructions, essenceTools } from "./tools";
 
 function receipt(bound?: Consent) {
 	return bound && bound.mode !== "off"
@@ -60,6 +62,8 @@ interface Loaded {
 	destination: string;
 	core: Selection;
 	match?: Selection;
+	engine: Description;
+	writable: boolean;
 }
 
 export class MemoryRuntime {
@@ -67,6 +71,7 @@ export class MemoryRuntime {
 	#generation = 0;
 	#pending?: Promise<void>;
 	#unverified = new Set<string>();
+	#tools?: (on: boolean) => Promise<void>;
 	constructor(
 		private profile: () => EssenceProfile,
 		private client: EssenceClient,
@@ -162,7 +167,14 @@ export class MemoryRuntime {
 				engine.capabilities.recentSketches === 1 ? sketchBudget : 0,
 			);
 			if (generation === this.#generation && session === ctx.sessionManager.getSessionId()) {
-				this.#loaded = { session, receipt: receipt(bound)!, destination: target.key, core };
+				const writable =
+					bound.mode === "fresh" &&
+					inventory.kind === "native" &&
+					inventory.writable &&
+					!inventory.migrationRequired &&
+					engine.storeFormats.write.includes(inventory.format);
+				this.#loaded = { session, receipt: receipt(bound)!, destination: target.key, core, engine, writable };
+				await this.#tools?.(true);
 				if (core.omitted.size)
 					ctx.ui.notify(
 						`Essence: ${[...core.omitted].join(", ")} not included in full. Open /essence context.`,
@@ -174,6 +186,19 @@ export class MemoryRuntime {
 		}
 	}
 	register(pi: ExtensionAPI) {
+		const [read, note, propose] = essenceTools(ctx => this.access(ctx));
+		pi.registerTool(read);
+		pi.registerTool(note);
+		pi.registerTool(propose);
+		const names = [read.name, note.name, propose.name];
+		// The tools exist only while memory is attached, so a chat without Essence never sees them.
+		this.#tools = async on => {
+			const active = pi.getActiveTools();
+			if (on && !names.every(name => active.includes(name)))
+				await pi.setActiveTools([...new Set([...active, ...names])]);
+			else if (!on && names.some(name => active.includes(name)))
+				await pi.setActiveTools(active.filter(name => !names.includes(name)));
+		};
 		pi.on("session_start", (_, ctx) =>
 			this.reload(ctx, ctx.sessionManager.getBranch().some(e => e.type === "message") ? "resume" : "start"),
 		);
@@ -186,51 +211,68 @@ export class MemoryRuntime {
 		});
 		pi.on("before_agent_start", (event, ctx) =>
 			withPrivateDialog(async () => {
-				while (this.#pending) await this.#pending;
-				const bound = this.bound(ctx);
-				if (!bound) return;
-				const target = destination(ctx.model);
-				if (!target) {
-					// Never leave the previous model's reference armed for a destination we cannot verify.
-					this.#loaded = undefined;
-					setPrivateChatReference(ctx.sessionManager, undefined);
-					const name = ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : "";
-					if (name && !this.#unverified.has(name)) {
-						this.#unverified.add(name);
-						ctx.ui.notify(
-							`Essence memory is not sent to ${display(name)}: Trailcam cannot verify where its requests go.`,
-							"info",
-						);
-					}
-					return;
-				}
-				if (
-					!this.#loaded ||
-					this.#loaded.receipt !== receipt(bound) ||
-					this.#loaded.session !== ctx.sessionManager.getSessionId() ||
-					this.#loaded.destination !== target.key
-				) {
-					await this.reload(ctx, "switch");
-				}
-				const state = this.#loaded;
-				if (!state) return;
-				state.match = undefined;
-				if (event.reason !== "prompt" || !event.prompt.trim()) return;
-				try {
-					if (state.receipt !== receipt(bound) || state.session !== ctx.sessionManager.getSessionId()) return;
-					// Four bytes per scalar in UTF-8; bound the copy even for a very long pasted prompt.
-					const query = event.prompt.slice(0, 16_000).toWellFormed();
-					state.match = await this.store(bound, false).select(
-						"input",
-						budget - coreBudget - 1024,
-						undefined,
-						query,
-					);
-				} catch (e) {
-					ctx.ui.notify(`Essence matches: ${display(e instanceof Error ? e.message : "unavailable")}`, "warning");
-				}
+				await this.prepare(event, ctx);
+				const on = this.attached(ctx);
+				await this.#tools?.(on);
+				return on ? { systemPrompt: [...event.systemPrompt, essenceInstructions] } : undefined;
 			}),
 		);
+	}
+	private async prepare(event: BeforeAgentStartEvent, ctx: ExtensionContext) {
+		while (this.#pending) await this.#pending;
+		const bound = this.bound(ctx);
+		if (!bound) return;
+		const target = destination(ctx.model);
+		if (!target) {
+			// Never leave the previous model's reference armed for a destination we cannot verify.
+			this.#loaded = undefined;
+			setPrivateChatReference(ctx.sessionManager, undefined);
+			const name = ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : "";
+			if (name && !this.#unverified.has(name)) {
+				this.#unverified.add(name);
+				ctx.ui.notify(
+					`Essence memory is not sent to ${display(name)}: Trailcam cannot verify where its requests go.`,
+					"info",
+				);
+			}
+			return;
+		}
+		if (
+			!this.#loaded ||
+			this.#loaded.receipt !== receipt(bound) ||
+			this.#loaded.session !== ctx.sessionManager.getSessionId() ||
+			this.#loaded.destination !== target.key
+		) {
+			await this.reload(ctx, "switch");
+		}
+		const state = this.#loaded;
+		if (!state) return;
+		state.match = undefined;
+		if (event.reason !== "prompt" || !event.prompt.trim()) return;
+		try {
+			if (state.receipt !== receipt(bound) || state.session !== ctx.sessionManager.getSessionId()) return;
+			// Four bytes per scalar in UTF-8; bound the copy even for a very long pasted prompt.
+			const query = event.prompt.slice(0, 16_000).toWellFormed();
+			state.match = await this.store(bound, false).select("input", budget - coreBudget - 1024, undefined, query);
+		} catch (e) {
+			ctx.ui.notify(`Essence matches: ${display(e instanceof Error ? e.message : "unavailable")}`, "warning");
+		}
+	}
+	/** Store access for the model's tools: only while memory is attached to a private turn (#111: no collab guest). */
+	access(ctx: ExtensionContext): EssenceAccess | undefined {
+		if (this.#pending || !this.attached(ctx) || !privateTurnId(ctx.sessionManager)) return;
+		const state = this.#loaded!;
+		const bound = this.bound(ctx)!;
+		const model = ctx.model!;
+		return {
+			store: this.store(bound, state.writable),
+			engine: state.engine,
+			writable: state.writable,
+			automatic: bound.mode === "fresh" && !!bound.learning && bound.learning.policy === "automatic",
+			profileId: this.profile().name,
+			sessionId: ctx.sessionManager.getSessionId(),
+			model: { provider: model.provider, id: model.id },
+		};
 	}
 	/** True when memory is attached to the current model's requests; tools and instructions follow the same gate. */
 	attached(ctx: ExtensionContext): boolean {

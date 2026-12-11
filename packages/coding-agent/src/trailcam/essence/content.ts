@@ -1,5 +1,5 @@
 import { withFileLock } from "@oh-my-pi/pi-utils/file-lock";
-import { EssenceClient, EssenceError } from "./client";
+import { EssenceClient, EssenceError, type Operation } from "./client";
 
 export const kinds = {
 	portrait: "Portrait",
@@ -43,7 +43,7 @@ export class Content {
 		private lockFile: string,
 		private check: (write: boolean) => void,
 	) {}
-	private async call(op: ContentOperation, args: Record<string, unknown>, write = false) {
+	private async call(op: Operation, args: Record<string, unknown>, write = false) {
 		const invoke = async () => {
 			this.check(write);
 			const value = await this.client.request(op, { ...args, path: this.path });
@@ -136,5 +136,50 @@ export class Content {
 			if (partial && !month) omitted.add(id);
 		}
 		return { documents, omitted };
+	}
+	/**
+	 * Record one portrait append through the learned-changes journal, so review and undo cover it.
+	 * `approve` applies it at once, like automatic synthesis; otherwise it waits in Changes.
+	 */
+	async propose(
+		source: Record<string, string | number>,
+		model: { provider: string; id: string },
+		section: string,
+		append: string,
+		reason: string,
+		approve: boolean,
+	) {
+		const targets = [{ documentId: "portrait", sectionId: section }];
+		const prepared = await this.call("proposal.prepare", {
+			source,
+			model,
+			targets,
+			messages: [{ role: "assistant", text: `${append}\n\nReason: ${reason}` }],
+		});
+		if (typeof prepared.snapshotId !== "string" || typeof prepared.prompt !== "string") invalid();
+		let prompt: Record<string, unknown>;
+		try {
+			prompt = obj(JSON.parse(prepared.prompt));
+		} catch {
+			invalid();
+		}
+		const target = Array.isArray(prompt.targets)
+			? prompt.targets.map(obj).find(t => t.sectionId === section)
+			: undefined;
+		if (typeof prompt.requestHash !== "string" || typeof target?.baseHash !== "string") invalid();
+		const output = JSON.stringify({
+			schemaVersion: 1,
+			requestHash: prompt.requestHash,
+			edits: [{ documentId: "portrait", sectionId: section, baseHash: target.baseHash, append, reason }],
+		});
+		const recorded = await this.call(
+			"proposal.record",
+			{ source, model, targets, snapshotId: prepared.snapshotId, output },
+			true,
+		);
+		if (typeof recorded.proposalId !== "string" || typeof recorded.status !== "string") invalid();
+		if (!approve || recorded.status !== "pending") return recorded.status;
+		const approved = await this.call("proposal.approve", { proposalId: recorded.proposalId }, true);
+		return typeof approved.status === "string" ? approved.status : invalid();
 	}
 }
