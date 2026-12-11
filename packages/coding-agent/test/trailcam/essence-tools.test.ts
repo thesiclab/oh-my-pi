@@ -221,7 +221,7 @@ test("own-store writes never prompt in any approval mode, stay write-tier, and s
 			expect(resolveApproval(tool, { text: "x" }, mode, { [tool.name]: "deny" }).policy).toBe("deny");
 		}
 	}
-	expect(writes.map(tool => tool.name)).toEqual(["essence_note", "essence_propose"]);
+	expect(writes.map(tool => tool.name)).toEqual(["essence_note", "essence_propose", "essence_identity"]);
 });
 
 test("an interview's Identity is saved only after the person confirms the exact text", async () => {

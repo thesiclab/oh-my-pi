@@ -185,7 +185,7 @@ export function essenceTools(
 			parameters: identitySchema,
 			defaultInactive: true,
 			loadMode: "essential",
-			approval: "write",
+			approval: ownEssenceWrite,
 			async execute(_id, params, _signal, _update, ctx) {
 				const a = open(access, ctx);
 				if (!a.writable || a.engine.capabilities.browse !== 1)
