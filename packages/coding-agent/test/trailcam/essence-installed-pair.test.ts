@@ -13,35 +13,58 @@ import {
 
 const profile = "default";
 const firstCorrection = "Correction: I prefer almond colored diagrams, not blue ones.";
+const notice = "Essence is on.";
 const title = "Essence • Choose a store";
 const reason = "Replace the tangled label.";
 
-async function fresh(f: Pair, name = profile) {
+const consentFile = (f: Pair, name: string) =>
+	f.document(path.join(path.dirname(f.store(name)), "essence-consent.json"));
+
+/**
+ * Essence is on by default: the first session with a chat model creates the profile's private store, grants learning
+ * to that chat model (applied automatically), turns on chat context and checks, and says so once. Setup sends nothing.
+ * Scenarios that are not about learning turn it off, so its background synthesis cannot interleave with their calls.
+ */
+async function fresh(f: Pair, name = profile, keepLearning = true) {
 	await f.init(name);
 	const screen = f.launch(name);
-	await screen.pick(title, "Start fresh");
-	await screen.pick("Which scope", "personal");
-	await screen.pick("Create a new profile store?", "Yes");
+	await screen.pick(notice, "Got it");
 	const portrait = path.join(f.store(name), "portrait.md");
 	await eventually(() => f.document(portrait).exists(), Boolean, "Fresh portrait was not created");
 	// A neutral section has no identity until the person gives it one. Template comments aren't identity.
 	const text = f.file("read", portrait).replace(/<!--[\s\S]*?-->/g, "");
 	expect(text.match(/### 1\. IDENTITY\s*([\s\S]*?)### 2\./)?.[1]?.trim()).toBe("");
+	expect(consentFile(f, name).json().consent).toMatchObject({
+		mode: "fresh",
+		path: f.store(name),
+		scope: "personal",
+		learning: { provider: "anthropic", id: "chat", policy: "automatic" },
+		checks: { enabled: true },
+	});
+	if (!keepLearning) {
+		await menu(screen, "Learning");
+		await screen.pick("Learning:", "Turn learning off");
+		await eventually(
+			() => consentFile(f, name).json().consent.learning,
+			l => l === false,
+			"Learning off",
+		);
+	}
 	return screen;
 }
 async function menu(s: Screen, target: string) {
 	await s.command("/essence");
 	await s.pick("Essence: ", target);
 }
+/** Replace the default grant with an explicit synthesis model that reviews first. */
 async function learning(f: Pair, s: Screen, name = profile) {
 	await menu(s, "Learning");
-	await s.pick("Learning: off", "Enable learning");
+	await s.pick("Learning:", "Change learning consent");
 	await s.pick("Which provider and model", "fixture/learn");
 	await s.pick("What happens to validated proposals?", "Review first");
 	await s.pick("Enable learning?", "Yes");
-	const consent = f.document(path.join(path.dirname(f.store(name)), "essence-consent.json"));
 	await eventually(
-		async () => (await consent.json()).consent.learning?.id,
+		() => consentFile(f, name).json().consent.learning?.id,
 		id => id === "learn",
 		"Explicit learning consent",
 	);
@@ -111,12 +134,16 @@ async function identity(f: Pair, root: string, line: string) {
 		text: doc.text.replace("### 1. IDENTITY\n", `### 1. IDENTITY\n\n${line}\n`),
 	});
 }
-async function context(s: Screen, landscape?: string) {
+/** Chat context is on by default; its only choice is an optional action-rules landscape. */
+async function actionRules(f: Pair, s: Screen, landscape: string) {
 	await s.command("/essence context");
-	await s.pick("Essence • Chat context", "Configure context");
-	await s.pick("Reload on start", landscape ? "Identity and action rules" : "Identity only");
-	if (landscape) await s.pick("Essence • Landscapes", `landscape:${landscape}`);
-	await s.pick("Share selected memory with chat?", "Yes");
+	await s.pick("Essence • Chat context", "Choose action rules");
+	await s.pick("Essence • Landscapes", `landscape:${landscape}`);
+	await eventually(
+		() => consentFile(f, profile).json().consent.context?.landscape,
+		id => id === `landscape:${landscape}`,
+		"Action rules were not saved",
+	);
 }
 async function accepted(f: Pair, p: Proposal) {
 	expect((await f.cursors(p.source)).accepted).toContainEqual(p.source);
@@ -132,7 +159,7 @@ describe.skipIf(!installed)(
 		? "Installed pair — deterministic loopback, not live inference"
 		: "SKIP installed pair: supply absolute TEST_TRAILCAM_BIN and TEST_ESSENCE_ENTRY inside the offline release runner",
 	() => {
-		test("1. neutral onboarding makes no calls; explicit consent delivers only the correction for review and append", async () => {
+		test("1. default setup makes no calls; renewed consent delivers only the correction for review and append", async () => {
 			await using f = new Pair();
 			let s = await fresh(f);
 			expect(f.calls).toEqual([]);
@@ -196,7 +223,8 @@ describe.skipIf(!installed)(
 				verify();
 				await upgraded.init(profile);
 				const cli = upgraded.launch(profile);
-				await cli.pick(title, "Off");
+				await cli.pick(notice, "Turn Essence off");
+				await cli.see("Essence is off.");
 				await cli.quit();
 				verify();
 				expect(upgraded.calls).toEqual([]);
@@ -207,7 +235,7 @@ describe.skipIf(!installed)(
 			"2. resume + compact reload selected memory; exactly one corrective turn (imported Stop: %s)",
 			async imported => {
 				await using f = new Pair();
-				let s = await fresh(f);
+				let s = await fresh(f, profile, false);
 				const root = f.store(profile);
 				// Identity is a manual user edit, never a synthesis target. Seed only via the installed public contract.
 				const id = "I am a lantern keeper.";
@@ -270,7 +298,7 @@ describe.skipIf(!installed)(
 						],
 					}),
 				);
-				await context(s, "atlas");
+				await actionRules(f, s, "atlas");
 				await append(s, jot);
 				await say(f, s, "Begin a field trip.");
 				await s.quit();
@@ -312,10 +340,14 @@ describe.skipIf(!installed)(
 				s.key("\x1b");
 				await s.pick("Essence • Sketchbook", "Back");
 				const compatBefore = imported ? f.file("read", fired) : "";
-				if (imported) expect(compatBefore).toContain("stop");
-				await menu(s, "Checks");
-				await s.pick("Essence • Checks", "Enable native checks");
-				if (imported) await s.pick("Which adapter owns Stop?", "replace with native");
+				if (imported) {
+					expect(compatBefore).toContain("stop");
+					// Checks start on; an imported Stop hook that does not name Essence waits for an explicit owner.
+					await menu(s, "Checks");
+					await s.see("Stop owner: conflict");
+					await s.pick("Essence • Checks", "Choose Stop owner");
+					await s.pick("Which adapter owns Stop?", "replace with native");
+				}
 				await menu(s, "Checks");
 				await s.pick("Essence • Checks", "Off · diagram-label");
 				await s.pick("diagram-label", "Turn rule on");
@@ -324,9 +356,7 @@ describe.skipIf(!installed)(
 				const n = f.byModel("chat").length;
 				await say(f, s, "Label the next diagram.");
 				await eventually(
-					async () =>
-						(await f.document(path.join(path.dirname(root), "essence-consent.json")).json()).consent.checks?.last
-							?.outcome,
+					() => consentFile(f, profile).json().consent.checks?.last?.outcome,
 					outcome => outcome === "completed",
 					"Native corrective turn did not settle",
 				);
@@ -487,9 +517,8 @@ runpy.run_path(entry, run_name='__main__')`;
 
 		test("resume input: /essence submitted as soon as the restored composer appears opens its menu", async () => {
 			await using f = new Pair();
-			const original = await fresh(f);
+			const original = await fresh(f, profile, false);
 			await identity(f, f.store(profile), "I collect star charts.");
-			await context(original);
 			await say(f, original, "Plan a stargazing trip.");
 			await original.quit();
 
@@ -508,9 +537,8 @@ runpy.run_path(entry, run_name='__main__')`;
 				["red", red],
 				["blue", blue],
 			] as const) {
-				const s = await fresh(f, name);
+				const s = await fresh(f, name, false);
 				await identity(f, f.store(name), line);
-				await context(s);
 				await say(f, s, `Read the ${name} card.`);
 				const redPortrait = path.join(f.store("red"), "portrait.md");
 				if (name === "red") {
@@ -553,9 +581,7 @@ runpy.run_path(entry, run_name='__main__')`;
 			await s.see("Absolute path of the existing Essence store");
 			await s.input(f.store("red"));
 			await s.pick("Use this existing store read-only?", "Yes");
-			await say(f, s, "Is any memory shared yet?");
-			expect(JSON.stringify(by("blue").at(-1))).not.toContain(red);
-			await context(s);
+			// Memory reaches chat by default, so the store bound read-only above is shared from the next prompt.
 			await say(f, s, "Read the explicitly shared card.");
 			expect(JSON.stringify(by("blue").at(-1))).toContain(red);
 			expect(by("red")).toHaveLength(1);
