@@ -1,4 +1,5 @@
 import { type } from "@oh-my-pi/omptype";
+import type { ToolApprovalDecision } from "@oh-my-pi/pi-agent-core";
 import type { ExtensionContext, ToolDefinition } from "../../extensibility/extensions/types";
 import type { Description } from "./client";
 import { type Content, display, kinds, type Kind, kindOf } from "./content";
@@ -24,6 +25,17 @@ This person uses Essence, a memory that persists across sessions. The reference 
 - When you learn something durable about how they work, propose it with essence_propose.
 - Never copy memory into files, commits or messages to other people unless they ask.`;
 
+/**
+ * Approval category for tools that write only this person's own Essence store. They stay write-tier (they do
+ * change files), but the tool's own `allow` lets them run without a prompt in every approval mode, because
+ * Essence is on and automatic by design. A user's `tools.approval.<tool>: deny` still wins, and
+ * portrait changes still land in the learned-changes review with undo.
+ */
+export const ownEssenceWrite = {
+	tier: "write",
+	policy: "allow",
+	reason: "writes only your own Essence store",
+} as const satisfies ToolApprovalDecision;
 const unavailable = "Essence memory is not available in this chat.";
 // Portrait sections the learned-changes journal accepts appends for.
 const sections = ["communication", "active-context", "lessons", "episodes", "voice", "context-history"] as const;
@@ -109,7 +121,7 @@ export function essenceTools(
 			parameters: noteSchema,
 			defaultInactive: true,
 			loadMode: "essential",
-			approval: "write",
+			approval: ownEssenceWrite,
 			async execute(_id, params, _signal, _update, ctx) {
 				const a = open(access, ctx);
 				if (!a.writable || a.engine.capabilities.sketch !== 1)
@@ -126,7 +138,7 @@ export function essenceTools(
 			parameters: proposeSchema,
 			defaultInactive: true,
 			loadMode: "essential",
-			approval: "write",
+			approval: ownEssenceWrite,
 			async execute(toolCallId, params, _signal, _update, ctx) {
 				const a = open(access, ctx);
 				if (!a.writable || a.engine.capabilities.proposal !== 1)

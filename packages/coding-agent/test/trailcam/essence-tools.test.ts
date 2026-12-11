@@ -8,7 +8,8 @@ import { EssenceClient, type WireRequest } from "../../src/trailcam/essence/clie
 import { EssenceProfile } from "../../src/trailcam/essence/consent";
 import { LearningOwners } from "../../src/trailcam/essence/learning-owners";
 import { MemoryRuntime } from "../../src/trailcam/essence/memory";
-import { essenceInstructions } from "../../src/trailcam/essence/tools";
+import { essenceInstructions, essenceTools } from "../../src/trailcam/essence/tools";
+import { resolveApproval } from "../../src/tools/approval";
 
 const model = { provider: "openai-codex", api: "openai-codex-responses", id: "chat", baseUrl: "http://127.0.0.1:1/v1" };
 let home: string;
@@ -195,4 +196,16 @@ test("with review-first learning a proposal waits in Changes", async () => {
 	).toContain("waits for review");
 	expect(h.requests.map(r => r.op)).not.toContain("proposal.approve");
 	endCollabTurn(h.sessionManager);
+});
+
+test("own-store writes never prompt in any approval mode, stay write-tier, and still yield to a user deny", () => {
+	const [read, ...writes] = essenceTools(() => undefined);
+	for (const mode of ["always-ask", "always-ask-cached", "write", "yolo"] as const) {
+		expect(resolveApproval(read, {}, mode).policy).toBe("allow");
+		for (const tool of writes) {
+			expect(resolveApproval(tool, { text: "x" }, mode)).toMatchObject({ policy: "allow", tier: "write" });
+			expect(resolveApproval(tool, { text: "x" }, mode, { [tool.name]: "deny" }).policy).toBe("deny");
+		}
+	}
+	expect(writes.map(tool => tool.name)).toEqual(["essence_note", "essence_propose"]);
 });
