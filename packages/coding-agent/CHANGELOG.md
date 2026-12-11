@@ -12,6 +12,7 @@
 - `trailcam --workshop` selects fullscreen chat, concise activity, routine yolo approvals, background task workers, and a reply footer for outstanding operator actions ([#30](https://github.com/thesiclab/trailcam/issues/30)).
 - Review and undo learned changes in `/essence`, and control which native checks may request a correction ([#99](https://github.com/thesiclab/trailcam/issues/99)).
 - Trailcam tarballs include a dependency license inventory with notices, and packing stops for unresolved licenses ([#9](https://github.com/thesiclab/trailcam/issues/9)).
+- Press F1, or `?` on an empty prompt, to show all keyboard shortcuts. Both keys belong to `app.hotkeys.show` and can be rebound; typing `?` on an empty prompt no longer starts the `? <question>` `/btw` shortcut ([#145](https://github.com/thesiclab/trailcam/issues/145)).
 
 ### Changed
 

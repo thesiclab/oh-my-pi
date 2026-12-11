@@ -999,3 +999,46 @@ describe("InputController global tool-output expand (ctrl+o)", () => {
 		expect(t.ctx.toolOutputExpanded).toBe(true);
 	});
 });
+
+describe("app.hotkeys.show", () => {
+	it("opens the shortcut list on ? from an empty prompt", () => {
+		const { editor, fn } = wired();
+		sendKey(editor.node, editor.field, key("?"));
+		expect(fn.handleHotkeysCommand).toHaveBeenCalledTimes(1);
+		expect(editor.text()).toBe("");
+	});
+
+	it("types ? into a draft instead of opening the shortcut list", () => {
+		const { editor, fn } = wired();
+		editor.setText("why");
+		sendKey(editor.node, editor.field, key("?"));
+		expect(editor.text()).toBe("why?");
+		expect(fn.handleHotkeysCommand).not.toHaveBeenCalled();
+	});
+
+	it("opens the shortcut list on F1 with a draft, keeping the draft", () => {
+		const { editor, fn } = wired();
+		editor.setText("draft");
+		// xterm (SS3 P), Kitty (CSI P) and rxvt (CSI 11~) encodings of F1.
+		for (const raw of ["\x1bOP", "\x1b[P", "\x1b[11~"]) sendKey(editor.node, editor.field, key(raw));
+		expect(fn.handleHotkeysCommand).toHaveBeenCalledTimes(3);
+		expect(editor.text()).toBe("draft");
+	});
+
+	it("opens on F1 while another view has focus, but leaves ? to it", () => {
+		const { fn, press, setFocused } = wired();
+		setFocused(fakeNode("list"));
+		expect(press("f1")).toBe("global");
+		expect(press("?")).toBe("unhandled");
+		expect(fn.handleHotkeysCommand).toHaveBeenCalledTimes(1);
+	});
+
+	it("follows a rebinding: ? types again once the action moves to another key", () => {
+		const { editor, fn, setKeys } = wired();
+		setKeys({ "app.hotkeys.show": "f2" });
+		sendKey(editor.node, editor.field, key("?"));
+		expect(editor.text()).toBe("?");
+		sendKey(editor.node, editor.field, key("\x1bOQ"));
+		expect(fn.handleHotkeysCommand).toHaveBeenCalledTimes(1);
+	});
+});

@@ -87,6 +87,7 @@ export function hotkeyGroups(keybindings: KeybindingsManager): HotkeyGroup[] {
 				...exitRows,
 				{ keys: [act("app.suspend")], action: "Suspend to background" },
 				{ keys: [act("app.display.reset")], action: "Reset terminal display" },
+				{ keys: [act("app.hotkeys.show")], action: "Show this list (a typing key such as `?`: empty prompt only)" },
 				{
 					keys: [act("app.transcript.pageUp"), { text: " / " }, act("app.transcript.pageDown")],
 					action: "Scroll the transcript a page (fullscreen screen)",

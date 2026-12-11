@@ -11,6 +11,7 @@ interface AppKeybindings {
 	"app.exit": true;
 	"app.suspend": true;
 	"app.display.reset": true;
+	"app.hotkeys.show": true;
 	"app.thinking.cycle": true;
 	"app.thinking.toggle": true;
 	"app.model.cycleForward": true;
@@ -112,6 +113,12 @@ export const KEYBINDINGS = {
 	"app.display.reset": {
 		defaultKeys: "alt+l",
 		description: "Reset terminal display",
+	},
+	"app.hotkeys.show": {
+		// F1 works with a draft in the prompt; a key that types text (`?`) works only on an empty
+		// prompt, so a `?` inside a message still types.
+		defaultKeys: ["f1", "?"],
+		description: "Show all keyboard shortcuts",
 	},
 	"app.thinking.cycle": {
 		defaultKeys: "shift+tab",
