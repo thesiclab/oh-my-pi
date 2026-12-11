@@ -16,7 +16,7 @@ import { getWorkProfile } from "@oh-my-pi/pi-natives";
 import { type JSXNode, nativeRendering, onCleanup, signal, untrack } from "@oh-my-pi/pi-tui";
 import { isNotificationSuppressed, type TerminalNotification } from "@oh-my-pi/pi-tui/driver/notify";
 import type { TspSpan } from "@oh-my-pi/pi-wire";
-import { formatBytes, getSessionsDir } from "@oh-my-pi/pi-utils";
+import { APP_NAME, formatBytes, getSessionsDir } from "@oh-my-pi/pi-utils";
 import { getKeybindings } from "../config/keybindings/keybindings";
 import type { Settings } from "../config/settings";
 import { buildSampleImage } from "../modes/view-model/apps/debug/protocol-probe";
@@ -440,7 +440,7 @@ export class DebugTools {
 		const suppressed = isNotificationSuppressed(Bun.env);
 		if (!suppressed && driver) {
 			const notification: TerminalNotification = {
-				title: this.#host.viewSession.sessionManager.getSessionName() || "omp",
+				title: this.#host.viewSession.sessionManager.getSessionName() || APP_NAME,
 				body: "Terminal protocol test",
 				type: "test",
 				actions: "focus",

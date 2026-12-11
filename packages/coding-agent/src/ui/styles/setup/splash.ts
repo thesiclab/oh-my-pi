@@ -1,6 +1,6 @@
 /**
  * Terminal look of the startup splash (`omp.setup.splash`): a twinkling
- * starfield, the omp logo at double size in its gradient, a drifting nebula
+ * starfield, the TRAILCAM logo at double size in the accent, a drifting nebula
  * under it, and "press ⏎ to skip" on the last row. The frame fills the
  * rows the screen gives it and animates on the terminal clock.
  */
@@ -8,7 +8,7 @@ import type { UiNode } from "@oh-my-pi/pi-tui";
 import { type Block, defineRolePainter, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
 import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
 import { truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
-import { gradientArt, LOGO, LOGO_WIDTH } from "../../welcome/logo";
+import { LOGO, LOGO_WIDTH, paintArt } from "../../welcome/logo";
 import { formatKey, keyStyleOf } from "@oh-my-pi/pi-tui/theme/keys";
 
 /** Terminal facts of the splash: the clock time the animation counts from. */
@@ -75,7 +75,7 @@ function nebula(x: number, y: number, t: number, width: number, height: number):
 /** The splash frame at time `t` (ms since it started), `width` × `height`. */
 export function splashRows(theme: Theme, width: number, height: number, t: number): string[] {
 	const logo = width >= 2 * LOGO_WIDTH + 2 && height >= 16 ? bigLogo() : [...LOGO];
-	const art = gradientArt(logo, "truecolor");
+	const art = paintArt(logo, theme);
 	const logoWidth = Math.max(...logo.map(row => row.length));
 	const top = Math.max(0, Math.floor(height * 0.15));
 	const enter = formatKey("enter", keyStyleOf(theme.symbols, process.platform));

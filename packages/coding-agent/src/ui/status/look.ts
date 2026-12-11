@@ -38,7 +38,7 @@ export interface StatusesPiece {
 /**
  * The brand: the `omp` glyph while idle (`brand: null`); while a turn runs, a
  * spinner frame (`?` while awaiting an answer) and the turn timer since
- * `brand` (terminal-clock ms). `profile` tags the glyph (`π-work`).
+ * `brand` (terminal-clock ms). `profile` tags the glyph (`⡴⠋-work`).
  */
 export interface BrandPiece {
 	readonly brand: number | null;

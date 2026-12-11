@@ -37,6 +37,8 @@ Reconstructed against the fork base: the supplied first-attempt diff was not rea
 
 - `packages/utils/src/dirs.ts`: CLI name, attribution URL and user agent, separate from the on-disk namespace.
 - `packages/coding-agent/src/prompts/system/system-prompt.md` and `src/commit/agentic/prompts/system.md`: the model sees Trailcam at source.
-- `ui/welcome/logo.ts`, `ui/welcome/welcome.tsx`, `ui/setup/splash.tsx`: the textual lockup reads Trailcam. The symbol and its protocol keys are unchanged.
-- `utils/title-generator.ts`: the default native tab label reads Trailcam. Existing session names and the plain π status marker are not rewritten.
+- `ui/welcome/logo.ts`, `ui/welcome/welcome.tsx`, `ui/setup/splash.tsx`, `ui/setup/wizard.tsx`: the setup screens draw the TRAILCAM lettering of the start screen, and the textual lockup reads Trailcam. The native image asset and its protocol keys are unchanged.
+- `utils/title-generator.ts`: the terminal and native tab titles read `trailcam`. Existing session names are not rewritten.
+- `tui/src/theme/data/symbols.json`: the status line mark (`icon.omp`) is the Trailcam mark `⡴⠋`, or `trailcam` with ASCII symbols.
+- `ui/welcome/tips.txt`, setup scenes, settings, notifications and panels: user text names Trailcam and `trailcam` commands. Tips for Oh My Pi services (Codex reset credits, Tern) are removed.
 - `scripts/trailcam/pack.ts`: package name, bin and repository metadata change only in staging.

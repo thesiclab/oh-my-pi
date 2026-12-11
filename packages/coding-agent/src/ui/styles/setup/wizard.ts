@@ -1,7 +1,7 @@
 /**
  * Terminal look of the setup wizard (`omp.setup`), a full-screen frame:
  *
- * - a scene (`omp.setup.scene`): the logo, `omp`, "Setup step N of M", the
+ * - a scene (`omp.setup.scene`): the TRAILCAM logo, "Setup step N of M", the
  *   title and subtitle, the body (indented four cells, at least 20 wide,
  *   cut with an ellipsis where the screen is narrower), and the key hints on
  *   the last row. Too few rows for a body: the head alone, cut to the screen.
@@ -14,7 +14,7 @@ import type { UiNode } from "@oh-my-pi/pi-tui";
 import { type Block, defineRolePainter, type Hit, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
 import { defineRoleWidget } from "@oh-my-pi/pi-tui/term/widgets";
 import { truncate } from "@oh-my-pi/pi-tui/text/width";
-import { gradientArt, LOGO } from "../../welcome/logo";
+import { LOGO, paintArt } from "../../welcome/logo";
 import { centered, splashRows, starRow } from "./splash";
 
 /** Terminal facts of the wizard root. */
@@ -44,14 +44,13 @@ function termOf<T>(node: UiNode): T | undefined {
 	return (node.props() as { term?: T }).term;
 }
 
-/** The scene frame's head rows: blank, logo, brand, step counter, blank, title, subtitle, blank. */
+/** The scene frame's head rows: blank, logo, step counter, blank, title, subtitle, blank. */
 function headRows(cx: PaintContext, term: SceneFrameTerm): string[] {
 	const { theme, width } = cx;
 	const indent = " ".repeat(BODY_INDENT);
 	const room = Math.max(1, width - BODY_INDENT);
 	const rows = [""];
-	for (const row of gradientArt(LOGO, "truecolor")) rows.push(truncate(centered(row, width), width));
-	rows.push(centered(theme.style("strong", theme.fg("accent", "omp")), width));
+	for (const row of paintArt(LOGO, theme)) rows.push(truncate(centered(row, width), width));
 	rows.push(centered(theme.fg("muted", term.step), width));
 	rows.push("");
 	rows.push(`${indent}${truncate(theme.style("strong", term.title), room)}`);
@@ -109,7 +108,7 @@ function paintOutro(node: UiNode, cx: PaintContext): Block {
 	const height = cx.height ?? 30;
 	const elapsed = Math.max(0, cx.now() - (term?.at ?? 0));
 	const content: string[] = [];
-	for (const row of gradientArt(LOGO, "truecolor")) content.push(centered(row, width));
+	for (const row of paintArt(LOGO, theme)) content.push(centered(row, width));
 	content.push("");
 	content.push(centered(theme.fg("success", `${theme.symbols.symbol("status.success")} Setup saved`), width));
 	content.push(centered(theme.fg("muted", "Handing off to the normal CLI…"), width));
