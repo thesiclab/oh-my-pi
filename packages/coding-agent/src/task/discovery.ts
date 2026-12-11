@@ -30,6 +30,7 @@ import { listClaudePluginRoots } from "../discovery/helpers";
 import { listOmpExtensionRoots } from "../discovery/omp-extension-roots";
 import { substitutePluginRoot } from "../discovery/substitute-plugin-root";
 import { normalizeClaudeCodeToolName, normalizeToolNames } from "../tools/builtin-names";
+import { importedAgents } from "../trailcam/claude-import/discovery";
 import { loadBundledAgents } from "./agents";
 import { type AgentFileCache, createAgentFileCache } from "./discovery-cache";
 import type { AgentSource } from "./task-details";
@@ -158,7 +159,7 @@ export async function discoverAgents(
 
 	// Start each lane independently; concatenate their results in precedence order
 	// regardless of which provider or directory finishes first.
-	const [native, packages, marketplace] = await Promise.all([
+	const [native, packages, marketplace, imported] = await Promise.all([
 		Promise.all(nativeDirs.map(load)),
 		sources & PluginAgentSources.OmpPackages
 			? listOmpExtensionRoots({ cwd: resolvedCwd, home, repoRoot: null, extensionRoots }).then(roots =>
@@ -184,8 +185,10 @@ export async function discoverAgents(
 					),
 				)
 			: [],
+		importedAgents(resolvedCwd, agentDir),
 	]);
 	void cache.save();
+	for (const warning of imported.warnings ?? []) logger.warn(warning);
 
 	const directories = [...native, ...packages, ...marketplace];
 	const seen = new Set<string>();
@@ -196,6 +199,12 @@ export async function discoverAgents(
 			seen.add(agent.name);
 			loadedAgents.push(agent);
 		}
+	}
+
+	for (const agent of imported.items) {
+		if (seen.has(agent.name)) continue;
+		seen.add(agent.name);
+		loadedAgents.push(agent);
 	}
 
 	const bundledAgents = loadBundledAgents().filter(agent => {

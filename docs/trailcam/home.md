@@ -4,6 +4,8 @@ Trailcam CLI defaults to `~/.trailcam`. It sets `PI_CONFIG_DIR=.trailcam` before
 
 On the first interactive launch with an OMP home and no Trailcam home, press Enter to copy or `n` to start fresh. There is no prompt or import without a terminal. Trailcam creates its own home and prints how to import later. An alternate `PI_CONFIG_DIR` is never populated automatically.
 
+Moving from Claude Code? [Preview, import, re-sync, or undo your setup](claude-code-import.md). This is separate from copying an OMP home.
+
 ```sh
 trailcam import-omp --dry-run    # list planned copies and skips; write nothing
 trailcam import-omp              # show the plan and require an explicit yes

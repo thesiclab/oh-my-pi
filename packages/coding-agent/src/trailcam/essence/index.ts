@@ -158,8 +158,6 @@ export function createEssenceExtension(
 		return;
 	}
 	if (!config || config.disableAllHooks === true) return;
-	const hooks = parseHooks(record(config.hooks));
-	if (hooks.size === 0) return;
 	const defaults: Record<string, string> = {};
 	const defaultDir = path.join(trailcamHome, "essence");
 	const configuredDir = env.ESSENCE_DIR || nonblank(record(config.env).ESSENCE_DIR);
@@ -176,6 +174,17 @@ export function createEssenceExtension(
 		if (key.startsWith("ESSENCE_") && typeof value === "string") defaults[key] = value;
 	}
 	const hookEnv = { ...defaults, ...env, HOME: home, ESSENCE_DIR: essenceDir };
+	return createClaudeHookExtension(record(config.hooks), hookEnv);
+}
+
+/** Drive the same Claude-shaped lifecycle for bundled and explicitly imported hooks. */
+export function createClaudeHookExtension(
+	groups: Fields,
+	hookEnv: NodeJS.ProcessEnv,
+	imported?: { project?: string },
+): ExtensionFactory | undefined {
+	const hooks = parseHooks(groups);
+	if (!hooks.size) return;
 
 	return pi => {
 		const projectTranscript = createTranscriptProjection();
@@ -193,6 +202,7 @@ export function createEssenceExtension(
 			matcher?: string,
 			signal?: AbortSignal,
 		) {
+			if (imported?.project && path.resolve(ctx.cwd) !== imported.project) return [];
 			const commands = hooks
 				.get(event)
 				?.filter(hook => matcher === undefined || !hook.matcher || hook.matcher.test(matcher));
@@ -287,6 +297,7 @@ export function createEssenceExtension(
 		});
 
 		pi.on("tool_result", async (event, ctx) => {
+			if (imported && event.isError) return;
 			const toolName = claudeToolName(event.toolName);
 			const input = claudeToolInput(event.toolName, event.input);
 			const payload = {

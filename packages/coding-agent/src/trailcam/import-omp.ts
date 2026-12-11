@@ -2,7 +2,9 @@ import type { Stats } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { createInterface } from "node:readline";
+import { resolveClaudePaths } from "../config/claude-paths";
+import { confirmImport } from "./import-confirm";
+import type * as ClaudeImportCli from "./claude-import/cli";
 import { pipeline } from "node:stream/promises";
 import { hasFsCode, isEexist, isEnoent } from "@oh-my-pi/pi-utils/fs-error";
 import { TRAILCAM_HOME } from "./environment";
@@ -186,32 +188,34 @@ async function applyImport(source: string, destination: string, link: boolean): 
 	for (const { target, mode } of directories.reverse()) await fs.chmod(target, mode);
 }
 
-async function confirm(question: string, defaultYes: boolean): Promise<boolean> {
-	process.stderr.write(question);
-	const lines = createInterface({ input: process.stdin, terminal: false });
-	try {
-		for await (const line of lines) {
-			const answer = line.trim().toLowerCase();
-			return answer === "y" || answer === "yes" || (answer === "" && defaultYes);
-		}
-		return false;
-	} finally {
-		lines.close();
-		process.stdin.pause();
-	}
-}
-
 /** Bootstrap only the default home; an explicit alternate home is left to normal config resolution. */
 export async function initializeTrailcamHome(interactive: boolean): Promise<void> {
 	const { source, destination, defaultDestination } = homePaths();
 	if (destination !== defaultDestination || (await lstatIfPresent(destination))) return;
+	const claude = resolveClaudePaths();
+	if (
+		(await lstatIfPresent(claude.configDir)) ||
+		(await lstatIfPresent(claude.configFile)) ||
+		(await lstatIfPresent(path.resolve(".claude"))) ||
+		(await lstatIfPresent(path.resolve(".mcp.json")))
+	) {
+		if (interactive && process.stdin.isTTY && process.stdout.isTTY) {
+			if (await confirmImport("Review your Claude Code setup for import? [y/N] ", false)) {
+				const { runClaudeImport }: typeof ClaudeImportCli = require("./claude-import/cli");
+				await runClaudeImport();
+			}
+		} else {
+			process.stderr.write("Claude Code setup found; preview with: trailcam import claude-code --dry-run\n");
+			if (!interactive && process.stdin.isTTY && process.stdout.isTTY) return;
+		}
+	}
 	const sourceDir = await fs.stat(source).catch(error => {
 		if (!isEnoent(error)) throw error;
 	});
 	if (sourceDir?.isDirectory()) {
 		if (!process.stdin.isTTY || !process.stdout.isTTY) {
 			process.stderr.write("OMP settings found; import later with: trailcam import-omp\n");
-		} else if (interactive && (await confirm("Import your OMP settings from ~/.omp? [Y/n] ", true))) {
+		} else if (interactive && (await confirmImport("Import your OMP settings from ~/.omp? [Y/n] ", true))) {
 			await applyImport(source, destination, false);
 			return;
 		} else if (!interactive) {
@@ -236,7 +240,7 @@ export async function runImportOmp({ dryRun, link }: { dryRun: boolean; link: bo
 		process.exitCode = 1;
 		return;
 	}
-	if (!(await confirm("Apply this import? [y/N] ", false))) return;
+	if (!(await confirmImport("Apply this import? [y/N] ", false))) return;
 	await applyImport(source, destination, link);
 	process.stdout.write("OMP import complete.\n");
 }

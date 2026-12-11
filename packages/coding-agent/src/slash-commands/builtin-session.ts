@@ -1,4 +1,5 @@
 import { clearSubmittedText, refuseImages, restoreDetachedDraft } from "./helpers/draft";
+import { importWhere, planClaudeImport } from "../trailcam/claude-import/plan";
 import { markdownView, reportTextView } from "../modes/controllers/command-views";
 import {
 	emptyPerfReportText,
@@ -663,6 +664,28 @@ export const BUILTIN_SESSION_SLASH_COMMANDS: ReadonlyArray<SlashCommandSpec> = [
 				head: perfSummaryLine(report),
 				body: () => () => (nativeRendering() ? PerfReportView({ report }) : markdownView(markdown)),
 			});
+		}),
+	},
+	{
+		name: "import",
+		description: "Review, synchronize or undo a Claude Code import",
+		allowArgs: true,
+		handleTui: thenClear(async (ctx, command) => {
+			const args = command.args.trim();
+			if (args && !/^(?:claude-code(?: (?:--dry-run|--re-sync|--undo))?|--(?:dry-run|re-sync|undo))$/.test(args)) {
+				ctx.showWarning("Usage: /import [claude-code] [--dry-run|--re-sync|--undo]");
+				return;
+			}
+			const plan = await planClaudeImport(importWhere(ctx.sessionManager.getCwd()), args.endsWith("--undo"));
+			const report = plan.rows.join("\n");
+			if (args.endsWith("--dry-run") || !plan.changed) {
+				ctx.showCommandReport({ title: "Claude Code import", body: () => reportTextView(report) });
+				return;
+			}
+			if ((await ctx.showHookSelector(report, [{ label: "Cancel" }, { label: "Apply plan" }])) !== "Apply plan")
+				return;
+			await plan.apply();
+			ctx.showStatus("Applied. Restart Trailcam to activate the import. Executables still require separate trust.");
 		}),
 	},
 	{
