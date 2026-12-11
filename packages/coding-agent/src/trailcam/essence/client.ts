@@ -3,10 +3,11 @@ import { execFile } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { canonicalPath, isProjectPath } from "../trust-store";
+import { TRAILCAM_PACKAGE } from "../version";
 import { trustedPackage } from "./trusted-path";
 
 export const ESSENCE_PACKAGE = "@thesiclab/essence";
-export const ESSENCE_VERSION = "3.7.0"; // Historical npm pin, not a native-protocol version.
+export const ESSENCE_VERSION = "3.8.0";
 const ENTRY = "scripts/essence-protocol.py";
 const LIMIT = 1024 * 1024;
 const reasons = {
@@ -127,9 +128,10 @@ export function decodeStore(value: unknown): Inventory {
 /** Accept exactly the packed npm layout. Source, compiled and embedded entries have no companion. */
 export function companionEntry(entry: string, cwd: string): string {
 	const real = canonicalPath(entry);
-	if (real && real.endsWith(`${path.sep}node_modules${path.sep}trailcam${path.sep}dist${path.sep}cli.js`)) {
+	if (real?.endsWith(path.join(path.sep, "node_modules", TRAILCAM_PACKAGE, "dist", "cli.js"))) {
 		const root = path.resolve(real, "../..");
-		for (const modules of [path.join(root, "node_modules"), path.dirname(root)]) {
+		// Nested in the package, or hoisted into the node_modules that holds the @thesiclab scope.
+		for (const modules of [path.join(root, "node_modules"), path.resolve(root, "../..")]) {
 			const candidate = path.join(modules, ESSENCE_PACKAGE, ENTRY);
 			if (!fs.existsSync(candidate)) continue;
 			if (isProjectPath(candidate, candidate, cwd)) break;

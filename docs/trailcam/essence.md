@@ -1,6 +1,6 @@
 # Essence in Trailcam
 
-Trailcam never runs an Essence installer at startup. The native client needs a separately installed [Essence](https://github.com/thesiclab/essence) companion that speaks protocol v1. The historical 3.7.0 npm pin is not a v1 engine. When the companion is missing or incompatible, `/essence` explains why and ordinary chat remains available.
+Trailcam never runs an Essence installer at startup. The packaged CLI pins the separate [Essence 3.8.0 companion](https://github.com/thesiclab/essence/tree/v3.8.0), which speaks protocol v1. The historical 3.7.0 hook installer cannot serve native requests. When the companion is missing or incompatible, `/essence` explains why and ordinary chat remains available.
 
 On its first interactive, persistent run with a compatible companion, a profile can start fresh, bind an existing store read-only, or turn Essence off. Setup discloses the path, scope and chat model before creating a store or saving consent. Setup sends nothing to a provider. Learning is off.
 

@@ -69,7 +69,7 @@ afterEach(() => {
 	fs.rmSync(temp, { recursive: true, force: true });
 });
 test("a missing package never resolves from project dependencies or external symlinks", () => {
-	const installed = path.join(temp, "prefix/node_modules/trailcam/dist/cli.js");
+	const installed = path.join(temp, "prefix/node_modules/@thesiclab/trailcam/dist/cli.js");
 	const file = (p: string) => {
 		fs.mkdirSync(path.dirname(p), { recursive: true, mode: 0o755 });
 		fs.writeFileSync(p, "", { mode: 0o644 });
