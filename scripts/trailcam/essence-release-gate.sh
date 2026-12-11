@@ -36,7 +36,7 @@ sudo -n systemd-run --wait --pipe --collect --quiet \
   -p PrivateNetwork=yes -p PrivateTmp=yes -p PrivateDevices=yes -p PrivateIPC=yes -p ProtectHome=tmpfs \
   -p 'InaccessiblePaths=-/run/user -/srv -/run/docker.sock -/run/containerd' -p CapabilityBoundingSet= \
   -p "BindReadOnlyPaths=$stage" -p "BindPaths=$scratch" -p "ReadWritePaths=$scratch" \
-  -p "WorkingDirectory=$stage" -- /usr/bin/env -i TEST_PAIR_TRACE=1 "HOME=$scratch/runner-home" "PATH=$stage/bin:$node_bin:/usr/bin:/bin" \
+  -p "WorkingDirectory=$stage" -- /usr/bin/env -i "HOME=$scratch/runner-home" "PATH=$stage/bin:$node_bin:/usr/bin:/bin" \
   /bin/bash scripts/trailcam/essence-run-pair.sh "$stage/cli.tgz" "$stage/native.tgz" "$stage/legacy.tgz" \
   "$scratch/cache" "$scratch/result" --sha256 "$cli_hash" "$native_hash" "$legacy_hash"
 printf '%s  %s\n' "$cli_hash" "$cli" | sha256sum --check --strict

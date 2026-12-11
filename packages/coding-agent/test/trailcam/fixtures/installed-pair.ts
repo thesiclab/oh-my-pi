@@ -28,18 +28,6 @@ export async function eventually<T>(observe: () => T | Promise<T>, ok: (v: T) =>
 	}
 }
 
-// DEBUG(ci-gate): temporary diagnostics, remove before merge.
-export function debugDump(f: Pair) {
-	const out = (label: string, r: { exitCode: number | null; stdout: Buffer; stderr: Buffer }) =>
-		process.stderr.write(`DEBUG ${label}: exit=${r.exitCode}\nstdout=${r.stdout.toString().slice(0, 1500)}\nstderr=${r.stderr.toString().slice(0, 3000)}\n`);
-	const req = Buffer.from(JSON.stringify({ v: 1, id: "dbg", op: "describe", args: {} }));
-	out("guarded describe", Bun.spawnSync(f.argv([python, "-I", "-S", "-B", f.entry]), { cwd: f.cwd, env: f.env, stdin: req }));
-	out("plain describe", Bun.spawnSync([python, "-I", "-S", "-B", f.entry], { env: { LC_ALL: "C" }, stdin: req }));
-	out("ps", Bun.spawnSync(["/usr/bin/ps", "-eo", "pid,ppid,stat,pcpu,rss,etime,args", "--sort=-pcpu"]));
-	out("df", Bun.spawnSync(["/usr/bin/df", "-h", "/tmp", f.root]));
-	out("loadavg", Bun.spawnSync(["/usr/bin/cat", "/proc/loadavg", "/proc/meminfo"]));
-}
-
 export class Screen {
 	readonly vt = KittyTerminal.createSync({ columns: 180, rows: 58, wasm });
 	readonly terminal = new Bun.Terminal({
@@ -60,7 +48,7 @@ export class Screen {
 	});
 	private lastNotice = "";
 	readonly proc: Bun.Subprocess;
-	constructor(readonly fixture: Pair, args: string[]) {
+	constructor(fixture: Pair, args: string[]) {
 		this.proc = Bun.spawn(fixture.argv([fixture.bin, ...args]), {
 			cwd: fixture.cwd,
 			env: fixture.env,
@@ -73,15 +61,7 @@ export class Screen {
 	key(value: string) {
 		this.terminal.write(value);
 	}
-	async see(needle: string) {
-		try {
-			return await this.seeInner(needle);
-		} catch (e) {
-			debugDump(this.fixture);
-			throw e;
-		}
-	}
-	seeInner(needle: string) {
+	see(needle: string) {
 		return eventually(
 			() => {
 				const text = this.text();

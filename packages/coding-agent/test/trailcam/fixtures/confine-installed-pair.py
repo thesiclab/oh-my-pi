@@ -51,14 +51,14 @@ if sys.platform == 'darwin':
               f'{rules(writable + ["/dev/null", "/dev/tty"])})')
     os.execv('/usr/bin/sandbox-exec', ['sandbox-exec', '-p', policy, *command])
 if sys.platform == 'linux':
-    # JSC's allocator consults its own mappings when reserving the VM's address space.
-    read += ['/proc/self/maps', '/proc/self/stat', '/proc/self/statm', '/proc/self/cgroup',
-             '/proc/sys/vm/overcommit_memory', '/proc/sys/vm/mmap_min_addr',
-             '/sys/kernel/mm/transparent_hugepage/enabled', '/sys/devices/system/cpu/online', '/proc/stat']
+    # JSC's allocator consults its own mappings when reserving the VM's address space. A /proc/self rule
+    # binds to this guard's pid only, so a Bun child (the CLI's worker daemon) would abort without its own
+    # /proc/<pid>. Landlock still refuses ptrace-mode reads (environ, mem, maps) of processes outside the sandbox.
+    read += ['/proc', '/sys/kernel/mm/transparent_hugepage/enabled', '/sys/devices/system/cpu/online']
 if sys.platform != 'linux' or platform.machine() not in ('x86_64', 'aarch64'):
     sys.exit('Installed-pair gate requires macOS sandbox-exec or Linux x86_64/aarch64 Landlock ABI >= 3')
 read += [p for p in ('/lib/' + sysconfig.get_config_var('MULTIARCH'), '/lib64', '/etc/ld.so.cache',
-                     '/usr/lib/locale', '/proc/cpuinfo', '/proc/meminfo') if os.path.exists(p)]
+                     '/usr/lib/locale') if os.path.exists(p)]
 lib = ctypes.CDLL(None, use_errno=True)
 
 
