@@ -39,7 +39,7 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    environment: npm
+    environment: npm-release
     permissions:
       contents: read
       id-token: write
