@@ -6,7 +6,7 @@ import { $ } from "bun";
 import workspace from "../../package.json" with { type: "json" };
 import upstream from "../../packages/coding-agent/package.json" with { type: "json" };
 import { BUNDLE_RUNTIME_DEPENDENCIES } from "../../packages/coding-agent/scripts/bundle-externals";
-import { ESSENCE_PACKAGE, ESSENCE_VERSION } from "../../packages/coding-agent/src/trailcam/essence/setup";
+import { ESSENCE_PACKAGE, ESSENCE_VERSION } from "../../packages/coding-agent/src/trailcam/essence/client";
 import { TRAILCAM_VERSION } from "../../packages/coding-agent/src/trailcam/version";
 import { APP_NAME, APP_URL } from "../../packages/utils/src/dirs";
 import { bundleFiles, recordOrCheckBundle } from "./release-inputs";

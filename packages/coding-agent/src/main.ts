@@ -2155,7 +2155,7 @@ export async function runRootCommand(
 		let startupTopLevelExtensions: CreateAgentSessionOptions["topLevelExtensions"];
 		if (productCliEntry && !parsedArgs.noExtensions && !parsedArgs.noTools && !parsedArgs.trustedExtensions?.length) {
 			const env = getLaunchShellEnv();
-			const essence = env && await activateEssence(launchCwd, env, startupWarning);
+			const essence = env && activateEssence(launchCwd, env, isInteractive, !parsedArgs.noSession);
 			if (essence) startupTopLevelExtensions = [essence];
 			if (env) {
 				const imported = await importedHooks(launchCwd, getAgentDir(), env, startupWarning);
