@@ -39,7 +39,12 @@ beforeEach(() => {
 const yieldedPause = () => agentPause(true, [assistantMessage()]);
 
 /** Stub session paused on outside work; `cancel(id)` drops one job without a wake, `end()` closes the run. */
-function makeAwaitingContext(jobIds: string[], agentIds: string[] = [], splitToolDetails = false, manager?: AsyncJobManager) {
+function makeAwaitingContext(
+	jobIds: string[],
+	agentIds: string[] = [],
+	splitToolDetails = false,
+	manager?: AsyncJobManager,
+) {
 	const jobs = [...jobIds];
 	let runActive = true;
 	let streaming = false;
@@ -129,7 +134,12 @@ describe("EventController — run paused on outside work", () => {
 		const gate = Promise.withResolvers<string>();
 		try {
 			const agentJob = manager.register("task", "review", () => gate.promise, { agentId: "Scout" });
-			const { ctx, controller, rowLabel, cancel } = makeAwaitingContext([agentJob, "package"], ["Scout"], true, manager);
+			const { ctx, controller, rowLabel, cancel } = makeAwaitingContext(
+				[agentJob, "package"],
+				["Scout"],
+				true,
+				manager,
+			);
 			ctx.hud.subagents.entries.set([{ id: "Scout" }]);
 			await controller.handleEvent(yieldedPause());
 			expect(rowLabel()).toBe("Waiting for background job package");

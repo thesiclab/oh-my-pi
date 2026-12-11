@@ -56,6 +56,6 @@ test.each([
 	{ label: "management command behind a leading flag", argv: ["--cwd", ".", "plugin", "list"] },
 	{ label: "native shell", argv: ["bash", "-c", "printf hello"] },
 	{ label: "worker re-entry", argv: ["__omp_worker_tab"] },
-])("leaves $label untouched", ({ argv }) => {
-	expect(withTrailcamExtension(argv)).toEqual(argv);
+])("leaves $label untouched", ({ argv }: { argv: readonly string[] }) => {
+	expect(withTrailcamExtension([...argv])).toEqual([...argv]);
 });

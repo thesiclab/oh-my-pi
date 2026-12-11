@@ -42,33 +42,48 @@ export function decodeCredentialObservation(wire: string, elapsedMs: number): Ob
 		return unavailable;
 	}
 	if (!sample || !Number.isFinite(elapsedMs) || elapsedMs < 0 || elapsedMs >= TIMEOUT) return unavailable;
-	if (!Number.isFinite(sample.valid_for_ms)) return unavailable;
-	const validMs = Math.min(INTERVAL + TIMEOUT, sample.valid_for_ms) - elapsedMs;
+	// setTimeout cannot represent a larger duration. Item 17 chooses the TTL.
+	if (!Number.isSafeInteger(sample.valid_for_ms) || sample.valid_for_ms > 0x7fffffff) return unavailable;
+	const validMs = sample.valid_for_ms - elapsedMs;
 	if (validMs <= 0) return unavailable;
 	if (sample.mode === "locked" && sample.seconds_left == null) return { badge: LOCKED, validMs };
-	if (sample.mode !== "active" || !Number.isFinite(sample.seconds_left) || sample.seconds_left > 86400) return unavailable;
+	if (sample.mode !== "active" || !Number.isFinite(sample.seconds_left) || sample.seconds_left > 86400)
+		return unavailable;
 	const remainingMs = sample.seconds_left * 1000 - elapsedMs;
 	if (remainingMs <= 0) return unavailable;
-	return { badge: { kind: "active", secondsLeft: Math.ceil(remainingMs / 1000) }, validMs: Math.min(validMs, remainingMs) };
+	return {
+		badge: { kind: "active", secondsLeft: Math.ceil(remainingMs / 1000) },
+		validMs: Math.min(validMs, remainingMs),
+	};
 }
 
 /** A bounded, receive-only exchange. A partial response, timeout or disconnect isn't evidence of a lock. */
-function sampleSocket(io: BadgeIO): Promise<string> {
-	const { promise, resolve } = Promise.withResolvers<string>();
-	const socket = io.connect();
+function sampleSocket(io: BadgeIO, trusted: () => Promise<boolean>): Promise<string | null> {
+	const { promise, resolve } = Promise.withResolvers<string | null>();
+	let socket: Socket | undefined;
+	let done = false;
 	let text = "";
-	const finish = (result: string) => {
+	const finish = (result: string | null) => {
+		if (done) return;
+		done = true;
 		clearTimeout(timer);
-		socket.destroy();
+		socket?.destroy();
 		resolve(result);
 	};
 	const timer = setTimeout(() => finish(""), TIMEOUT);
-	socket.on("data", (chunk: Buffer) => {
-		if (text.length + chunk.length > 256) finish("");
-		else text += chunk.toString("latin1");
-	});
-	socket.once("end", () => finish(text));
-	socket.once("error", () => finish(""));
+	void trusted()
+		.then(ok => {
+			if (done) return;
+			if (!ok) return finish(null); // Explicitly unsafe metadata, not a missed reply.
+			socket = io.connect();
+			socket.on("data", (chunk: Buffer) => {
+				if (text.length + chunk.length > 256) finish("");
+				else text += chunk.toString("latin1");
+			});
+			socket.once("end", () => finish(text));
+			socket.once("error", () => finish(""));
+		})
+		.catch(() => finish(""));
 	return promise;
 }
 
@@ -76,14 +91,17 @@ function sampleSocket(io: BadgeIO): Promise<string> {
 export function watchCredentialBadge(onChange: (badge: CredentialBadge) => void, io: BadgeIO = SYSTEM): () => void {
 	let current: CredentialBadge | undefined;
 	let stopped = false;
-	let pending = false;
+	let cadence = INTERVAL;
+	let expiresAt = 0;
+	let refresh: NodeJS.Timeout | undefined;
 	let expiry: NodeJS.Timeout | undefined;
 	function publish(next: CredentialBadge) {
 		if (stopped) return;
 		if (
 			next.kind === current?.kind &&
 			(next.kind !== "active" || (current.kind === "active" && current.secondsLeft === next.secondsLeft))
-		) return;
+		)
+			return;
 		current = next;
 		onChange(next);
 	}
@@ -93,36 +111,46 @@ export function watchCredentialBadge(onChange: (badge: CredentialBadge) => void,
 	async function trusted() {
 		for (const path of ANCESTORS) {
 			const dir = await io.inspect(path);
-			if (!dir.isDirectory() || dir.uid !== 0 || (dir.mode & 0o022)) return false;
+			if (!dir.isDirectory() || dir.uid !== 0 || dir.mode & 0o022) return false;
 		}
 		const node = await io.inspect(ENDPOINT);
-		return gid !== 0 && node.isSocket() && node.uid === 0 && node.gid === gid && (node.mode & 0o7777) === 0o660;
+		return (
+			!stopped &&
+			gid !== 0 &&
+			node.isSocket() &&
+			node.uid === 0 &&
+			node.gid === gid &&
+			(node.mode & 0o7777) === 0o660
+		);
 	}
 	async function poll() {
-		if (pending || stopped) return;
-		pending = true;
-		let wire = "";
+		if (stopped) return;
 		const start = Date.now();
 		const monotonic = performance.now();
-		try {
-			if ((await trusted()) && !stopped) wire = await sampleSocket(io);
-		} catch {
-			// Not configured, disconnected, or no longer readable. Never retain the previous observation.
-		} finally {
-			pending = false;
-		}
+		const wire = await sampleSocket(io, trusted);
 		if (stopped) return;
-		clearTimeout(expiry);
 		const elapsed = Date.now() - start;
-		const { badge, validMs } = decodeCredentialObservation(wire, elapsed < 0 ? elapsed : Math.max(elapsed, performance.now() - monotonic));
-		publish(badge);
-		if (validMs > 0) expiry = setTimeout(() => publish(UNKNOWN), validMs);
+		const { badge, validMs } = decodeCredentialObservation(
+			wire ?? "",
+			elapsed < 0 ? elapsed : Math.max(elapsed, performance.now() - monotonic),
+		);
+		if (badge.kind !== "unknown") {
+			clearTimeout(expiry);
+			expiresAt = Date.now() + validMs;
+			// Leave time to recover from a missed refresh before this report expires.
+			cadence = Math.min(INTERVAL, Math.max(TIMEOUT, validMs / 4));
+			expiry = setTimeout(() => publish(UNKNOWN), validMs);
+			publish(badge);
+		} else if (wire === null || Date.now() >= expiresAt) {
+			clearTimeout(expiry);
+			publish(UNKNOWN);
+		}
+		if (!stopped) refresh = setTimeout(poll, current?.kind === "unknown" ? INTERVAL : cadence);
 	}
 	void poll();
-	const refresh = setInterval(poll, INTERVAL);
 	return () => {
 		stopped = true;
-		clearInterval(refresh);
+		clearTimeout(refresh);
 		clearTimeout(expiry);
 	};
 }

@@ -69,7 +69,7 @@ test.skipIf(process.platform === "win32")(
 			port: 0,
 			async fetch(req) {
 				if (req.method === "GET") return Response.json({ object: "list", data: [{ id: "local-chat" }] });
-				requests.push(await req.json());
+				requests.push((await req.json()) as (typeof requests)[number]);
 				const chunk = {
 					id: "profile",
 					object: "chat.completion.chunk",
