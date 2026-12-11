@@ -6,6 +6,14 @@ On its first interactive, persistent run with a compatible companion, a profile 
 
 `/essence` shows the current binding, store format and engine version. Disconnecting leaves all files intact. Canceling does not change your choice. A fresh store is separate for each profile; an explicitly selected existing path can be shared and is never migrated by Trailcam.
 
+## Optional session learning
+
+Open **/essence → Learning** on a fresh writable store to choose a synthesis provider, model, and whether to review proposals or apply them automatically. This consent is separate from normal chat. If trusted imported hooks also handle a learning event, identify which should own it. Unknown hooks do not enable native capture.
+
+Before compaction or at session end, Trailcam saves only range identifiers in a private local queue. New visible user and final assistant text from the persisted main branch can be sent with selected store excerpts on idle or the next eligible launch. Tool results, attachments, hidden instructions, workers, and pre-consent history are excluded. The synthesis model has no tools. Changing the binding, scope, or synthesis consent invalidates old work.
+
+Use **Pause** to stop capture and dispatch, **Preview next range** to inspect the outbound request body locally, or **Cancel queued ranges** to discard work. If a request was interrupted, retry is explicit: a provider may already have received it. Neither cancellation nor disconnect can recall an already sent request.
+
 ## Setup and opt-out
 
 - `TRAILCAM_NO_ESSENCE=1 trailcam` skips both first-run setup and the built-in adapter. Export the variable to keep it off across launches. This never removes existing data. To leave the optional package out of an npm installation, use `npm install --global --omit=optional trailcam` (this omits all optional dependencies).

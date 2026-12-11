@@ -5,14 +5,16 @@ import { withFileLock } from "@oh-my-pi/pi-utils/file-lock";
 import { writeFileAtomically } from "../../utils/atomic-file";
 import { isProjectPath } from "../trust-store";
 import type { Scope } from "./client";
+import { type LearningGrant, validGrant } from "./learning-owners";
 
 export type Consent =
   | { mode: "off" }
+  | { mode: "read-only"; path: string; scope: Scope; learning: false }
   | {
-      mode: "fresh" | "read-only";
+      mode: "fresh";
       path: string;
       scope: Scope;
-      learning: false;
+      learning: LearningGrant | false;
     };
 function valid(value: unknown): value is Consent {
   if (!value || typeof value !== "object" || !("mode" in value)) return false;
@@ -22,7 +24,10 @@ function valid(value: unknown): value is Consent {
       "scope" in value &&
       (value.scope === "work" || value.scope === "personal") &&
       "learning" in value &&
-      value.learning === false &&
+      (value.learning === false ||
+        (value.mode === "fresh" &&
+          validGrant(value.learning) &&
+          value.learning.scope === value.scope)) &&
       "path" in value &&
       typeof value.path === "string" &&
       path.isAbsolute(value.path) &&

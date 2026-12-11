@@ -2,6 +2,7 @@ import { isRecord } from "@oh-my-pi/pi-utils";
 import { executablePolicy } from "../../extensibility/executable-policy";
 import type { ExtensionFactory } from "../../extensibility/extensions/types";
 import { createClaudeHookExtension } from "../essence";
+import { ownersForLaunch } from "../essence/learning-owners";
 import { hookToken } from "./mappings";
 import { activeScopes, digest, sourceJson } from "./store";
 
@@ -15,8 +16,10 @@ export async function importedHooks(
 	const result: ExtensionFactory[] = [];
 	if (!executablePolicy || scopes.some(([, s]) => s.disableHooks)) return result;
 	const env = { ...launch };
+	const owners = ownersForLaunch(launch);
 	for (const [level, s] of scopes) {
 		const events: Record<string, unknown[]> = {};
+		const enabled = new WeakMap<object, () => boolean>();
 		for (const src of s.hooks) {
 			if (!executablePolicy.allows(src.file, cwd, level === "project")) continue;
 			const d = await sourceJson(src.file);
@@ -38,10 +41,20 @@ export async function importedHooks(
 					warn(`Changed ${ref.event} hook in ${src.file}; re-sync the import.`);
 					continue;
 				}
+				const token = owners.declare(
+					ref.event,
+					JSON.stringify([src.file, ref.event, ref.group, ref.index, ref.hash]),
+					`${src.file} • ${String(h.command)}`,
+				);
+				if (token) enabled.set(h, () => owners.compatibility(token));
 				(events[ref.event] ??= []).push({ matcher: g.matcher, hooks: [h] });
 			}
 		}
-		const factory = createClaudeHookExtension(events, { ...env }, { project: level === "project" ? cwd : undefined });
+		const factory = createClaudeHookExtension(
+			events,
+			{ ...env },
+			{ project: level === "project" ? cwd : undefined, enabled },
+		);
 		if (factory) result.push(factory);
 	}
 	return result;

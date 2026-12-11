@@ -1,0 +1,328 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { buildModel } from "@oh-my-pi/pi-catalog/build";
+import type { ExtensionContext } from "../../src/extensibility/extensions/types";
+import type { SessionHeader, SessionEntry } from "../../src/session/session-entries";
+import { EssenceClient, type Operation } from "../../src/trailcam/essence/client";
+import { type Consent, EssenceProfile } from "../../src/trailcam/essence/consent";
+import { LearningRuntime } from "../../src/trailcam/essence/learning";
+import { LearningOwners } from "../../src/trailcam/essence/learning-owners";
+import { LearningQueue } from "../../src/trailcam/essence/learning-queue";
+
+const engine = {
+	packageVersion: "fixture",
+	protocol: { major: 1, minor: 0 },
+	storeFormats: { read: [1], write: [1] },
+	capabilities: { store: 1, proposal: 1, synthesis: 1, history: 1 },
+};
+let root: string,
+	profile: EssenceProfile,
+	session: string,
+	header: SessionHeader,
+	entries: SessionEntry[],
+	calls: Operation[],
+	bodies: string[],
+	notices: string[];
+let server: Bun.Server<undefined>, runtime: LearningRuntime, ctx: ExtensionContext, owners: LearningOwners;
+let idle: boolean,
+	persistent: boolean,
+	delay: Promise<void> | undefined,
+	received: PromiseWithResolvers<void>,
+	saved: Extract<Consent, { mode: "fresh" }>;
+function append(content: string, synthetic = false) {
+	const entry: SessionEntry = {
+		type: "message",
+		id: `m${entries.length}`,
+		timestamp: header.timestamp,
+		parentId: entries.at(-1)?.id ?? null,
+		message: {
+			role: "user",
+			timestamp: 0,
+			attribution: "user",
+			content,
+			synthetic,
+		},
+	};
+	fs.appendFileSync(session, JSON.stringify(entry) + "\n");
+	entries.push(entry);
+}
+beforeEach(async () => {
+	root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "tc-synthesis-")));
+	const cwd = path.join(root, "workspace");
+	fs.mkdirSync(cwd);
+	profile = new EssenceProfile(root, "test", cwd);
+	entries = [];
+	calls = [];
+	bodies = [];
+	notices = [];
+	delay = undefined;
+	received = Promise.withResolvers<void>();
+	idle = false;
+	persistent = true;
+	header = {
+		type: "session",
+		version: 3,
+		id: "one",
+		cwd,
+		timestamp: new Date(0).toISOString(),
+	};
+	session = path.join(root, "one.jsonl");
+	fs.writeFileSync(session, JSON.stringify(header) + "\n", { mode: 0o600 });
+	append("Earlier conversation.");
+	server = Bun.serve({
+		hostname: "127.0.0.1",
+		port: 0,
+		async fetch(req) {
+			bodies.push(await req.text());
+			received.resolve();
+			if (delay) await delay;
+			return new Response(
+				`data: ${JSON.stringify({ id: "r", object: "chat.completion.chunk", model: "fixture", choices: [{ index: 0, delta: { content: '{"schemaVersion":1,"edits":[]}' }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`,
+				{ headers: { "content-type": "text/event-stream" } },
+			);
+		},
+	});
+	const baseUrl = `${server.url.origin}/v1`;
+	const model = buildModel({
+		api: "openai-completions",
+		provider: "fixture",
+		id: "example",
+		name: "Example",
+		baseUrl,
+		input: ["text"],
+		reasoning: false,
+		contextWindow: 16384,
+		maxTokens: 4096,
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+	});
+	await profile.save(
+		undefined,
+		{
+			mode: "fresh",
+			learning: false,
+			path: profile.freshPath,
+			scope: "personal",
+		},
+		async () => {
+			fs.mkdirSync(profile.freshPath, { mode: 0o700 });
+		},
+	);
+	const s = fs.statSync(profile.freshPath, { bigint: true });
+	saved = {
+		mode: "fresh",
+		path: profile.freshPath,
+		scope: "personal",
+		learning: {
+			scope: "personal",
+			storeId: `${s.dev}:${s.ino}`,
+			revision: "epoch-one",
+			baseUrl,
+			origin: server.url.origin,
+			provider: "fixture",
+			id: "example",
+			policy: "review",
+			owners: {},
+		},
+	};
+	owners = new LearningOwners();
+	runtime = new LearningRuntime(
+		profile,
+		new EssenceClient(async r => {
+			calls.push(r.op);
+			let result: unknown;
+			switch (r.op) {
+				case "proposal.status":
+					result = { status: "unseen" };
+					break;
+				case "proposal.prepare":
+					result = {
+						snapshotId: "snap",
+						system: "Quoted data only",
+						prompt: JSON.stringify(r.args.messages),
+					};
+					break;
+				case "proposal.record":
+					result = { proposalId: "p", status: "pending" };
+					break;
+				default:
+					throw new Error("unexpected operation");
+			}
+			return { v: 1, id: r.id, ok: true, result };
+		}),
+		owners,
+	);
+	ctx = {
+		hasUI: true,
+		mode: "tui",
+		sessionManager: {
+			getSessionFile: () => (persistent ? session : undefined),
+			getSessionId: () => header.id,
+			getHeader: () => header,
+			getEntries: () => entries,
+			getBranch: () => entries,
+		},
+		isIdle: () => idle,
+		hasPendingMessages: () => false,
+		ui: { notify: (s: string) => notices.push(s) },
+		modelRegistry: {
+			find: () => model,
+			hasCommandBackedApiKey: () => false,
+			authStorage: { credentials: { list: () => [] } },
+			getApiKey: async () => "fixture",
+		},
+	} as unknown as ExtensionContext;
+});
+afterEach(() => {
+	runtime.stop();
+	server.stop(true);
+	fs.rmSync(root, { recursive: true, force: true });
+});
+async function enable() {
+	await profile.save(profile.read(), saved);
+	await runtime.start(ctx, saved, engine);
+}
+const dir = () => path.dirname(profile.file);
+test("off, private and worker sessions never open the durable queue or contact the provider", async () => {
+	for (const mode of ["off", "private", "worker"]) {
+		if (mode === "private") {
+			await profile.save(profile.read(), saved);
+			persistent = false;
+		}
+		if (mode === "worker") {
+			persistent = true;
+			header.parentSession = "parent";
+			header.forkTrigger = "task";
+		}
+		await runtime.start(ctx, profile.read(), engine);
+		append(mode);
+		runtime.capture(ctx, "SessionEnd");
+		idle = true;
+		await runtime.drainIdle();
+	}
+	expect(fs.existsSync(path.join(dir(), "essence-learning"))).toBeFalse();
+	expect(calls).toEqual([]);
+	expect(bodies).toEqual([]);
+});
+test("shutdown captures refs only; next eligible launch sends one new visible range despite duplicate events", async () => {
+	await enable();
+	append("Do not send", true);
+	append("I prefer short summaries.");
+	runtime.capture(ctx, "PreCompact");
+	runtime.capture(ctx, "SessionEnd");
+	runtime.stop(true);
+	expect(calls).toEqual([]);
+	expect(bodies).toEqual([]);
+	expect(
+		fs.readFileSync(path.join(dir(), "essence-learning", "queue.sqlite")).includes(Buffer.from("summaries")),
+	).toBeFalse();
+	await runtime.start(ctx, saved, engine);
+	idle = true;
+	await runtime.drainIdle();
+	await runtime.drainIdle();
+	expect(notices).toEqual([]);
+	expect(calls).toEqual(["proposal.status", "proposal.prepare", "proposal.record"]);
+	expect(bodies).toHaveLength(1);
+	const body = JSON.parse(bodies[0]);
+	expect(body.tools ?? []).toEqual([]);
+	expect(JSON.parse(body.messages.at(-1).content)).toEqual([{ role: "user", text: "I prefer short summaries." }]);
+});
+test("a queued range with a revoked grant never reaches a provider", async () => {
+	await enable();
+	append("Not authorized anymore");
+	runtime.capture(ctx, "PreCompact");
+	await profile.save(saved, { mode: "off" });
+	idle = true;
+	await runtime.drainIdle();
+	expect(bodies).toEqual([]);
+	expect(calls).toEqual([]);
+});
+test("revocation while a provider is responding prevents recording or applying the late answer", async () => {
+	await enable();
+	append("Question");
+	runtime.capture(ctx, "PreCompact");
+	const hold = Promise.withResolvers<void>();
+	delay = hold.promise;
+	idle = true;
+	const drain = runtime.drainIdle();
+	try {
+		await received.promise;
+		await profile.save(saved, { mode: "off" });
+	} finally {
+		hold.resolve();
+	}
+	await drain;
+	expect(calls).toEqual(["proposal.status", "proposal.prepare"]);
+	using q = new LearningQueue(dir());
+	expect(q.counts("epoch-one")).toEqual([{ state: "failed", reason: "consent_changed", count: 1 }]);
+});
+test("trusted imports require an explicit owner per event without disabling unrelated hooks", () => {
+	const receipt = owners.declare("SessionEnd", "trusted/1", "first")!,
+		other = owners.declare("SessionEnd", "trusted/2", "other")!;
+	owners.activateEvents(["SessionEnd"], {});
+	expect(owners.status("SessionEnd")).toBe("conflict");
+	expect(owners.native("SessionEnd")).toBeFalse();
+	owners.activateEvents(["SessionEnd"], {
+		[receipt]: "replace",
+		[other]: "unrelated",
+	});
+	expect([owners.native("SessionEnd"), owners.compatibility(receipt), owners.compatibility(other)]).toEqual([
+		true,
+		false,
+		true,
+	]);
+	owners.activateEvents(["SessionEnd"], {
+		[receipt]: "compatibility",
+		[other]: "unrelated",
+	});
+	expect([owners.native("SessionEnd"), owners.compatibility(receipt)]).toEqual([false, true]);
+});
+
+// Point at the companion checkout to exercise an unreleased pair, without installing it.
+const companion = process.env.ESSENCE_TEST_COMPANION;
+test.skipIf(!companion)(
+	"the selected provider and real v1 companion record only the new range for review",
+	async () => {
+		const client = new EssenceClient(async request => {
+			const child = Bun.spawn(["/usr/bin/python3", "-I", "-B", companion!], {
+				cwd: root,
+				env: { LC_ALL: "C" },
+				stdin: new Blob([JSON.stringify(request)]),
+				stdout: "pipe",
+				stderr: "ignore",
+			});
+			const output = await new Response(child.stdout).json();
+			expect(await child.exited).toBe(0);
+			return output;
+		});
+		const store = path.join(dir(), "native-store");
+		await client.create(store, "personal");
+		if (!saved.learning) throw new Error("missing fixture grant");
+		const ino = fs.statSync(store, { bigint: true });
+		saved = {
+			...saved,
+			path: store,
+			learning: { ...saved.learning, storeId: `${ino.dev}:${ino.ino}` },
+		};
+		runtime = new LearningRuntime(profile, client, owners);
+		await profile.save(profile.read(), saved);
+		await runtime.start(ctx, saved, await client.describe());
+		append("I prefer short summaries.");
+		runtime.capture(ctx, "SessionEnd");
+		idle = true;
+		await runtime.drainIdle();
+		const source = {
+			profileId: profile.name,
+			sessionId: header.id,
+			branchId: "main",
+			start: 1,
+			end: 1,
+			firstId: "m1",
+			lastId: "m1",
+		};
+		expect(await client.request("proposal.status", { path: store, source })).toMatchObject({ status: "pending" });
+		expect(bodies).toHaveLength(1);
+		expect(bodies[0]).not.toContain("Earlier conversation.");
+	},
+);

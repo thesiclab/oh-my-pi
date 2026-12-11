@@ -35,7 +35,15 @@ export class EssenceError extends Error {
   }
 }
 export type Scope = "personal" | "work";
-export type Operation = "describe" | "store.inspect" | "store.create";
+export type Operation =
+  | "describe"
+  | "store.inspect"
+  | "store.create"
+  | "proposal.prepare"
+  | "proposal.record"
+  | "proposal.approve"
+  | "proposal.status"
+  | "proposal.cursors";
 export interface WireRequest {
   v: number;
   id: string;
