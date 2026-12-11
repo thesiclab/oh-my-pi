@@ -61,7 +61,7 @@ async function pack(args: readonly string[]): Promise<void> {
 		contributors,
 		engines,
 		type,
-		homepage: APP_URL,
+		homepage: workspace.homepage,
 		repository: { type: "git", url: `git+${APP_URL}.git` },
 		bugs: { url: `${APP_URL}/issues` },
 		bin: { [APP_NAME]: "dist/cli.js" },

@@ -2,6 +2,16 @@
 
 Trailcam is a terminal coding counterpart from [The SiC Lab](https://github.com/thesiclab). Ask it to trace a function, change the code, and run the relevant tests in your checkout. It uses the model provider you choose and builds on the coding tools in Oh My Pi.
 
+## Install
+
+Visit [trailcam.sh](https://trailcam.sh) for the installer and package-manager options. On macOS or Linux:
+
+```sh
+curl -fsSL https://trailcam.sh/install | bash
+```
+
+Trailcam needs Bun on `PATH`, even when installed with npm. The installer shows its plan and asks before installing anything.
+
 ## Run from a checkout
 
 For a Linux development checkout, use Bun 1.4.5 (the version in [Trailcam CI](.github/workflows/trailcam-ci.yml)), CMake, and the [pinned Rust toolchain](rust-toolchain.toml).
