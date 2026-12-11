@@ -1,6 +1,7 @@
 import { expect, it, spyOn } from "bun:test";
 import * as fs from "node:fs/promises";
 import { completeSimple } from "@oh-my-pi/pi-ai";
+import * as debug from "@oh-my-pi/pi-ai/utils/request-debug";
 import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
 import { Settings } from "../src/config/settings";
 import { privateChatBaseUrl, setPrivateChatReference } from "../src/session/private-chat-reference";
@@ -56,7 +57,27 @@ it.each(["anthropic", "openai-codex"] as const)(
 		const warming = spyOn(session, "startCacheWarming");
 		const notices = spyOn(session, "emitNotice");
 		try {
-			await session.prompt("hello");
+			const enabled = spyOn(debug, "isRequestDebugEnabled").mockReturnValue(true);
+			const recorded = spyOn(debug, "createFetchRequestDebugSession");
+			try {
+				await session.prompt("hello");
+				expect(recorded.mock.results.length).toBeGreaterThan(0);
+				for (const call of recorded.mock.results) {
+					if (call.type !== "return") throw new Error("Request dump failed");
+					const log = await call.value;
+					try {
+						const dump = await Bun.file(log.requestPath).text();
+						expect(dump).not.toContain(sentinel);
+						expect(dump).toContain("[private chat request redacted]");
+					} finally {
+						await fs.rm(log.requestPath);
+						await fs.rm(log.responsePath, { force: true });
+					}
+				}
+			} finally {
+				recorded.mockRestore();
+				enabled.mockRestore();
+			}
 			expect(bodies.find(body => body.includes(sentinel))).toBeDefined();
 			const dump = await session.dumpLlmRequestToTmpDir();
 			try {
@@ -81,7 +102,10 @@ it.each(["anthropic", "openai-codex"] as const)(
 				expect(bodies.length).toBeGreaterThan(0);
 				expect(bodies.join("")).not.toContain(sentinel);
 			}
-			session.agent.setModel({ ...model, id: "fallback-chat" });
+			session.agent.setModel({
+				...model,
+				baseUrl: `${server.url.origin}/other`,
+			});
 			bodies.length = 0;
 			await session.prompt("continue");
 			expect(session.messages.at(-1)).toMatchObject({
@@ -96,3 +120,79 @@ it.each(["anthropic", "openai-codex"] as const)(
 		}
 	},
 );
+
+it("completes an automatic model fallback without sending the private reference", async () => {
+	const primary = "private-primary";
+	const fallback = "private-fallback";
+	const secret = "only the first destination may receive this";
+	const calls: { model: string; private: boolean }[] = [];
+	using server = Bun.serve({
+		hostname: "127.0.0.1",
+		port: 0,
+		async fetch(request) {
+			const body = await request.text();
+			const id = JSON.parse(body).model;
+			calls.push({ model: id, private: body.includes(secret) });
+			if (id === primary)
+				return Response.json(
+					{
+						type: "error",
+						error: { type: "overloaded_error", message: "Overloaded" },
+					},
+					{ status: 529, headers: { "retry-after": "120" } },
+				);
+			const events = textEvents("recovered");
+			return sseResponse(events.map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(""));
+		},
+	});
+	await using kit = new LeanSessionKit("private-fallback-", {
+		keys: ["anthropic"],
+	});
+	kit.modelRegistry.registerProvider("anthropic", {
+		api: "anthropic-messages",
+		baseUrl: server.url.origin,
+		apiKey: "test-key",
+		models: [primary, fallback].map(id => ({
+			id,
+			name: id,
+			reasoning: false,
+			input: ["text"],
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+			contextWindow: 200000,
+			maxTokens: 8192,
+		})),
+	});
+	const model = kit.modelRegistry.find("anthropic", primary)!;
+	const session = await kit.start({
+		model,
+		getApiKey: async () => "test-key",
+		settings: Settings.isolated({
+			"retry.enabled": true,
+			"retry.maxRetries": 0,
+			"retry.maxDelayMs": 1,
+			"retry.modelFallback": true,
+			"retry.fallbackChains": { default: [`anthropic/${fallback}`] },
+		}),
+		cacheWarming: "off",
+	});
+	setPrivateChatReference(session.sessionManager, {
+		model: `anthropic/${primary}`,
+		endpoint: new Bun.CryptoHasher("sha256").update(server.url.origin).digest("hex"),
+		read: () => secret,
+	});
+	const notices: string[] = [];
+	session.subscribe(event => {
+		if (event.type === "notice") notices.push(event.message);
+	});
+	await session.prompt("answer");
+	await session.waitForIdle();
+	expect(calls).toContainEqual({ model: primary, private: true });
+	expect(calls).toContainEqual({ model: fallback, private: false });
+	expect(calls).not.toContainEqual({ model: fallback, private: true });
+	expect(session.messages.at(-1)).toMatchObject({
+		role: "assistant",
+		stopReason: "stop",
+		content: [{ type: "text", text: "recovered" }],
+	});
+	expect(notices.some(message => message.startsWith("Private memory omitted:"))).toBe(true);
+});

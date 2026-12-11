@@ -1,4 +1,5 @@
 import type { FetchImpl, Model, StreamOptions } from "../types";
+import { getProxyForUrl } from "./proxy";
 
 /** Preserved by the signer and compressor when they copy fetch init. Never sent as a header. */
 export const privateChatBody = Symbol("private chat request body");
@@ -18,6 +19,14 @@ export function privateChatFetch(
 			return base(input, init);
 		try {
 			if (init?.method === "POST" && typeof init.body === "string") {
+				if (
+					("unix" in init && init.unix) ||
+					(url.startsWith("http:") &&
+						(("proxy" in init && init.proxy) || getProxyForUrl(model.provider, new URL(url))))
+				) {
+					grant.omit("the proxy destination cannot be verified");
+					return base(input, init);
+				}
 				const body = JSON.parse(init.body);
 				const field = model.api === "anthropic-messages" ? "messages" : "input";
 				if (
@@ -38,7 +47,7 @@ export function privateChatFetch(
 							body: JSON.stringify(body),
 							[privateChatBody]: true,
 						};
-						return base(input, bound);
+						init = bound;
 					}
 				}
 			}

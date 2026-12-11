@@ -1772,6 +1772,7 @@ const streamAnthropicOnce = (
 			const threadSessionId = options?.sessionId;
 			const threadTurn =
 				!transport &&
+				!options?.privateChat &&
 				!options?.client &&
 				providerSessionState &&
 				threadSessionId &&
