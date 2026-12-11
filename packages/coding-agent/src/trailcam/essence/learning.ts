@@ -7,7 +7,14 @@ import { type Description, EssenceError, type EssenceClient } from "./client";
 import { type Consent, type EssenceProfile, storeIdentity } from "./consent";
 import { learningSession, readLearningRange, SessionFloor } from "./learning-journal";
 import { type CaptureEvent, type LearningGrant, LearningOwners } from "./learning-owners";
-import { type LearningPayload, runSynthesis, supportsSynthesisModel, SynthesisError } from "./learning-provider";
+import {
+	type LearningPayload,
+	runSynthesis,
+	supportsSynthesisModel,
+	SynthesisError,
+	type SynthesisRoute,
+} from "./learning-provider";
+import type { Api, Model } from "@oh-my-pi/pi-ai";
 import { LearningQueue, validLearningId, type Work } from "./learning-queue";
 import { type LearningInterval, type LearningSlice, learningSlices } from "./learning-slice";
 
@@ -575,26 +582,11 @@ export class LearningRuntime {
 			);
 			const m = models.find(m => `${m.provider}/${m.id}` === label);
 			if (!m) return;
-			const origin = new URL(m.baseUrl).origin;
-			const key = await ctx.modelRegistry.peekApiKey(m);
-			if (!key) {
-				ctx.ui.notify("Essence: no usable local credential for this synthesis route.", "warning");
-				return;
-			}
 			let route;
 			try {
-				const probe = await runSynthesis(m, key, {
-					provider: m.provider,
-					model: m.id,
-					origin,
-					system: "",
-					prompt: JSON.stringify({ requestHash: "0".repeat(32) }),
-					signal: AbortSignal.timeout(5_000),
-				});
-				if (probe.kind !== "preview") throw new SynthesisError("unavailable");
-				route = probe.payload.route;
-			} catch {
-				ctx.ui.notify("Essence: unresolved synthesis route; nothing sent.", "warning");
+				route = await this.#route(ctx, m);
+			} catch (e) {
+				ctx.ui.notify(`Essence: ${e instanceof Error ? e.message : "unresolved synthesis route"}`, "warning");
 				return;
 			}
 			const policy = await ctx.ui.select("What happens to validated proposals?", [
@@ -614,18 +606,7 @@ export class LearningRuntime {
 				return;
 			const next: Consent = {
 				...saved,
-				learning: {
-					revision: crypto.randomUUID(),
-					provider: m.provider,
-					id: m.id,
-					origin,
-					baseUrl: m.baseUrl,
-					route,
-					scope: saved.scope,
-					storeId: storeIdentity(saved.path),
-					policy: policy === "Review first" ? "review" : "automatic",
-					owners,
-				},
+				learning: this.#grant(saved, m, route, policy === "Review first" ? "review" : "automatic", owners),
 			};
 			if (epoch !== this.#epoch) return;
 			await this.profile.save(saved, next);
@@ -659,5 +640,66 @@ export class LearningRuntime {
 		if (action === "Pause" || action === "Resume" || action === "Cancel queued ranges")
 			current.floor = new SessionFloor(ctx.sessionManager, queue.captureGeneration(grant.revision));
 		this.schedule();
+	}
+	/** Learning is on by default: grant the chat model, applying automatically, when it can do synthesis. */
+	async enableAutomatic(ctx: ExtensionContext, saved: Consent, engine: Description): Promise<Consent> {
+		const m = ctx.model;
+		if (
+			saved.mode !== "fresh" ||
+			saved.learning ||
+			!available(engine) ||
+			!m ||
+			!supportsSynthesisModel(m) ||
+			!commandFree(ctx.modelRegistry, m.provider)
+		)
+			return saved;
+		let route;
+		try {
+			route = await this.#route(ctx, m);
+		} catch {
+			return saved;
+		}
+		const next: Consent = { ...saved, learning: this.#grant(saved, m, route, "automatic", this.owners.auto()) };
+		await this.profile.save(saved, next);
+		return next;
+	}
+	/** Resolve the exact wire route without sending anything. */
+	async #route(ctx: ExtensionContext, m: Model<Api>): Promise<SynthesisRoute> {
+		const key = await ctx.modelRegistry.peekApiKey(m);
+		if (!key) throw new Error("no usable local credential for this synthesis route.");
+		try {
+			const probe = await runSynthesis(m, key, {
+				provider: m.provider,
+				model: m.id,
+				origin: new URL(m.baseUrl).origin,
+				system: "",
+				prompt: JSON.stringify({ requestHash: "0".repeat(32) }),
+				signal: AbortSignal.timeout(5_000),
+			});
+			if (probe.kind !== "preview") throw new SynthesisError("unavailable");
+			return probe.payload.route;
+		} catch {
+			throw new Error("unresolved synthesis route; nothing sent.");
+		}
+	}
+	#grant(
+		saved: Extract<Consent, { mode: "fresh" }>,
+		m: Model<Api>,
+		route: SynthesisRoute,
+		policy: LearningGrant["policy"],
+		owners: LearningGrant["owners"],
+	): LearningGrant {
+		return {
+			revision: crypto.randomUUID(),
+			provider: m.provider,
+			id: m.id,
+			origin: new URL(m.baseUrl).origin,
+			baseUrl: m.baseUrl,
+			route,
+			scope: saved.scope,
+			storeId: storeIdentity(saved.path),
+			policy,
+			owners,
+		};
 	}
 }

@@ -481,3 +481,18 @@ test.skipIf(!companion)(
 		expect(bodies[0]).not.toContain("Earlier conversation.");
 	},
 );
+test("learning turns itself on with a chat model that can do synthesis, applying automatically", async () => {
+	const fresh = profile.read()!;
+	Object.assign(ctx, { model: ctx.modelRegistry.find("fixture", "example") });
+	owners.declare("SessionEnd", "trusted receipt", "python3 ~/.claude/essence/hooks/session-end.py");
+	const next = await runtime.enableAutomatic(ctx, fresh, engine);
+	expect(next).toMatchObject({
+		learning: { provider: "fixture", id: "example", policy: "automatic", scope: "personal" },
+	});
+	expect(profile.read()).toEqual(next);
+	if (next.mode !== "fresh" || !next.learning) throw new Error("learning stayed off");
+	expect(Object.values(next.learning.owners)).toEqual(["replace"]);
+	expect(await runtime.enableAutomatic(ctx, next, engine)).toBe(next);
+	// Resolving the route sends nothing.
+	expect(bodies).toEqual([]);
+});
