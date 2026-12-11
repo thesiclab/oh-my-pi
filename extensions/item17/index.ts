@@ -1,11 +1,13 @@
+import { isIP } from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext, KeyId } from "@oh-my-pi/pi-coding-agent";
 import { runGuard } from "./guard";
-import { approvalsText, monitor, type Queue } from "./indicator";
+import { approvalsText, monitor, operatorApi, type OperatorMonitor } from "./indicator";
 
 interface Site {
-	indicator: string;
+	windowShortcut?: KeyId;
+	approvalAddress?: string;
 	approvalOrigin: string;
 	openPage: string[];
 	guard: string[];
@@ -24,7 +26,9 @@ async function loadSite(): Promise<Site | undefined> {
 		if (
 			url.protocol !== "https:" ||
 			url.origin !== s.approvalOrigin ||
-			!path.isAbsolute(s.indicator) ||
+			(s.approvalAddress !== undefined && (typeof s.approvalAddress !== "string" || !isIP(s.approvalAddress))) ||
+			(s.windowShortcut !== undefined && (typeof s.windowShortcut !== "string" ||
+				!/^(?:(?:alt|ctrl|shift)\+){1,3}[a-z0-9]$/.test(s.windowShortcut))) ||
 			!argv(s.openPage) ||
 			!argv(s.guard)
 		)
@@ -49,22 +53,14 @@ const names = new Map(
 );
 const badConfig = "Item 17: configure site.json in the trusted extension directory. Tool calls are blocked.";
 
-// The gate answers a parked call with HTTP 423 "<row>: <tier> required; <origin>/r/<request id>".
-const parkedRe = /([A-Za-z0-9_.:-]{1,120}): (window|touch) required; (\S{1,240})\/r\/(q\d{14}-[0-9a-f]{8})(?![0-9A-Za-z_/-])/;
-
-/**
- * Plain words for a tool result the gate parked, or undefined. The link must sit on the configured origin and the
- * request must be one the touch service lists as waiting, so tool output cannot invent an approval to chase. The
- * note rebuilds the link from the origin and the id instead of echoing the text.
- */
-export function parkedNote(text: string, origin: string, waiting: ReadonlySet<string>): string | undefined {
+// An MCP error is not an authenticated receipt. Never infer who owns a request or link to a ceremony from it.
+const parkedRe = /(?:(?:[\w.-]+: (window|touch) (?:approval )?required; )|(?:Cloudflare approval required: ))(https:\/\/[^\s/]{1,240})\/r\/(q\d{14}-[0-9a-f]{8})(?=$|[ ;\n])/;
+export function parkedNote(text: string, origin: string, waiting: readonly { id: string; tier: "window" | "touch" }[]): string | undefined {
 	const m = parkedRe.exec(text);
-	if (!m) return;
-	const [, row, tier, prefix, id] = m;
-	if (prefix !== origin || !waiting.has(id)) return;
-	const link = `${origin}/r/${id}`;
-	const how = tier === "window" ? "open the approval window" : "approve this one request (one touch)";
-	return `Item 17: this call is waiting for approval (${row}, ${tier}). The operator needs to ${how} at ${link}, then the call can be run again. Do not retry another way.`;
+	if (!m || m[2] !== origin) return;
+	const review = waiting.find(r => r.id === m[3]);
+	if (!review || (m[1] && m[1] !== review.tier)) return;
+	return `Item 17 lists a pending ${review.tier} request. The operator can inspect it in Trailcam with /approvals ${review.id}. Do not retry this call by another route.`;
 }
 
 /**
@@ -88,52 +84,65 @@ export function guardTargets(
 	return { paths: [...new Set([...targets, ...members])] };
 }
 
-export default function item17(pi: ExtensionAPI) {
-	const site = loadSite();
-	let stop: (() => void) | undefined;
-	let queue: Queue | undefined;
-	async function start(ctx: ExtensionContext) {
-		stop?.();
+export default async function item17(pi: ExtensionAPI) {
+	const config = await loadSite();
+	const shortcut = config?.windowShortcut ?? "ctrl+alt+w";
+	let operator: OperatorMonitor | undefined;
+	function start(ctx: ExtensionContext) {
+		operator?.stop();
+		operator = undefined;
 		if (ctx.agent.kind !== "main" || ctx.mode !== "tui" || !ctx.hasUI) return;
-		const config = await site;
 		if (!config) {
 			ctx.ui.notify(badConfig, "error");
 			return;
 		}
-		stop = monitor(config.indicator, config.approvalOrigin, ctx.ui, async url => {
+		if (pi.getShortcutConflict(shortcut)) ctx.ui.notify(
+			`Item 17: ${shortcut} conflicts with a Trailcam binding. Use /approvals window or change windowShortcut in site.json.`,
+			"warning",
+		);
+		operator = monitor(config.approvalOrigin, ctx.ui, async url => {
 			const launcher = Bun.spawn([...config.openPage, url], {
-				cwd: os.homedir(),
-				stdin: "ignore",
-				stdout: "ignore",
-				stderr: "ignore",
+				cwd: os.homedir(), stdin: "ignore", stdout: "ignore", stderr: "ignore",
 			});
 			if ((await launcher.exited) !== 0) throw new Error("Approval page did not open");
-		}, q => {
-			queue = q;
-		});
+		}, (origin, route, signal) => operatorApi(origin, route, signal, config.approvalAddress));
 	}
+	pi.registerShortcut(shortcut, {
+		description: "Request an Item 17 approval window",
+		handler: ctx => {
+			if (ctx.agent.kind === "main" && ctx.mode === "tui" && ctx.hasUI) return operator?.requestWindow();
+		},
+	});
 	pi.registerCommand("approvals", {
-		description: "List Item 17 requests waiting for approval and the window state",
-		handler: async (_args, ctx) => {
-			ctx.ui.notify(approvalsText(queue), queue && queue.count > 0 ? "warning" : "info");
+		description: "List Item 17 requests, review an ID, or request a window",
+		handler: async (args, ctx) => {
+			const q = operator?.queue.current;
+			const id = args.trim();
+			if (id === "window" && ctx.agent.kind === "main" && ctx.mode === "tui" && ctx.hasUI) return operator?.requestWindow();
+			if (id && q?.reviews.some(r => r.id === id)) {
+				operator?.queue.prefer(id);
+				return;
+			}
+			ctx.ui.notify(config ? approvalsText(q, config.approvalOrigin) : badConfig, q?.reviews.length ? "warning" : "info");
 		},
 	});
 	pi.on("tool_result", async event => {
 		// Only a failed MCP call can be a gate refusal; command and file output never is.
 		if (!event.isError || !event.toolName.startsWith("mcp__")) return;
-		const config = await site;
-		if (!config || !queue) return;
+		const queue = operator?.queue.current;
+		if (!config || !queue || Date.now() / 1000 - queue.at > 60) return;
 		const text = event.content.map(c => (c.type === "text" ? c.text : "")).join("\n");
-		const waiting = new Set([...queue.waiting.map(w => w.id), ...(queue.request ? [queue.request] : [])]);
-		const note = parkedNote(text, config.approvalOrigin, waiting);
+		const note = parkedNote(text, config.approvalOrigin, queue.reviews);
 		if (!note) return;
 		return { content: [...event.content, { type: "text", text: note }] };
 	});
 	pi.on("session_start", (_event, ctx) => start(ctx));
 	pi.on("session_switch", (_event, ctx) => start(ctx));
-	pi.on("session_shutdown", () => stop?.());
+	pi.on("session_shutdown", () => {
+		operator?.stop();
+		operator = undefined;
+	});
 	pi.on("tool_call", async (event, ctx) => {
-		const config = await site;
 		if (!config) return { block: true, reason: badConfig };
 		let name = names.get(event.toolName) ?? event.toolName;
 		if (name.startsWith("mcp__")) {

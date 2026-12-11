@@ -469,6 +469,9 @@ export interface ExtensionUIContext {
 		dialogOptions?: ExtensionUIDialogOptions,
 	): Promise<ExtensionApprovalAnswer>;
 
+	/** Local operator review. Escape or abort leaves the request pending. */
+	reviewRequest?(message: string, actionLabel: string, signal: AbortSignal): Promise<"action" | "deny" | undefined>;
+
 	/** Show a notification to the user. */
 	notify(message: string, type?: "info" | "warning" | "error"): void;
 

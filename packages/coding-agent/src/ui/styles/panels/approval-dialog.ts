@@ -17,6 +17,8 @@ import { expandKeyLabel } from "../../keys/hints";
 const DETAIL_ROWS = 8;
 
 interface ApprovalTerm {
+	readonly actionLabel?: string;
+	readonly dismissible?: boolean;
 	readonly title: string;
 	readonly drafting: boolean;
 	readonly draftHost: boolean;
@@ -71,8 +73,8 @@ defineRolePainter("col", "omp.editor.ask.approval", (node, cx): Block => {
 			);
 		else content.push(`  ${label}`);
 	}
-	const approve = `${keyLabels(theme, appApproveKeys())} approve`;
-	const deny = `${bindingGlyph("tui.select.cancel", "escape", theme)} deny`;
+	const approve = `${keyLabels(theme, appApproveKeys())} ${term.actionLabel?.toLowerCase() ?? "approve"}`;
+	const deny = `${bindingGlyph("tui.select.cancel", "escape", theme)} ${term.dismissible ? "leave pending" : "deny"}`;
 	// Strict: Enter and the arrows answer nothing, so only the approve and deny keys are hinted.
 	const hints = term.strict
 		? [approve, deny]
@@ -84,6 +86,7 @@ defineRolePainter("col", "omp.editor.ask.approval", (node, cx): Block => {
 					approve,
 					deny,
 				];
+	if (term.dismissible) hints.push(`Tab draft · ${bindingGlyph("app.thinking.cycle", "shift+tab", theme)} review`);
 	if (term.expandable) hints.push(`${expandKeyLabel(theme)} ${term.expanded ? "less" : "details"}`);
 	// A draft holds the keys: no scrolling, and typing already steers.
 	if (!term.drafting) {

@@ -10,7 +10,7 @@ import {
 	type UiNode,
 	untrack,
 } from "@oh-my-pi/pi-tui";
-import { bubblePaste, pathTo } from "@oh-my-pi/pi-tui/dispatch";
+import { bubbleKey, bubblePaste, pathTo } from "@oh-my-pi/pi-tui/dispatch";
 import { decodeInput } from "@oh-my-pi/pi-tui/driver/input/decoder";
 import { widgetContext, widgetFor } from "@oh-my-pi/pi-tui/term/widgets";
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
@@ -201,6 +201,9 @@ export class ExtensionUiController {
 	// One dialog at a time in the composer's place; see `#presentDialog`.
 	#dialogActive = false;
 	#dialogQueue: Array<() => void> = [];
+	#reviewQueue: Array<() => void> = [];
+	#pauseReview?: () => void;
+	#reviewNode?: UiNode;
 	readonly #ask = signal<MountedAsk | undefined>(undefined);
 	/**
 	 * The steering messages that last denied an approval. Steering waits for the tool batch to
@@ -266,6 +269,7 @@ export class ExtensionUiController {
 			formDialog: (html, dialogOptions) => this.showFormDialog(html, dialogOptions),
 			declinableFormDialog: (html, dialogOptions) => this.showDeclinableFormDialog(html, dialogOptions),
 			approve: (prompt, dialogOptions) => this.showCollabAwareApproval(prompt, dialogOptions),
+			reviewRequest: (message, action, signal) => this.#reviewRequest(message, action, signal),
 			notify: (message, type) => this.showHookNotify(message, type),
 			onTerminalInput: handler => this.addExtensionTerminalInputListener(handler),
 			rerenderMessage: timestamp => this.#rerenderAssistantMessage(timestamp),
@@ -604,6 +608,56 @@ export class ExtensionUiController {
 		);
 	}
 
+	async #reviewRequest(message: string, action: string, signal: AbortSignal): Promise<"action" | "deny" | undefined> {
+		// Never hold a tool permission, forward to collab, or interpret steering as an operator decision.
+		while (!signal.aborted) {
+			const answer = await this.#presentDialog<"action" | "deny" | "resume">({ kind: "user" }, signal, settle => {
+				const { composer, shell } = this.ctx;
+				const takeFocus = this.#composerFocused() && !composer.text() && !composer.pendingImages.length;
+				const fieldPath = () => pathTo([composer.node], composer.field);
+				const contextFor = (path: UiNode[]) => widgetContext(path, {
+					focus: target => shell.focus(target), pageRows: shell.size().rows,
+				});
+				const slot = shell.dock.slot("approval");
+				let node: UiNode | undefined;
+				slot.set(() => (node = singleNode(ApprovalDialog({
+					prompt: message,
+					options: {
+						actionLabel: action, fullPrompt: message, onDismiss: () => settle(undefined),
+						reviewInput: {
+							key: key => {
+								this.#focusComposer();
+								if (key.id === "tab") return true;
+								const path = fieldPath();
+								if (!bubbleKey(path, key)) widgetFor(composer.field)?.key?.(composer.field, key, contextFor(path));
+								return true;
+							},
+							paste: paste => {
+								this.#focusComposer();
+								const path = fieldPath();
+								if (!bubblePaste(path, paste)) widgetFor(composer.field)?.paste?.(composer.field, paste, contextFor(path));
+								return true;
+							},
+						},
+					},
+					onApprove: () => settle("action"),
+					onDeny: () => settle("deny"),
+				}))));
+				this.#reviewNode = node;
+				if (takeFocus && node) shell.focus(node);
+				this.#pauseReview = () => settle("resume");
+				return () => {
+					const heldKeys = node !== undefined && shell.focused() === node;
+					this.#pauseReview = undefined;
+					this.#reviewNode = undefined;
+					slot.clear();
+					if (heldKeys) this.#focusComposer();
+				};
+			}, true);
+			if (answer !== "resume") return answer;
+		}
+	}
+
 	/**
 	 * The tool-approval prompt in the composer's place (compact, the expand key shows the full one);
 	 * a collab guest answers it as a select with the same choices ({@link approvalChoiceLabels}). The
@@ -838,7 +892,11 @@ export class ExtensionUiController {
 	/** Gives the keys to the ask waiting above the composer; false when none waits. */
 	focusAsk(): boolean {
 		const ask = this.#ask.peek();
-		if (!ask) return false;
+		if (!ask) {
+			if (!this.#reviewNode) return false;
+			this.ctx.shell.focus(this.#reviewNode);
+			return true;
+		}
 		this.ctx.shell.focus(ask.node);
 		ask.setFocused?.(true);
 		return true;
@@ -1904,6 +1962,7 @@ export class ExtensionUiController {
 		prompt: { readonly kind: DialogKind; readonly msg?: string },
 		signal: AbortSignal | undefined,
 		present: (settle: (value: T | undefined) => void) => () => void,
+		background = false,
 	): Promise<T | undefined> {
 		const { promise, resolve, reject } = Promise.withResolvers<T | undefined>();
 		let settled = false;
@@ -1952,12 +2011,14 @@ export class ExtensionUiController {
 			return promise;
 		}
 		signal?.addEventListener("abort", onAbort, { once: true });
-		if (this.#dialogActive) this.#dialogQueue.push(startPresentation);
-		else startPresentation();
+		if (this.#dialogActive) {
+			(background ? this.#reviewQueue : this.#dialogQueue).push(startPresentation);
+			if (!background) this.#pauseReview?.();
+		} else startPresentation();
 		return promise;
 	}
 
 	#advanceDialogQueue(): void {
-		this.#dialogQueue.shift()?.();
+		(this.#dialogQueue.shift() ?? this.#reviewQueue.shift())?.();
 	}
 }

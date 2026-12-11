@@ -1,169 +1,303 @@
+import { request as httpsRequest } from "node:https";
+import type { IncomingMessage } from "node:http";
 import type { ExtensionUIContext } from "@oh-my-pi/pi-coding-agent";
 
-// approve_touch.compose publishes the oldest request (or a folded window) and a heartbeat.
-interface Reading {
-	status: string;
-	question?: { key: string; title: string; page: string };
-	/** Fresh readings only: what /approvals lists. */
-	queue?: Queue;
+interface Review {
+  id: string;
+  who: string;
+  operation: string;
+  tier: "window" | "touch";
 }
-
 export interface Queue {
-	/** Requests waiting on the operator (the oldest plus `more`); 0 when green. */
-	count: number;
-	/** Text of the oldest request, or the window state when nothing waits. */
-	text: string;
-	/** Approval page for the oldest request (the home page for a folded window). */
-	page?: string;
-	/** Request ids the touch service lists, each with its own page. */
-	waiting: { id: string; page: string }[];
-	/** Epoch seconds the window closes, when it is open. */
-	windowUntil?: number;
-	/** The oldest request's id (absent for a folded window or when nothing waits). */
-	request?: string;
-	/** How the oldest request is approved. */
-	touch?: "desk" | "page";
-	/** Heartbeat of the reading; /approvals refuses a reading older than the freshness limit. */
-	at: number;
-	/** Waiting ids the touch service listed beyond the ones shown. */
-	omitted: number;
+  at: number;
+  window_until: number | null;
+  reviews: Review[];
+}
+const idPattern = /^q[0-9]{14}-[0-9a-f]{8}$/;
+const now = () => Math.floor(Date.now() / 1000);
+const unavailable = "Item 17: approval state unavailable";
+const text = (v: unknown, max: number): v is string =>
+  typeof v === "string" &&
+  v.length > 0 &&
+  v.length <= max &&
+  !/[\p{C}\p{Zl}\p{Zp}]/u.test(v);
+const record = (v: unknown): v is Record<string, unknown> =>
+  v !== null && typeof v === "object";
+
+/** Validate the whole snapshot before offering any actions; absence means resolved only on a complete reading. */
+export function reading(data: unknown, time = now()): Queue | undefined {
+  if (
+    !record(data) ||
+    data.v !== 1 ||
+    data.ok !== true ||
+    typeof data.at !== "number" ||
+    !Number.isSafeInteger(data.at) ||
+    data.at > time ||
+    time - data.at > 60 ||
+    !(data.window_until === null || Number.isSafeInteger(data.window_until)) ||
+    !Array.isArray(data.reviews) ||
+    data.reviews.length > 205
+  )
+    return;
+  const ids = new Set<string>();
+  for (const r of data.reviews) {
+    if (
+      !record(r) ||
+      typeof r.id !== "string" ||
+      !idPattern.test(r.id) ||
+      ids.has(r.id) ||
+      !text(r.who, 120) ||
+      !text(r.operation, 1240) ||
+      (r.tier !== "window" && r.tier !== "touch")
+    )
+      return;
+    ids.add(r.id);
+  }
+  return data as unknown as Queue;
 }
 
-/** A reading older than this is unknown, never current. */
-export const FRESH_S = 60;
-const SHOWN_MAX = 50;
-
-const quiet = { status: "Item 17: approval state unavailable" };
-const requestId = /^q\d{14}-[0-9a-f]{8}$/;
-
-export function reading(data: unknown, origin: string, now: number): Reading {
-	if (!data || typeof data !== "object") return quiet;
-	const d = data as Record<string, unknown>;
-	if (d.v !== 1 || typeof d.at !== "number" || !Number.isSafeInteger(d.at) || d.at > now || now - d.at > 60)
-		return quiet;
-	if (typeof d.text !== "string" || !d.text || d.text.length > 240 || /\p{C}|\p{Zl}|\p{Zp}/u.test(d.text))
-		return quiet;
-	// Malformed parts make the whole reading unknown: never a confident queue, window or action.
-	if (d.window_until !== null && d.window_until !== undefined && !(typeof d.window_until === "number" && Number.isSafeInteger(d.window_until)))
-		return quiet;
-	const windowUntil = typeof d.window_until === "number" && d.window_until > now ? d.window_until : undefined;
-	if (d.waiting !== undefined && !Array.isArray(d.waiting)) return quiet;
-	const ids = (d.waiting ?? []) as unknown[];
-	if (!ids.every(id => typeof id === "string" && requestId.test(id))) return quiet;
-	if (d.request !== null && d.request !== undefined && (typeof d.request !== "string" || !requestId.test(d.request))) return quiet;
-	const waiting = (ids as string[]).slice(0, SHOWN_MAX).map(id => ({ id, page: `${origin}/r/${id}` }));
-	const omitted = Math.max(0, ids.length - SHOWN_MAX);
-	if (d.state === "green")
-		return { status: `Item 17: ${d.text}`, queue: { count: 0, text: d.text, waiting, windowUntil, at: d.at, omitted } };
-	if (d.state !== "red" || (d.touch !== "desk" && d.touch !== "page")) return quiet;
-	if (d.request === undefined) return quiet;
-	const more = typeof d.more === "number" && Number.isSafeInteger(d.more) && d.more > 0 ? Math.min(d.more, 999) : 0;
-	const count = 1 + more;
-	const page = d.request === null ? `${origin}/` : `${origin}/r/${d.request}`;
-	const title = `${d.text} — ${d.touch === "desk" ? "touch the desk key or review on the approval page" : "review on the approval page"}`;
-	const window = windowUntil ? `window open until ${clock(windowUntil)}` : "window closed";
-	return {
-		status: `Item 17: ⏳ ${count} approval${count === 1 ? "" : "s"} waiting · ${window} · ${d.text}`,
-		question: { key: JSON.stringify([d.request, d.since, d.text, d.touch, d.waiting]), title, page },
-		queue: {
-			count,
-			text: d.text,
-			page,
-			waiting,
-			windowUntil,
-			request: d.request ?? undefined,
-			touch: d.touch,
-			at: d.at,
-			omitted,
-		},
-	};
+function windowText(q: Queue) {
+  return q.window_until && q.window_until > now()
+    ? `Window open until ${new Date(q.window_until * 1000).toLocaleTimeString()}.`
+    : "Window closed.";
+}
+export function approvalsText(q: Queue | undefined, origin: string) {
+  if (!q || now() - q.at > 60) return unavailable;
+  return [
+    `Item 17: ${q.reviews.length ? `${q.reviews.length} waiting` : "nothing waits for approval"}. ${windowText(q)}`,
+    ...q.reviews.map(
+      (r) =>
+        `${r.who} · ${r.tier} · ${r.operation}\n${origin}/r/${r.id}${r.tier === "touch" ? "#touch" : ""}`,
+    ),
+  ].join("\n");
 }
 
-/** Local HH:MM, as the operator's own clock shows it. */
-export function clock(epochSeconds: number): string {
-	const t = new Date(epochSeconds * 1000);
-	return `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`;
+/** These are the only API calls the terminal can make: observe, or request (not grant) a window. */
+export async function operatorApi(
+  origin: string,
+  path: "reviews" | "window/begin",
+  signal: AbortSignal,
+  address?: string,
+): Promise<unknown> {
+  const url = new URL(origin);
+  const received = Promise.withResolvers<IncomingMessage>();
+  const req = httpsRequest(
+    url,
+    {
+      hostname: address ?? url.hostname,
+      servername: address ? url.hostname : undefined,
+      rejectUnauthorized: true,
+      path: `/api/${path}`,
+      method: "POST",
+      headers: {
+        Host: url.host,
+        Origin: origin,
+        "Content-Type": "application/json",
+        "Content-Length": 2,
+      },
+      signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+    },
+    received.resolve,
+  );
+  req.on("error", received.reject);
+  req.end("{}");
+  const res = await received.promise;
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let size = 0,
+    body = "";
+  try {
+    if (res.statusCode !== 200) throw new Error("Approval service unavailable");
+    for await (const value of res) {
+      size += value.byteLength;
+      if (size > 512 * 1024) throw new Error("Oversize approval response");
+      body += decoder.decode(value, { stream: true });
+    }
+    return JSON.parse(body + decoder.decode());
+  } finally {
+    res.destroy();
+  }
 }
 
-/** The /approvals text: every waiting request with its page, and the window state. */
-export function approvalsText(queue: Queue | undefined, now = Math.floor(Date.now() / 1000)): string {
-	if (!queue || now - queue.at > FRESH_S)
-		return "Item 17: approval state unavailable (no fresh reading from the touch service).";
-	const window = queue.windowUntil ? `Window open until ${clock(queue.windowUntil)}.` : "Window closed.";
-	if (queue.count === 0) return `Item 17: nothing waits for approval. ${window}`;
-	const lines = [`Item 17: ${queue.count} approval${queue.count === 1 ? "" : "s"} waiting. ${window}`];
-	lines.push(`Oldest: ${queue.text}${queue.page ? ` — ${queue.page}` : ""}`);
-	for (const w of queue.waiting) if (w.page !== queue.page) lines.push(`• ${w.id} — ${w.page}`);
-	if (queue.omitted > 0) lines.push(`…and ${queue.omitted} more not listed here; see the approval page.`);
-	lines.push(
-		queue.touch === "desk"
-			? "Approve on the approval page or with the desk key; Trailcam only shows requests."
-			: "Approve on the approval page; Trailcam only shows requests.",
-	);
-	return lines.join("\n");
+function sameReview(a: Review | undefined, b: Review) {
+  return (
+    a?.id === b.id &&
+    a.who === b.who &&
+    a.operation === b.operation &&
+    a.tier === b.tier
+  );
+}
+type UI = Pick<ExtensionUIContext, "reviewRequest" | "notify" | "setStatus">;
+export class OperatorQueue {
+  current?: Queue;
+  #dialog?: { review: Review; controller: AbortController };
+  #shown = new Map<string, Review>();
+  #priority?: string;
+  #status?: string;
+  constructor(
+    private origin: string,
+    private ui: UI,
+    private open: (url: string) => Promise<void>,
+  ) {}
+  prefer(id: string) {
+    this.#priority = id;
+    this.#shown.delete(id);
+    if (this.current) this.update(this.current);
+  }
+  #cancel() {
+    this.#dialog?.controller.abort();
+    this.#dialog = undefined;
+  }
+  update(q?: Queue) {
+    this.current = q;
+    const reviews = q?.reviews;
+    const nextStatus = q
+      ? `Item 17: ${q.reviews.length} waiting · ${windowText(q)}`
+      : unavailable;
+    if (nextStatus !== this.#status)
+      this.ui.setStatus("item17", (this.#status = nextStatus));
+    const active = this.#dialog?.review;
+    const priority =
+      this.#priority && reviews?.find((r) => r.id === this.#priority);
+    if (
+      active &&
+      (!reviews?.some((r) => sameReview(r, active)) ||
+        (priority && active.id !== priority.id))
+    )
+      this.#cancel();
+    if (!reviews) return;
+    for (const r of reviews)
+      if (!sameReview(this.#shown.get(r.id), r)) this.#shown.delete(r.id);
+    for (const id of this.#shown.keys())
+      if (!reviews.some((r) => r.id === id)) this.#shown.delete(id);
+    if (priority) this.#priority = undefined;
+    if (this.#dialog) return;
+    const r = priority || reviews.find((x) => !this.#shown.has(x.id));
+    if (!r || !this.ui.reviewRequest) return;
+    const controller = new AbortController();
+    this.#dialog = { review: r, controller };
+    const tier = r.tier === "window" ? "Window" : "Touch";
+    const how =
+      r.tier === "window"
+        ? "Approve this request on the operator page."
+        : "Touch your key / approve on your phone. Confirm with your phone fingerprint or the YubiKey attached to the approval host.";
+    const message = `Item 17 · ${tier} · Waiting\nRequested by: ${r.who}\nOperation: ${r.operation}\n${how}`;
+    void this.ui
+      .reviewRequest(
+        message,
+        r.tier === "window" ? "Approve" : "Open approval page",
+        controller.signal,
+      )
+      .then((answer) => {
+        if (
+          controller.signal.aborted ||
+          !this.current ||
+          now() - this.current.at > 60
+        )
+          return;
+        if (answer === "action" || answer === "deny") {
+          const url = `${this.origin}/r/${r.id}${answer === "deny" ? "#deny" : r.tier === "touch" ? "#touch" : ""}`;
+          this.ui.notify(`Confirm on your enrolled device: ${url}`, "info");
+          void this.open(url).catch(() =>
+            this.ui.notify(
+              `No browser opened. Open this exact link on your enrolled device: ${url}`,
+              "warning",
+            ),
+          );
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted)
+          this.ui.notify(
+            "Could not open the approval page. See /approvals.",
+            "warning",
+          );
+      })
+      .finally(() => {
+        if (controller.signal.aborted) return;
+        this.#shown.set(r.id, r);
+        this.#dialog = undefined;
+        this.update(this.current);
+      });
+  }
+  stop() {
+    this.#cancel();
+    this.current = undefined;
+    this.ui.setStatus("item17", undefined);
+  }
 }
 
-// Keep observing while the dialog is up. Never leave an actionable prompt for a request
-// the operator already handled elsewhere, or use a local answer as proof of a touch.
+export interface OperatorMonitor {
+  queue: OperatorQueue;
+  requestWindow(): Promise<void>;
+  stop(): void;
+}
+
 export function monitor(
-	indicator: string,
-	origin: string,
-	ui: ExtensionUIContext,
-	open: (url: string) => Promise<void>,
-	onQueue?: (queue: Queue | undefined) => void,
-): () => void {
-	let stopped = false;
-	let timer: NodeJS.Timeout | undefined;
-	let dialog: AbortController | undefined;
-	let previous: string | undefined;
-	let status: string | undefined;
-	let lastFresh = 0;
-	async function tick() {
-		let next: Reading = quiet;
-		try {
-			const bytes = await Bun.file(indicator).slice(0, 8193).arrayBuffer();
-			if (bytes.byteLength <= 8192)
-				next = reading(JSON.parse(new TextDecoder().decode(bytes)), origin, Math.floor(Date.now() / 1000));
-		} catch {
-			/* Missing, unreadable and malformed are unknown, never an open window. */
-		}
-		if (stopped) return;
-		if (next.queue) lastFresh = next.queue.at;
-		onQueue?.(next.queue);
-		if (next.status !== status) ui.setStatus("item17", (status = next.status));
-		const q = next.question;
-		if (q?.key !== previous) {
-			dialog?.abort();
-			previous = q?.key;
-			if (q) {
-				const controller = new AbortController();
-				dialog = controller;
-				const review = "Open approval page";
-				void ui
-					.select(`Item 17: ${q.title}`, ["Leave pending", review], { signal: controller.signal })
-					.then(async answer => {
-						if (controller.signal.aborted || answer !== review) return;
-						// The answer can come long after the reading: act only on a request still current and fresh.
-						if (previous !== q.key || Math.floor(Date.now() / 1000) - lastFresh > FRESH_S) {
-							ui.notify("Item 17: that request changed or the approval state went stale; check /approvals.", "warning");
-							return;
-						}
-						await open(q.page);
-					})
-					.catch(() => {
-						if (!controller.signal.aborted) ui.notify(`Review Item 17 at ${q.page}`, "warning");
-					});
-			}
-		}
-		timer = setTimeout(tick, 1000);
-		timer.unref();
-	}
-	void tick();
-	return () => {
-		stopped = true;
-		clearTimeout(timer);
-		dialog?.abort();
-		onQueue?.(undefined);
-		ui.setStatus("item17", undefined);
-	};
+  origin: string,
+  ui: UI,
+  open: (url: string) => Promise<void>,
+  api = operatorApi,
+): OperatorMonitor {
+  const queue = new OperatorQueue(origin, ui, open);
+  const life = new AbortController();
+  let timer: NodeJS.Timeout | undefined;
+  let starting = false;
+  async function tick() {
+    let q: Queue | undefined;
+    try {
+      q = reading(await api(origin, "reviews", life.signal));
+    } catch {
+      /* unavailable, never a decision */
+    }
+    if (life.signal.aborted) return;
+    queue.update(q);
+    timer = setTimeout(tick, 1000);
+    timer.unref();
+  }
+  void tick();
+  return {
+    queue,
+    async requestWindow() {
+      if (starting || life.signal.aborted) return;
+      if (
+        queue.current?.window_until &&
+        queue.current.window_until > now() &&
+        now() - queue.current.at <= 60
+      ) {
+        ui.notify(windowText(queue.current), "info");
+        return;
+      }
+      starting = true;
+      try {
+        const reply = await api(origin, "window/begin", life.signal);
+        if (life.signal.aborted) return;
+        if (
+          !record(reply) ||
+          reply.v !== 1 ||
+          reply.ok !== true ||
+          typeof reply.request !== "string" ||
+          !idPattern.test(reply.request)
+        )
+          throw new Error();
+        queue.prefer(reply.request);
+        ui.notify(
+          "Window requested. Confirm with your phone fingerprint or tap the desk YubiKey.",
+          "info",
+        );
+      } catch {
+        if (!life.signal.aborted)
+          ui.notify(
+            "Window request not confirmed. Check the approval page before trying again.",
+            "warning",
+          );
+      } finally {
+        starting = false;
+      }
+    },
+    stop() {
+      life.abort();
+      clearTimeout(timer);
+      queue.stop();
+    },
+  };
 }
