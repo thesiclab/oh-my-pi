@@ -280,7 +280,20 @@ export class LearningRuntime {
 				prompt: p.prompt,
 				signal: abort.signal,
 				expected: preview ? undefined : expected?.payload,
-				claim: preview ? undefined : () => !!(valid() && (attempt = q.attempt(w))),
+				claim: preview
+					? undefined
+					: send => {
+							const { promise, resolve, reject } = Promise.withResolvers<Response | false>();
+							void withFileLock(this.profile.file, async () => {
+								if (!valid() || !(attempt = q.attempt(w))) {
+									resolve(false);
+									return;
+								}
+								// Adopt the response promise, but leave the lock immediately after starting the request.
+								resolve(send());
+							}).catch(reject);
+							return promise;
+						},
 			});
 			if (result.kind === "preview") {
 				if (!valid()) return;
@@ -328,6 +341,7 @@ export class LearningRuntime {
 		}
 	}
 	async menu(ctx: ExtensionContext, saved: Consent, engine: Description): Promise<void> {
+		const epoch = this.#epoch;
 		if (saved.mode !== "fresh" || !available(engine)) {
 			ctx.ui.notify("Essence: writable native store and synthesis/proposal/history v1 required.", "warning");
 			return;
@@ -396,8 +410,9 @@ export class LearningRuntime {
 					owners,
 				},
 			};
+			if (epoch !== this.#epoch) return;
 			await this.profile.save(saved, next);
-			await this.start(ctx, next, engine);
+			if (epoch === this.#epoch) await this.start(ctx, next, engine);
 			return;
 		}
 		if (action === "Turn learning off") {
@@ -405,7 +420,7 @@ export class LearningRuntime {
 			this.stop();
 			return;
 		}
-		if (!current || !action || action === "Back") return;
+		if (!current || epoch !== this.#epoch || !action || action === "Back") return;
 		const { grant, queue } = current;
 		if (action === "Preview next range") {
 			const w = queue.next(grant.revision);

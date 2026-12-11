@@ -53,8 +53,8 @@ export interface LearningCall {
 	system: string;
 	prompt: string;
 	signal: AbortSignal;
-	/** No network without a synchronous winner at the last possible moment. */
-	claim?: () => boolean;
+	/** Start the one POST inside the same admission lock used by consent changes; do not hold it for the response. */
+	claim?: (send: () => Promise<Response>) => Promise<Response | false>;
 	expected?: LearningPayload;
 }
 
@@ -113,8 +113,12 @@ export async function runSynthesis(model: Model<Api>, apiKey: string, call: Lear
 		if (call.expected && (call.expected.endpoint !== payload.endpoint || call.expected.body !== body))
 			refuse("conflict");
 		signal.throwIfAborted();
-		if (!call.claim()) refuse("consent_changed");
-		return fetch(input, { ...init, redirect: "error" });
+		const response = await call.claim(() => {
+			signal.throwIfAborted();
+			return fetch(input, { ...init, redirect: "error" });
+		});
+		if (!response) refuse("consent_changed");
+		return response;
 	};
 	try {
 		const response = stream(

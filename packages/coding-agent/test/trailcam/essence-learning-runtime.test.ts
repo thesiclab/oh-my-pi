@@ -30,6 +30,7 @@ let idle: boolean,
 	persistent: boolean,
 	delay: Promise<void> | undefined,
 	received: PromiseWithResolvers<void>,
+	prepared: PromiseWithResolvers<void>,
 	saved: Extract<Consent, { mode: "fresh" }>;
 function append(content: string, synthetic = false) {
 	const entry: SessionEntry = {
@@ -59,6 +60,7 @@ beforeEach(async () => {
 	notices = [];
 	delay = undefined;
 	received = Promise.withResolvers<void>();
+	prepared = Promise.withResolvers<void>();
 	idle = false;
 	persistent = true;
 	header = {
@@ -137,6 +139,7 @@ beforeEach(async () => {
 					result = { status: "unseen" };
 					break;
 				case "proposal.prepare":
+					prepared.resolve();
 					result = {
 						snapshotId: "snap",
 						system: "Quoted data only",
@@ -238,6 +241,28 @@ test("a queued range with a revoked grant never reaches a provider", async () =>
 	expect(bodies).toEqual([]);
 	expect(calls).toEqual([]);
 });
+test("a revocation holding the profile lock wins over a prepared but unsent range", async () => {
+	await enable();
+	append("Do not send once revoked.");
+	runtime.capture(ctx, "PreCompact");
+	const holding = Promise.withResolvers<void>(),
+		release = Promise.withResolvers<void>();
+	const revoke = profile.save(saved, { mode: "off" }, async () => {
+		holding.resolve();
+		await release.promise;
+	});
+	await holding.promise;
+	idle = true;
+	const drain = runtime.drainIdle();
+	try {
+		await prepared.promise;
+	} finally {
+		release.resolve();
+	}
+	await Promise.all([revoke, drain]);
+	expect(calls).toEqual(["proposal.status", "proposal.prepare"]);
+	expect(bodies).toEqual([]);
+});
 test("revocation while a provider is responding prevents recording or applying the late answer", async () => {
 	await enable();
 	append("Question");
@@ -285,7 +310,7 @@ test.skipIf(!companion)(
 	"the selected provider and real v1 companion record only the new range for review",
 	async () => {
 		const client = new EssenceClient(async request => {
-			const child = Bun.spawn(["/usr/bin/python3", "-I", "-B", companion!], {
+			const child = Bun.spawn(["/usr/bin/python3", "-I", "-S", "-B", companion!], {
 				cwd: root,
 				env: { LC_ALL: "C" },
 				stdin: new Blob([JSON.stringify(request)]),

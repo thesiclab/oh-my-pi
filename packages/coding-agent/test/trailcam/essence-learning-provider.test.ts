@@ -58,13 +58,15 @@ test("preview is offline and byte-identical to the one authorized, tool-free POS
 	const preview = await runSynthesis(model, "fixture", call);
 	if (preview.kind !== "preview") throw new Error("expected preview");
 	expect(bodies).toEqual([]);
-	await expect(runSynthesis(model, "fixture", { ...call, claim: () => false })).rejects.toThrow("consent_changed");
+	await expect(runSynthesis(model, "fixture", { ...call, claim: async () => false })).rejects.toThrow(
+		"consent_changed",
+	);
 	expect(bodies).toEqual([]);
 	await expect(
 		runSynthesis(model, "fixture", {
 			...call,
 			expected: preview.payload,
-			claim: () => true,
+			claim: send => send(),
 		}),
 	).resolves.toEqual({ kind: "output", output: proposal });
 	expect(bodies).toEqual([preview.payload.body]);
@@ -99,6 +101,6 @@ test.each(["tool", "invalid", "oversize"])("terminates %s response without inter
 						finish_reason: "stop",
 					},
 				];
-	await expect(runSynthesis(model, "fixture", { ...call, claim: () => true })).rejects.toThrow("invalid_output");
+	await expect(runSynthesis(model, "fixture", { ...call, claim: send => send() })).rejects.toThrow("invalid_output");
 	expect(bodies.length).toBe(1);
 });
