@@ -2,7 +2,7 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { TRAILCAM_HOME } from "./environment";
-import { isSemver, TRAILCAM_VERSION } from "./version";
+import { isSemver, TRAILCAM_PACKAGE, TRAILCAM_VERSION } from "./version";
 
 export const TRAILCAM_REGISTRY = "https://registry.npmjs.org";
 const CHECK_INTERVAL_MS = 86_400_000;
@@ -11,7 +11,7 @@ const REQUEST_TIMEOUT_MS = 1_500;
 type RegistryRequest = (url: string, init: RequestInit) => Promise<Response>;
 
 export async function fetchTrailcamVersion(request: RegistryRequest = fetch): Promise<string> {
-	const response = await request(`${TRAILCAM_REGISTRY}/trailcam/latest`, {
+	const response = await request(`${TRAILCAM_REGISTRY}/${TRAILCAM_PACKAGE.replace("/", "%2F")}/latest`, {
 		credentials: "omit",
 		redirect: "error",
 		signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),

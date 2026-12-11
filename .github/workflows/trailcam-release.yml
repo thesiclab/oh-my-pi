@@ -87,7 +87,7 @@ jobs:
                       if not item.isreg() or item.size > 1024 * 1024:
                           sys.exit("Invalid package manifest")
                       manifest = json.load(archive.extractfile(item))
-                      if (manifest.get("name") != "trailcam" or manifest.get("version") != sys.argv[2]
+                      if (manifest.get("name") != "@thesiclab/trailcam" or manifest.get("version") != sys.argv[2]
                               or "publishConfig" in manifest):
                           sys.exit("Package identity or publish configuration mismatch")
           if "package/package.json" not in seen:

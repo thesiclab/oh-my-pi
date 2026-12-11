@@ -5,7 +5,7 @@ Trailcam does not check for OMP releases, upload Auto QA reports, or query the S
 | Upstream service or feature | Trailcam default |
 | --- | --- |
 | OMP updates: npm metadata for `@oh-my-pi/pi-coding-agent` and its successors, `build.stencil.so`, and the `omp.sh` installer | Trailcam does not use these for app updates, even if imported config enables `update.auto` or sets `update.channel`. |
-| Trailcam updates: `registry.npmjs.org` | The interactive notice and explicit `trailcam update --check` query `/trailcam/latest`. `trailcam update` explicitly installs `trailcam@latest` from the public npm registry. `update --plugins` still explicitly updates configured plugins. |
+| Trailcam updates: `registry.npmjs.org` | The interactive notice and explicit `trailcam update --check` query `/@thesiclab%2Ftrailcam/latest`. `trailcam update` explicitly installs `@thesiclab/trailcam@latest` from the public npm registry. `update --plugins` still explicitly updates configured plugins. |
 | Auto QA: `https://qa.omp.sh/v1/grievances` | Off; there is no default endpoint. Enable `dev.autoqa` (or `PI_AUTO_QA=1`), configure `dev.autoqaPush.endpoint` (or `PI_AUTO_QA_PUSH_URL`), and grant consent. `PI_AUTO_QA_PUSH=1` remains the headless consent override; it doesn't supply an endpoint. |
 | Remote model catalog: `https://catalog.stencil.so/models.json.zstd` | Off in the CLI. To use a remote catalog, explicitly set `PI_MODELS_CATALOG_URL` to a compatible JSON or zstd URL before launch. A blank value disables it. |
 | OpenTelemetry OTLP | Off, no collector configured by Trailcam. Enable `telemetry.otlpExportEnabled` and supply your own `OTEL_*` endpoints to export. |
@@ -21,6 +21,6 @@ The `omp.sh` documentation, schema IDs, and provider attribution headers are not
 
 ## Daily CLI update notice
 
-Interactive terminal startup may send an unauthenticated `GET https://registry.npmjs.org/trailcam/latest` once per 24 hours. It sends no installed version or account information, rejects redirects, and times out after 1.5 seconds. The startup check never installs anything, and network failures are silent. A newer version received after startup can be shown at the next interactive launch without another request.
+Interactive terminal startup may send an unauthenticated `GET https://registry.npmjs.org/@thesiclab%2Ftrailcam/latest` once per 24 hours. It sends no installed version or account information, rejects redirects, and times out after 1.5 seconds. The startup check never installs anything, and network failures are silent. A newer version received after startup can be shown at the next interactive launch without another request.
 
 The check records attempts and any pending notice in `~/.trailcam/update-check.json`, shared across profiles. Turn off **Settings → Interaction → Startup & Updates → Check for Updates**, set `startup.checkUpdate: false` in `config.yml`, or set `TRAILCAM_NO_UPDATE_CHECK=1`. The check also skips non-terminal, print and protocol runs, and runs with `CI` set. This setting does not disable explicit commands or other network features.

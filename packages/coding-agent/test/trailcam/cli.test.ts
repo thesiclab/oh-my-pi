@@ -64,7 +64,7 @@ test.skipIf(process.platform === "win32")("self-update installs only Trailcam an
 	const result = await run(["update", "--force"], { PATH: home, npm_config_registry: "https://wrong.example" });
 	expect(result).toEqual({
 		status: 42,
-		stdout: "install\n--global\ntrailcam@latest\n--registry\nhttps://registry.npmjs.org\n--force\n",
+		stdout: "install\n--global\n@thesiclab/trailcam@latest\n--registry\nhttps://registry.npmjs.org\n--force\n",
 		stderr: "",
 	});
 });
@@ -74,7 +74,7 @@ async function registryPreload(version?: string): Promise<string> {
 	await Bun.write(preload, `
 globalThis.fetch = async url => {
 	const version = ${JSON.stringify(version)};
-	if (!version || url !== "https://registry.npmjs.org/trailcam/latest") {
+	if (!version || url !== "https://registry.npmjs.org/@thesiclab%2Ftrailcam/latest") {
 		console.error("Unexpected registry request");
 		throw new Error("Unexpected registry request");
 	}

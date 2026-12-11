@@ -4,6 +4,7 @@ import { $which } from "@oh-my-pi/pi-utils/which";
 import { updateHelp as commandHelp } from "../cli/command-help";
 import type * as PluginCli from "../cli/plugin-cli";
 import { fetchTrailcamVersion, TRAILCAM_REGISTRY, trailcamUpdateMessage } from "../trailcam/update-notice";
+import { TRAILCAM_PACKAGE } from "../trailcam/version";
 import type * as ThemeService from "../ui/theme/service";
 
 export default class Update extends Command {
@@ -40,7 +41,7 @@ export default class Update extends Command {
 
 			const npm = $which("npm");
 			if (!npm) throw new Error("npm not found in PATH; install npm to update Trailcam.");
-			const args = [npm, "install", "--global", "trailcam@latest", "--registry", TRAILCAM_REGISTRY];
+			const args = [npm, "install", "--global", `${TRAILCAM_PACKAGE}@latest`, "--registry", TRAILCAM_REGISTRY];
 			if (flags.force) args.push("--force");
 			const child = Bun.spawn(args, { stdin: "inherit", stdout: "inherit", stderr: "inherit" });
 			process.exitCode = await child.exited;
