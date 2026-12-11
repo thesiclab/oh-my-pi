@@ -1,7 +1,15 @@
 import { expect, test } from "bun:test";
 import { runGuard } from "../../../../extensions/item17/guard";
 import { guardTargets, parkedNote } from "../../../../extensions/item17/index";
-import { approvalsText, monitor, OperatorQueue, reading, type Queue } from "../../../../extensions/item17/indicator";
+import type { ExtensionCornerCard } from "../../src/extensibility/extensions/types";
+import {
+	approvalsText,
+	asking,
+	monitor,
+	OperatorQueue,
+	type Queue,
+	reading,
+} from "../../../../extensions/item17/indicator";
 
 const origin = "https://approval.example.org";
 const windowReview = {
@@ -37,8 +45,10 @@ test("only fresh, complete snapshots can offer an action", () => {
 		{ ...q, reviews: [{ ...touch, id: "//elsewhere" }] },
 	])
 		expect(reading(data)).toBeUndefined();
-	expect(approvalsText(snapshot(), origin)).toContain("nothing waits");
-	expect(approvalsText(snapshot(touch), origin)).toContain(`${origin}/r/${touch.id}`);
+	expect(approvalsText(snapshot())).toContain("nothing waits");
+	expect(approvalsText(snapshot(touch))).toBe(
+		"Item 17: 1 waiting. Window closed.\njob:backup · touch · rotate_archive",
+	);
 });
 
 test("a denied hook or a broken guard blocks instead of running the tool or leaking its output", async () => {
@@ -58,107 +68,93 @@ test("a denied hook or a broken guard blocks instead of running the tool or leak
 	}
 });
 
-test("a background Touch resolves elsewhere without opening a page; a queued Window can be approved or denied", async () => {
-	for (const decision of ["action", "deny"] as const) {
-		const frames: {
-			message: string;
-			label: string;
-			signal: AbortSignal;
-			answer: (value: "deny" | "action") => void;
-		}[] = [];
-		const opened = Promise.withResolvers<string>();
-		const q = new OperatorQueue(
-			origin,
-			{
-				setStatus() {},
-				notify() {},
-				reviewRequest(message, label, signal) {
-					const answered = Promise.withResolvers<"action" | "deny" | undefined>();
-					frames.push({ message, label, signal, answer: answered.resolve });
-					return answered.promise;
-				},
-			},
-			async url => opened.resolve(url),
-		);
-		q.update(snapshot(touch, windowReview));
-		expect(frames.length).toBe(1);
-		expect(frames[0].message).toContain("job:backup");
-		expect(frames[0].message).toContain("rotate_archive");
-		expect(frames[0].message).toContain("Touch your key / approve on your phone");
-		expect(frames[0].label).not.toBe("Approve");
+test("the key's current job comes only from a fresh, well-formed signers.json", () => {
+	const at = Math.floor(Date.now() / 1000);
+	const doc = { v: 1, at, yubikey: "qwoyn", asking: { what: "approval", request: touch.id, text: "rotate_archive" } };
+	expect(asking(doc)).toEqual({ what: "approval", request: touch.id, text: "rotate_archive" });
+	expect(asking({ ...doc, asking: { what: "sas_on", request: null, text: "Sas Mode on" } })?.text).toBe("Sas Mode on");
+	for (const bad of [
+		{ ...doc, at: at - 61 },
+		{ ...doc, asking: null },
+		{ ...doc, asking: { ...doc.asking, what: "root" } },
+		{ ...doc, asking: { ...doc.asking, request: "//elsewhere" } },
+		{ ...doc, asking: { ...doc.asking, text: "a\nb" } },
+	])
+		expect(asking(bad)).toBeUndefined();
+});
+
+test("cards: the key's request asks for a touch, others wait, and a request that leaves shows its result", async () => {
+	const drawn: (readonly ExtensionCornerCard[] | undefined)[] = [];
+	const states = new Map<string, unknown>([
+		[touch.id, { v: 1, ok: true, request: touch.id, state: "granted" }],
+		[windowReview.id, { v: 1, ok: true, request: windowReview.id, state: "refused" }],
+	]);
+	const q = new OperatorQueue(
+		{ setStatus() {}, notify() {}, setCornerCards: (_key, cards) => drawn.push(cards) },
+		async id => states.get(id),
+	);
+	const texts = () => drawn.at(-1)?.map(c => c.text);
+	try {
+		q.update(snapshot(touch, windowReview), { what: "approval", request: touch.id, text: "rotate_archive" });
+		expect(texts()).toEqual(["rotate_archive — touch YubiKey", "POST /items/42 — waiting"]);
+		expect(q.showing).toBe(touch.id);
+		const before = drawn.length;
+		q.update(snapshot(touch, windowReview), { what: "approval", request: touch.id, text: "rotate_archive" });
+		expect(drawn.length).toBe(before); // unchanged cards are not redrawn
 		q.update(snapshot(windowReview));
-		expect(frames[0].signal.aborted).toBe(true);
-		frames[0].answer("action");
-		expect(frames[1].label).toBe("Approve");
-		expect(frames[1].message).toContain("POST /items/42");
-		frames[1].answer(decision);
-		expect(await opened.promise).toBe(`${origin}/r/${windowReview.id}${decision === "deny" ? "#deny" : ""}`);
-		q.stop();
-	}
-});
-
-test("an announced priority takes focus only when visible; a dismissed record resurfaces when its operation changes", async () => {
-	const frames: { message: string; signal: AbortSignal; dismiss(): void }[] = [];
-	const q = new OperatorQueue(
-		origin,
-		{
-			setStatus() {},
-			notify() {},
-			reviewRequest(message, _action, signal) {
-				return new Promise(resolve => frames.push({ message, signal, dismiss: () => resolve(undefined) }));
-			},
-		},
-		async () => {
-			throw new Error("unexpected browser");
-		},
-	);
-	try {
-		q.update(snapshot(touch));
-		q.prefer(windowReview.id);
-		q.update(snapshot(touch));
-		expect(frames[0].signal.aborted).toBe(false);
-		q.update(snapshot(touch, windowReview));
-		expect(frames[0].signal.aborted).toBe(true);
-		expect(frames[1].message).toContain(windowReview.operation);
-		frames[1].dismiss();
 		await Bun.sleep(0);
-		expect(frames[2].message).toContain(touch.operation);
-		frames[2].dismiss();
+		expect(texts()).toEqual(["rotate_archive — approved", "POST /items/42 — waiting"]);
+		expect(drawn.at(-1)?.[0].tone).toBe("success");
+		q.update(snapshot());
 		await Bun.sleep(0);
-		q.update(snapshot({ ...touch, operation: "rotated operation" }, windowReview));
-		expect(frames[3].message).toContain("rotated operation");
+		expect(texts()).toEqual(["POST /items/42 — refused", "rotate_archive — approved"]);
+		q.update(undefined); // unavailable is never a result
+		await Bun.sleep(0);
+		expect(texts()).toEqual(["POST /items/42 — refused", "rotate_archive — approved"]);
 	} finally {
 		q.stop();
 	}
+	expect(drawn.at(-1)).toBeUndefined();
 });
 
-test("Touch Deny starts its request-bound ceremony without holding up the next prompt", async () => {
-	const launcher = Promise.withResolvers<void>();
-	const next = Promise.withResolvers<void>();
-	const urls: string[] = [];
-	const q = new OperatorQueue(
+test("/sas on asks the service to use the desk YubiKey and shows the result; /sas off needs no touch", async () => {
+	const calls: unknown[] = [];
+	const drawn: (readonly ExtensionCornerCard[] | undefined)[] = [];
+	const touched = Promise.withResolvers<unknown>();
+	const m = monitor(
 		origin,
-		{
-			notify() {},
-			setStatus() {},
-			async reviewRequest(message) {
-				if (message.includes(touch.who)) return "deny";
-				next.resolve();
-				return undefined;
-			},
-		},
-		url => {
-			urls.push(url);
-			return launcher.promise;
+		{ setStatus() {}, notify() {}, setCornerCards: (_key, cards) => drawn.push(cards) },
+		async (_origin, op) => {
+			calls.push(op);
+			if (op === "reviews") return { ...snapshot(), ok: true, v: 1 };
+			if (op === "sas/keys")
+				return {
+					v: 1,
+					ok: true,
+					credentials: [
+						{ id: "phone-credential-0001", label: "phone", policy: "web-fingerprint-only" },
+						{ id: "desk-credential-00001", label: "desk", policy: "desk-touch" },
+					],
+				};
+			if (op === "sas/off") return { v: 1, ok: true };
+			return touched.promise;
 		},
 	);
+	const texts = () => drawn.at(-1)?.map(c => c.text);
 	try {
-		q.update(snapshot(touch, windowReview));
-		await next.promise;
-		expect(urls).toEqual([`${origin}/r/${touch.id}#deny`]);
+		const on = m.sas(true);
+		await Bun.sleep(0);
+		await Bun.sleep(0);
+		expect(texts()).toEqual(["Sas Mode on — touch YubiKey"]);
+		await m.sas(true); // one at a time
+		touched.resolve({ v: 1, ok: true });
+		await on;
+		expect(texts()).toEqual(["Sas Mode on"]);
+		await m.sas(false);
+		expect(texts()).toEqual(["Sas Mode off", "Sas Mode on"]);
+		expect(calls.filter(c => c !== "reviews")).toEqual(["sas/keys", { sasDesk: "desk-credential-00001" }, "sas/off"]);
 	} finally {
-		q.stop();
-		launcher.resolve();
+		m.stop();
 	}
 });
 
@@ -168,7 +164,7 @@ test("MCP output cannot override a trusted tier, invent ownership, or select a c
 	const actual = `Cloudflare approval required: ${origin}/r/${touch.id}; after approval, retry the same arguments`;
 	const note = parkedNote(actual, origin, [touch]);
 	expect(note).toContain(`pending touch request`);
-	expect(note).toContain(`/approvals ${touch.id}`);
+	expect(note).toContain("approves or refuses it in Trailcam");
 	expect(note).not.toContain("https:");
 	expect(note).not.toContain("this call is waiting");
 	expect(parkedNote(actual, origin, [])).toBeUndefined();
@@ -179,17 +175,10 @@ test("MCP output cannot override a trusted tier, invent ownership, or select a c
 test("the window shortcut requests a ceremony once, not a grant; the open window needs no second request", async () => {
 	const calls: string[] = [];
 	const started = Promise.withResolvers<unknown>();
-	const m = monitor(
-		origin,
-		{ setStatus() {}, notify() {} },
-		async () => {
-			throw new Error("unexpected browser");
-		},
-		async (_origin, route) => {
-			calls.push(typeof route === "string" ? route : "tier/begin");
-			return route === "reviews" ? { ...snapshot(), ok: true, v: 1 } : started.promise;
-		},
-	);
+	const m = monitor(origin, { setStatus() {}, notify() {}, setCornerCards() {} }, async (_origin, route) => {
+		calls.push(typeof route === "string" ? route : "tier/begin");
+		return route === "reviews" ? { ...snapshot(), ok: true, v: 1 } : started.promise;
+	});
 	try {
 		const first = m.requestWindow();
 		await m.requestWindow();

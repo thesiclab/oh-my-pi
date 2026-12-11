@@ -4,6 +4,7 @@ import {
 	createRoot,
 	effect,
 	type JSXNode,
+	jsx,
 	onCleanup,
 	type Signal,
 	signal,
@@ -28,6 +29,7 @@ import type {
 	ExtensionCommandContextActions,
 	ExtensionComposerVimState,
 	ExtensionContextActions,
+	ExtensionCornerCard,
 	ExtensionCustomFactory,
 	ExtensionCustomOptions,
 	ExtensionError,
@@ -209,6 +211,9 @@ export class ExtensionUiController {
 	#reviewQueue: Array<() => void> = [];
 	#pauseReview?: () => void;
 	#reviewNode?: UiNode;
+	/** Corner cards by extension key (insertion order: the newest key last) and their one overlay. */
+	readonly #cornerCards = new Map<string, readonly ExtensionCornerCard[]>();
+	#cornerOverlay?: OverlayHandle;
 	readonly #ask = signal<MountedAsk | undefined>(undefined);
 	/**
 	 * The steering messages that last denied an approval. Steering waits for the tool batch to
@@ -277,6 +282,7 @@ export class ExtensionUiController {
 			declinableFormDialog: (html, dialogOptions) => this.showDeclinableFormDialog(html, dialogOptions),
 			approve: (prompt, dialogOptions) => this.showCollabAwareApproval(prompt, dialogOptions),
 			reviewRequest: (message, action, signal) => this.#reviewRequest(message, action, signal),
+			setCornerCards: (key, cards) => this.#setCornerCards(key, cards),
 			notify: (message, type) => this.showHookNotify(message, type),
 			onTerminalInput: handler => this.addExtensionTerminalInputListener(handler),
 			rerenderMessage: timestamp => this.#rerenderAssistantMessage(timestamp),
@@ -519,6 +525,39 @@ export class ExtensionUiController {
 	/** The tool calls' `context.ui` (`undefined` before init); `/tree` `ask` re-answer (issue #5642) reuses it. */
 	getToolUIContext(): ExtensionUIContext | undefined {
 		return this.#toolUIContext;
+	}
+
+	/**
+	 * The top-right cards: one overlay that never takes focus, redrawn whole on each change (changes are rare),
+	 * the newest key's cards on top. The terminal pins it to the top-right corner; Tern draws it at the top.
+	 */
+	#setCornerCards(key: string, cards: readonly ExtensionCornerCard[] | undefined): void {
+		this.#cornerCards.delete(key);
+		if (cards?.length) this.#cornerCards.set(key, cards.slice(0, 8));
+		this.#cornerOverlay?.close();
+		this.#cornerOverlay = undefined;
+		const shown = [...this.#cornerCards.values()].reverse().flat();
+		if (!shown.length) return;
+		const width = Math.min(80, Math.max(24, ...shown.map(card => card.text.length + 10))); // the overlay frame and the card head
+		this.#cornerOverlay = this.ctx.shell.overlays.show(
+			() =>
+				jsx("overlay", {
+					role: "omp.overlay.corner",
+					anchor: "top",
+					size: "sm",
+					term: { anchor: "top-right", width },
+					children: jsx("col", {
+						gap: "none",
+						children: shown.map((card, index) =>
+							jsx("card", {
+								key: String(index),
+								head: [{ t: card.text, s: card.tone ?? "info" }],
+							}),
+						),
+					}),
+				}),
+			{ focus: false },
+		);
 	}
 
 	/**

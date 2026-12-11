@@ -13,6 +13,7 @@
 - Review and undo learned changes in `/essence`, and control which native checks may request a correction ([#99](https://github.com/thesiclab/trailcam/issues/99)).
 - Trailcam tarballs include a dependency license inventory with notices, and packing stops for unresolved licenses ([#9](https://github.com/thesiclab/trailcam/issues/9)).
 - Press F1, or `?` on an empty prompt, to show all keyboard shortcuts. Both keys belong to `app.hotkeys.show` and can be rebound; typing `?` on an empty prompt no longer starts the `? <question>` `/btw` shortcut ([#145](https://github.com/thesiclab/trailcam/issues/145)).
+- Item 17 requests show as one-line cards at the top right: `<request> — touch YubiKey`, then approved, refused or expired. `/sas on` turns Sas Mode on with one touch, `/sas off` turns it off, and `/window` requests the approval window. The review pop-up, approval links and the `openPage` setting are gone; add `signers` to `site.json`. `/hotkeys` lists extension shortcuts ([#155](https://github.com/thesiclab/trailcam/issues/155)).
 
 ### Changed
 

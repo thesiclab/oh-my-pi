@@ -1,5 +1,4 @@
 import { isIP } from "node:net";
-import * as os from "node:os";
 import * as path from "node:path";
 import type {
   ExtensionAPI,
@@ -18,7 +17,7 @@ interface Site {
   approvalAddress?: string;
   approvalOrigin: string;
   agentDoor?: string;
-  openPage: string[];
+  signers?: string;
   guard: string[];
 }
 
@@ -48,7 +47,8 @@ async function loadSite(): Promise<Site | undefined> {
         (typeof s.cancelShortcut !== "string" || !shortcutRe.test(s.cancelShortcut))) ||
       (s.agentDoor !== undefined &&
         (typeof s.agentDoor !== "string" || !path.isAbsolute(s.agentDoor) || s.agentDoor.includes("\0"))) ||
-      !argv(s.openPage) ||
+      (s.signers !== undefined &&
+        (typeof s.signers !== "string" || !path.isAbsolute(s.signers) || s.signers.includes("\0"))) ||
       !argv(s.guard)
     )
       return;
@@ -85,7 +85,7 @@ export function parkedNote(
   if (!m || m[2] !== origin) return;
   const review = waiting.find((r) => r.id === m[3]);
   if (!review || (m[1] && m[1] !== review.tier)) return;
-  return `Item 17 lists a pending ${review.tier} request. The operator can inspect it in Trailcam with /approvals ${review.id}. Do not retry this call by another route.`;
+  return `Item 17 lists a pending ${review.tier} request. The operator approves or refuses it in Trailcam. Do not retry this call by another route.`;
 }
 
 /**
@@ -193,18 +193,9 @@ export default async function item17(pi: ExtensionAPI) {
     operator = monitor(
       config.approvalOrigin,
       ctx.ui,
-      async (url) => {
-        const launcher = Bun.spawn([...config.openPage, url], {
-          cwd: os.homedir(),
-          stdin: "ignore",
-          stdout: "ignore",
-          stderr: "ignore",
-        });
-        if ((await launcher.exited) !== 0)
-          throw new Error("Approval page did not open");
-      },
-      (origin, route, signal) =>
-        operatorApi(origin, route, signal, config.approvalAddress),
+      (origin, operation, signal) =>
+        operatorApi(origin, operation, signal, config.approvalAddress),
+      config.signers,
     );
   }
   pi.registerShortcut(shortcut, {
@@ -220,9 +211,24 @@ export default async function item17(pi: ExtensionAPI) {
         void cancel(ctx, {});
       },
     });
+  pi.registerCommand("window", {
+    description: "Request an Item 17 approval window (same as /approvals window)",
+    handler: async (_args, ctx) => {
+      if (isOperator(ctx)) return operator?.requestWindow();
+    },
+  });
+  pi.registerCommand("sas", {
+    description: "Sas Mode: /sas on (touch the YubiKey) or /sas off (no touch)",
+    handler: async (args, ctx) => {
+      if (!isOperator(ctx)) return;
+      const arg = args.trim();
+      if (arg !== "on" && arg !== "off") return ctx.ui.notify("Usage: /sas on | /sas off", "info");
+      return operator?.sas(arg === "on");
+    },
+  });
   pi.registerCommand("approvals", {
     description:
-      "List Item 17 requests, review or cancel an ID, request a window, or browse tiers",
+      "List Item 17 requests, cancel one, request a window, or browse tiers",
     handler: async (args, ctx) => {
       const q = operator?.queue.current;
       const id = args.trim();
@@ -257,12 +263,8 @@ export default async function item17(pi: ExtensionAPI) {
         void cancel(ctx, arg === "all" ? { all: true } : arg ? { id: arg, named: true } : {});
         return;
       }
-      if (id && q?.reviews.some((r) => r.id === id)) {
-        operator?.queue.prefer(id);
-        return;
-      }
       ctx.ui.notify(
-        config ? approvalsText(q, config.approvalOrigin) : badConfig,
+        config ? approvalsText(q) : badConfig,
         q?.reviews.length ? "warning" : "info",
       );
     },

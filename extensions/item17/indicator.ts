@@ -1,5 +1,5 @@
-import type { ExtensionUIContext } from "@oh-my-pi/pi-coding-agent";
-import { isRecord, operatorApi, requestIdPattern } from "./api";
+import type { ExtensionCornerCard, ExtensionUIContext } from "@oh-my-pi/pi-coding-agent";
+import { isRecord, type Operation, operatorApi, requestIdPattern } from "./api";
 
 interface Review {
   id: string;
@@ -12,15 +12,22 @@ export interface Queue {
   window_until: number | null;
   reviews: Review[];
 }
+/** What the approval service asks the desk YubiKey to sign right now (its signers.json). */
+export interface Asking {
+  what: "approval" | "sas_on";
+  request: string | null;
+  text: string;
+}
 const now = () => Math.floor(Date.now() / 1000);
 const unavailable = "Item 17: approval state unavailable";
+const RESULT_MS = 15000;
 const text = (v: unknown, max: number): v is string =>
   typeof v === "string" &&
   v.length > 0 &&
   v.length <= max &&
   !/[\p{C}\p{Zl}\p{Zp}]/u.test(v);
 
-/** Validate the whole snapshot before offering any actions; absence means resolved only on a complete reading. */
+/** Validate the whole snapshot before showing it; absence means resolved only on a complete reading. */
 export function reading(data: unknown, time = now()): Queue | undefined {
   if (
     !isRecord(data) ||
@@ -52,159 +59,167 @@ export function reading(data: unknown, time = now()): Queue | undefined {
   return data as unknown as Queue;
 }
 
+/** The key's current job from a fresh signers.json, else nothing (a stale or malformed file asks nothing). */
+export function asking(data: unknown, time = now()): Asking | undefined {
+  if (
+    !isRecord(data) ||
+    data.v !== 1 ||
+    !Number.isSafeInteger(data.at) ||
+    (data.at as number) > time + 5 ||
+    time - (data.at as number) > 60 ||
+    !isRecord(data.asking)
+  )
+    return;
+  const a = data.asking;
+  if (
+    (a.what !== "approval" && a.what !== "sas_on") ||
+    !(a.request === null || (typeof a.request === "string" && requestIdPattern.test(a.request))) ||
+    !text(a.text, 120)
+  )
+    return;
+  return { what: a.what, request: a.request, text: a.text };
+}
+
 function windowText(q: Queue) {
   return q.window_until && q.window_until > now()
     ? `Window open until ${new Date(q.window_until * 1000).toLocaleTimeString()}.`
     : "Window closed.";
 }
-export function approvalsText(q: Queue | undefined, origin: string) {
+export function approvalsText(q: Queue | undefined) {
   if (!q || now() - q.at > 60) return unavailable;
   return [
     `Item 17: ${q.reviews.length ? `${q.reviews.length} waiting` : "nothing waits for approval"}. ${windowText(q)}`,
-    ...q.reviews.map(
-      (r) =>
-        `${r.who} · ${r.tier} · ${r.operation}\n${origin}/r/${r.id}${r.tier === "touch" ? "#touch" : ""}`,
-    ),
+    ...q.reviews.map((r) => `${r.who} · ${r.tier} · ${r.operation}`),
   ].join("\n");
 }
 
-function sameReview(a: Review | undefined, b: Review) {
-  return (
-    a?.id === b.id &&
-    a.who === b.who &&
-    a.operation === b.operation &&
-    a.tier === b.tier
-  );
+type Tone = NonNullable<ExtensionCornerCard["tone"]>;
+export interface Outcome {
+  word: "approved" | "refused" | "expired";
+  tone: Tone;
 }
-type UI = Pick<ExtensionUIContext, "reviewRequest" | "notify" | "setStatus">;
+
+/** The approved / refused / expired word for a request's state from /api/status, else none (still waiting). */
+export function outcome(data: unknown, id: string): Outcome | undefined {
+  if (!isRecord(data) || data.ok !== true || data.request !== id) return;
+  if (data.state === "refused") return { word: "refused", tone: "error" };
+  if (data.state === "expired") return { word: "expired", tone: "warning" };
+  if (["ok", "granted", "window", "used"].includes(data.state as string)) return { word: "approved", tone: "success" };
+}
+
+type UI = Pick<ExtensionUIContext, "setCornerCards" | "notify" | "setStatus">;
+
+/**
+ * The one-line cards at the top right: what the YubiKey signs now, then results, then the other waiting requests.
+ * All card text comes from the approval service, never from the model.
+ */
 export class OperatorQueue {
   current?: Queue;
-  #dialog?: { review: Review; controller: AbortController };
-  #shown = new Map<string, Review>();
-  #priority?: string;
+  #asking?: Asking;
+  #sasPending = false;
+  #seen = new Map<string, Review>();
+  #results: { card: ExtensionCornerCard; until: number }[] = [];
   #status?: string;
+  #drawn = "";
+  #stopped = false;
   constructor(
-    private origin: string,
     private ui: UI,
-    private open: (url: string) => Promise<void>,
+    private status: (id: string) => Promise<unknown>,
   ) {}
-  prefer(id: string) {
-    this.#priority = id;
-    this.#shown.delete(id);
-    if (this.current) this.update(this.current);
-  }
-  /** The request the review pop-up shows now, if any. */
+  /** The request the YubiKey is asked to sign now, if any. */
   get showing(): string | undefined {
-    return this.#dialog?.review.id;
+    return this.#asking?.request ?? undefined;
   }
-  #cancel() {
-    this.#dialog?.controller.abort();
-    this.#dialog = undefined;
-  }
-  update(q?: Queue) {
+  update(q?: Queue, key?: Asking) {
     this.current = q;
-    const reviews = q?.reviews;
-    const nextStatus = q
-      ? `Item 17: ${q.reviews.length} waiting · ${windowText(q)}`
-      : unavailable;
-    if (nextStatus !== this.#status)
-      this.ui.setStatus("item17", (this.#status = nextStatus));
-    const active = this.#dialog?.review;
-    const priority =
-      this.#priority && reviews?.find((r) => r.id === this.#priority);
-    if (
-      active &&
-      (!reviews?.some((r) => sameReview(r, active)) ||
-        (priority && active.id !== priority.id))
-    )
-      this.#cancel();
-    if (!reviews) return;
-    for (const r of reviews)
-      if (!sameReview(this.#shown.get(r.id), r)) this.#shown.delete(r.id);
-    for (const id of this.#shown.keys())
-      if (!reviews.some((r) => r.id === id)) this.#shown.delete(id);
-    if (priority) this.#priority = undefined;
-    if (this.#dialog) return;
-    const r = priority || reviews.find((x) => !this.#shown.has(x.id));
-    if (!r || !this.ui.reviewRequest) return;
-    const controller = new AbortController();
-    this.#dialog = { review: r, controller };
-    const tier = r.tier === "window" ? "Window" : "Touch";
-    const how =
-      r.tier === "window"
-        ? "Approve this request on the operator page."
-        : "Touch your key / approve on your phone. Confirm with your phone fingerprint or the YubiKey attached to the approval host.";
-    const message = `Item 17 · ${tier} · Waiting\nRequested by: ${r.who}\nOperation: ${r.operation}\n${how}`;
-    void this.ui
-      .reviewRequest(
-        message,
-        r.tier === "window" ? "Approve" : "Open approval page",
-        controller.signal,
-      )
-      .then((answer) => {
-        if (
-          controller.signal.aborted ||
-          !this.current ||
-          now() - this.current.at > 60
-        )
-          return;
-        if (answer === "action" || answer === "deny") {
-          const url = `${this.origin}/r/${r.id}${answer === "deny" ? "#deny" : r.tier === "touch" ? "#touch" : ""}`;
-          this.ui.notify(`Confirm on your enrolled device: ${url}`, "info");
-          void this.open(url).catch(() =>
-            this.ui.notify(
-              `No browser opened. Open this exact link on your enrolled device: ${url}`,
-              "warning",
-            ),
-          );
+    this.#asking = key;
+    const nextStatus = q ? `Item 17: ${q.reviews.length} waiting · ${windowText(q)}` : unavailable;
+    if (nextStatus !== this.#status) this.ui.setStatus("item17", (this.#status = nextStatus));
+    if (q) {
+      for (const r of q.reviews) this.#seen.set(r.id, r);
+      for (const [id, r] of this.#seen)
+        if (!q.reviews.some((x) => x.id === id)) {
+          this.#seen.delete(id);
+          void this.#settle(r);
         }
-      })
-      .catch(() => {
-        if (!controller.signal.aborted)
-          this.ui.notify(
-            "Could not open the approval page. See /approvals.",
-            "warning",
-          );
-      })
-      .finally(() => {
-        if (controller.signal.aborted) return;
-        this.#shown.set(r.id, r);
-        this.#dialog = undefined;
-        this.update(this.current);
-      });
+    }
+    this.draw();
+  }
+  async #settle(r: Review) {
+    let result: Outcome | undefined;
+    try {
+      result = outcome(await this.status(r.id), r.id);
+    } catch {
+      /* unknown is not a result */
+    }
+    if (result && !this.#stopped) this.result(`${r.operation} — ${result.word}`, result.tone);
+  }
+  result(textLine: string, tone: Tone) {
+    this.#results.unshift({ card: { text: textLine, tone }, until: Date.now() + RESULT_MS });
+    this.draw();
+  }
+  set sasPending(on: boolean) {
+    this.#sasPending = on;
+    this.draw();
+  }
+  draw() {
+    if (this.#stopped) return;
+    const time = Date.now();
+    this.#results = this.#results.filter((r) => r.until > time);
+    const cards: ExtensionCornerCard[] = [];
+    const key = this.#asking;
+    if (key) cards.push({ text: `${key.text} — touch YubiKey`, tone: "warning" });
+    else if (this.#sasPending) cards.push({ text: "Sas Mode on — touch YubiKey", tone: "warning" });
+    cards.push(...this.#results.map((r) => r.card));
+    for (const r of this.current?.reviews ?? [])
+      if (r.id !== key?.request) cards.push({ text: `${r.operation} — waiting`, tone: "info" });
+    const drawn = cards.map((c) => `${c.tone}\0${c.text}`).join("\n");
+    if (drawn === this.#drawn) return;
+    this.#drawn = drawn;
+    this.ui.setCornerCards?.("item17", cards);
   }
   stop() {
-    this.#cancel();
     this.current = undefined;
+    this.ui.setCornerCards?.("item17", undefined);
     this.ui.setStatus("item17", undefined);
+    this.#stopped = true;
   }
 }
 
 export interface OperatorMonitor {
   queue: OperatorQueue;
   requestWindow(): Promise<void>;
+  sas(on: boolean): Promise<void>;
   stop(): void;
 }
 
 export function monitor(
   origin: string,
   ui: UI,
-  open: (url: string) => Promise<void>,
-  api = operatorApi,
+  api: (origin: string, operation: Operation, signal: AbortSignal) => Promise<unknown> = operatorApi,
+  signers?: string,
 ): OperatorMonitor {
-  const queue = new OperatorQueue(origin, ui, open);
   const life = new AbortController();
+  const queue = new OperatorQueue(ui, (id) => api(origin, { status: id }, life.signal));
   let timer: NodeJS.Timeout | undefined;
   let starting = false;
+  let sasBusy = false;
   async function tick() {
     let q: Queue | undefined;
+    let key: Asking | undefined;
     try {
       q = reading(await api(origin, "reviews", life.signal));
     } catch {
       /* unavailable, never a decision */
     }
+    if (signers)
+      try {
+        key = asking(await Bun.file(signers).json());
+      } catch {
+        /* no file: the key is asked nothing */
+      }
     if (life.signal.aborted) return;
-    queue.update(q);
+    queue.update(q, key);
     timer = setTimeout(tick, 1000);
     timer.unref();
   }
@@ -213,11 +228,7 @@ export function monitor(
     queue,
     async requestWindow() {
       if (starting || life.signal.aborted) return;
-      if (
-        queue.current?.window_until &&
-        queue.current.window_until > now() &&
-        now() - queue.current.at <= 60
-      ) {
+      if (queue.current?.window_until && queue.current.window_until > now() && now() - queue.current.at <= 60) {
         ui.notify(windowText(queue.current), "info");
         return;
       }
@@ -233,19 +244,41 @@ export function monitor(
           !requestIdPattern.test(reply.request)
         )
           throw new Error();
-        queue.prefer(reply.request);
-        ui.notify(
-          "Window requested. Confirm with your phone fingerprint or tap the desk YubiKey.",
-          "info",
-        );
       } catch {
-        if (!life.signal.aborted)
-          ui.notify(
-            "Window request not confirmed. Check the approval page before trying again.",
-            "warning",
-          );
+        if (!life.signal.aborted) ui.notify("Item 17: window request not confirmed.", "warning");
       } finally {
         starting = false;
+      }
+    },
+    async sas(on) {
+      if (sasBusy || life.signal.aborted) return;
+      sasBusy = true;
+      try {
+        if (!on) {
+          const reply = await api(origin, "sas/off", life.signal).catch(() => undefined);
+          if (life.signal.aborted) return;
+          if (isRecord(reply) && reply.ok === true) queue.result("Sas Mode off", "success");
+          else queue.result("Sas Mode off — failed", "error");
+          return;
+        }
+        const keys = await api(origin, "sas/keys", life.signal).catch(() => undefined);
+        const desk =
+          isRecord(keys) && keys.ok === true && Array.isArray(keys.credentials)
+            ? keys.credentials.find(
+                (c): c is { id: string } =>
+                  isRecord(c) && typeof c.id === "string" && (c.policy === "desk-touch" || c.policy === "desk-touch-uv"),
+              )
+            : undefined;
+        if (life.signal.aborted) return;
+        if (!desk) return queue.result("Sas Mode on — no YubiKey set up", "error");
+        queue.sasPending = true;
+        const reply = await api(origin, { sasDesk: desk.id }, life.signal).catch(() => undefined);
+        queue.sasPending = false;
+        if (life.signal.aborted) return;
+        if (isRecord(reply) && reply.ok === true) queue.result("Sas Mode on", "success");
+        else queue.result("Sas Mode on — refused", "error");
+      } finally {
+        sasBusy = false;
       }
     },
     stop() {
