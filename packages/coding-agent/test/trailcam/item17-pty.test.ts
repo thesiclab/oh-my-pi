@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { TempDir } from "@oh-my-pi/pi-utils";
+import type { Tier, TierChange } from "../../../../extensions/item17/api";
 import { KittyTerminal, loadModuleSync } from "kitty-vt-wasm";
 
 const root = path.resolve(import.meta.dir, "../../../..");
@@ -18,7 +19,9 @@ for await (const line of createInterface({input:process.stdin})) {
 
 for (const shortcut of ["ctrl+alt+w", "ctrl+o"] as const)
 	test.skipIf(process.platform !== "linux")(
-		`the active TUI hands off Touch and requests a window with ${shortcut} configured`,
+		shortcut === "ctrl+alt+w"
+			? "the trusted TUI hands off approval, requests a window, and browses and edits tiers"
+			: "the trusted TUI hands off approval and preserves a conflicting window shortcut",
 		async () => {
 			using temp = TempDir.createSync("item17-");
 			const home = temp.path();
@@ -41,6 +44,8 @@ for (const shortcut of ["ctrl+alt+w", "ctrl+o"] as const)
 			const made = Bun.spawnSync([
 				"openssl",
 				"req",
+				"-config",
+				"/dev/null",
 				"-x509",
 				"-newkey",
 				"ec",
@@ -61,11 +66,20 @@ for (const shortcut of ["ctrl+alt+w", "ctrl+o"] as const)
 			if (made.exitCode !== 0) throw new Error("Could not create offline fixture certificate");
 			let transportProbe = false;
 			const probePaths: string[] = [];
+			const tierPosts: TierChange[] = [];
+			const tierGets: number[] = [];
+			const mutable = { id: "publish", action: "Publish\u2028release", tier: "window" as Tier, fixed: false };
+			const fixed = { id: "secrets", action: "Read protected records", tier: "touch", fixed: true };
+			const policyId = "q20261210150200-01234569";
+			let editable = false;
+			let duplicate = false;
+			let failBegin = false;
+			let applyTightening = false;
 			using service = Bun.serve({
 				hostname: "127.0.0.1",
 				port: 0,
 				tls: { cert: Bun.file(cert), key: Bun.file(key) },
-				fetch(req): Response {
+				async fetch(req): Promise<Response> {
 					const route = new URL(req.url).pathname;
 					if (transportProbe) {
 						probePaths.push(route);
@@ -73,11 +87,36 @@ for (const shortcut of ["ctrl+alt+w", "ctrl+o"] as const)
 							? Response.redirect(`${origin}/redirected`, 307)
 							: Response.json({ ok: true });
 					}
+					if (req.headers.get("host") !== new URL(origin).host) return new Response(null, { status: 403 });
+					if (route === "/api/tiers" && req.method === "GET" && (await req.text()) === "") {
+						tierGets.push(tierPosts.length);
+						return Response.json({
+							v: 1,
+							rows: [fixed, mutable, ...(duplicate ? [mutable] : [])],
+							...(editable ? { tier_edit: 1 } : {}),
+						});
+					}
+					if (route === "/api/tier/begin" && req.method === "POST" && req.headers.get("origin") === origin) {
+						const change = (await req.json()) as TierChange;
+						tierPosts.push(change);
+						if (failBegin || !editable || change.row !== mutable.id || change.from !== mutable.tier) {
+							return new Response(null, { status: 409 });
+						}
+						if (change.to === "touch") {
+							if (applyTightening) mutable.tier = change.to;
+							return Response.json({ v: 1, ok: true, line: "fixture says tightened" });
+						}
+						return Response.json({
+							v: 1,
+							ok: true,
+							request: policyId,
+							link: "https://wrong.fixture.invalid/not-the-request",
+						});
+					}
 					if (
 						!["/api/reviews", "/api/window/begin"].includes(route) ||
 						req.method !== "POST" ||
-						req.headers.get("origin") !== origin ||
-						req.headers.get("host") !== new URL(origin).host
+						req.headers.get("origin") !== origin
 					)
 						return new Response(null, { status: 403 });
 					if (route === "/api/window/begin") {
@@ -138,7 +177,7 @@ for (const shortcut of ["ctrl+alt+w", "ctrl+o"] as const)
 			const listed = Promise.withResolvers<void>();
 			using _gate = Bun.serve({
 				unix: socket,
-				async fetch(req) {
+				async fetch(req): Promise<Response> {
 					const route = new URL(req.url).pathname;
 					if (route === "/test-opener") {
 						opened.resolve(await req.text());
@@ -198,7 +237,7 @@ for (const shortcut of ["ctrl+alt+w", "ctrl+o"] as const)
 						process.execPath,
 						"-e",
 						`
-        import { operatorApi } from ${JSON.stringify(path.join(root, "extensions/item17/indicator.ts"))};
+        import { operatorApi } from ${JSON.stringify(path.join(root, "extensions/item17/api.ts"))};
         for (const name of ["wrong.fixture.invalid", "approval.fixture.invalid"]) {
           try { await operatorApi("https://" + name + ":${service.port}", "reviews", new AbortController().signal, "127.0.0.1"); process.exit(1); }
           catch { /* both must fail closed */ }
@@ -234,7 +273,7 @@ for (const shortcut of ["ctrl+alt+w", "ctrl+o"] as const)
 				cwd: project,
 				env,
 				terminal: tty,
-				timeout: 20000,
+				timeout: 30000,
 			});
 			async function until(predicate: () => boolean) {
 				while (!predicate()) {
@@ -281,10 +320,114 @@ for (const shortcut of ["ctrl+alt+w", "ctrl+o"] as const)
 				expect(await Promise.race([opened.promise, proc.exited])).toBe(`${origin}/r/${rid}#touch`);
 				expect(pending).toBe(true);
 				pending = false;
+				if (shortcut === "ctrl+alt+w") {
+					const has = (text: string) => vt.text().includes(text);
+					const waitFor = (text: string) => until(() => has(text));
+					const next = "\x1b[B";
+					const enter = "\r";
+					const esc = "\x1b";
+					async function browse() {
+						tty.write("/approvals tiers");
+						tty.write(enter);
+						await waitFor("Approval tiers");
+					}
+					async function inspect() {
+						tty.write("publish");
+						await until(() => !has("Read protected records") && has("Publish release"));
+						tty.write(enter);
+						await waitFor("Current tier: window");
+					}
+					async function chooseTarget(loosen: boolean) {
+						await browse();
+						await inspect();
+						if (loosen) tty.write(next);
+						tty.write(enter);
+						await waitFor("choose a target");
+						tty.write(enter);
+						await waitFor(loosen ? "Submit loosening request" : "Submit tightening");
+					}
+
+					await waitFor("0 waiting");
+					await browse();
+					expect(vt.text()).toContain("Browse only");
+					expect(vt.text()).toContain("8h window");
+					expect(vt.text()).toContain("touch · fixed");
+					await inspect();
+					expect(has("Tighten immediately") || has("Request loosening")).toBe(false);
+					tty.write(esc);
+					await until(() => !has("Current tier: window"));
+					expect(tierPosts).toEqual([]);
+
+					editable = true;
+					await browse();
+					tty.write(enter); // the fixed row
+					await waitFor("Fixed: this row cannot be changed.");
+					expect(has("Tighten immediately") || has("Request loosening")).toBe(false);
+					tty.write(esc);
+					await until(() => !has("Fixed: this row cannot be changed."));
+
+					await chooseTarget(false);
+					tty.write(enter); // Cancel is the default, not Submit.
+					await until(() => !has("Submit tightening"));
+					expect(tierPosts).toEqual([]);
+
+					await chooseTarget(true);
+					duplicate = true;
+					tty.write(next);
+					tty.write(enter);
+					await waitFor("approval tiers unavailable. Nothing submitted.");
+					expect(tierPosts).toEqual([]);
+					duplicate = false;
+
+					await chooseTarget(false);
+					mutable.tier = "touch";
+					tty.write(next);
+					tty.write(enter);
+					await waitFor("the selected row or its restrictions changed");
+					expect(tierPosts).toEqual([]);
+					mutable.tier = "window";
+
+					await chooseTarget(true);
+					failBegin = true;
+					tty.write(next);
+					tty.write(enter);
+					await waitFor("tier submission not verified");
+					expect(tierPosts).toEqual([{ v: 2, row: "publish", from: "window", to: "free" }]);
+					failBegin = false;
+
+					await chooseTarget(true);
+					tty.write(next);
+					tty.write(enter);
+					await waitFor(`${origin}/r/${policyId}`);
+					expect(vt.text()).toContain("remains window pending approval");
+					expect(vt.text()).toContain("master recovery");
+					expect(vt.text()).not.toContain("wrong.fixture.invalid");
+					expect(tierPosts).toHaveLength(2);
+					tty.write(enter);
+					await until(() => !has("Loosening requested"));
+
+					await chooseTarget(false);
+					tty.write(next);
+					tty.write(enter);
+					await waitFor("the table did not confirm the requested tier");
+					expect(has("Verified current tier")).toBe(false);
+
+					await chooseTarget(false);
+					applyTightening = true;
+					tty.write(next);
+					tty.write(enter);
+					await waitFor("Verified current tier: publish — touch");
+					expect(tierGets.at(-1)).toBe(4);
+					expect(tierPosts.slice(1)).toEqual([
+						{ v: 2, row: "publish", from: "window", to: "free" },
+						{ v: 2, row: "publish", from: "window", to: "touch" },
+						{ v: 2, row: "publish", from: "window", to: "touch" },
+					]);
+				}
 			} finally {
 				proc.kill();
 				await proc.exited;
 			}
 		},
-		30000,
+		40000,
 	);

@@ -1,6 +1,5 @@
-import { request as httpsRequest } from "node:https";
-import type { IncomingMessage } from "node:http";
 import type { ExtensionUIContext } from "@oh-my-pi/pi-coding-agent";
+import { isRecord, operatorApi, requestIdPattern } from "./api";
 
 interface Review {
   id: string;
@@ -13,7 +12,6 @@ export interface Queue {
   window_until: number | null;
   reviews: Review[];
 }
-const idPattern = /^q[0-9]{14}-[0-9a-f]{8}$/;
 const now = () => Math.floor(Date.now() / 1000);
 const unavailable = "Item 17: approval state unavailable";
 const text = (v: unknown, max: number): v is string =>
@@ -21,13 +19,11 @@ const text = (v: unknown, max: number): v is string =>
   v.length > 0 &&
   v.length <= max &&
   !/[\p{C}\p{Zl}\p{Zp}]/u.test(v);
-const record = (v: unknown): v is Record<string, unknown> =>
-  v !== null && typeof v === "object";
 
 /** Validate the whole snapshot before offering any actions; absence means resolved only on a complete reading. */
 export function reading(data: unknown, time = now()): Queue | undefined {
   if (
-    !record(data) ||
+    !isRecord(data) ||
     data.v !== 1 ||
     data.ok !== true ||
     typeof data.at !== "number" ||
@@ -42,9 +38,9 @@ export function reading(data: unknown, time = now()): Queue | undefined {
   const ids = new Set<string>();
   for (const r of data.reviews) {
     if (
-      !record(r) ||
+      !isRecord(r) ||
       typeof r.id !== "string" ||
-      !idPattern.test(r.id) ||
+      !requestIdPattern.test(r.id) ||
       ids.has(r.id) ||
       !text(r.who, 120) ||
       !text(r.operation, 1240) ||
@@ -70,52 +66,6 @@ export function approvalsText(q: Queue | undefined, origin: string) {
         `${r.who} · ${r.tier} · ${r.operation}\n${origin}/r/${r.id}${r.tier === "touch" ? "#touch" : ""}`,
     ),
   ].join("\n");
-}
-
-/** These are the only API calls the terminal can make: observe, or request (not grant) a window. */
-export async function operatorApi(
-  origin: string,
-  path: "reviews" | "window/begin",
-  signal: AbortSignal,
-  address?: string,
-): Promise<unknown> {
-  const url = new URL(origin);
-  const received = Promise.withResolvers<IncomingMessage>();
-  const req = httpsRequest(
-    url,
-    {
-      hostname: address ?? url.hostname,
-      servername: address ? url.hostname : undefined,
-      rejectUnauthorized: true,
-      path: `/api/${path}`,
-      method: "POST",
-      headers: {
-        Host: url.host,
-        Origin: origin,
-        "Content-Type": "application/json",
-        "Content-Length": 2,
-      },
-      signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
-    },
-    received.resolve,
-  );
-  req.on("error", received.reject);
-  req.end("{}");
-  const res = await received.promise;
-  const decoder = new TextDecoder("utf-8", { fatal: true });
-  let size = 0,
-    body = "";
-  try {
-    if (res.statusCode !== 200) throw new Error("Approval service unavailable");
-    for await (const value of res) {
-      size += value.byteLength;
-      if (size > 512 * 1024) throw new Error("Oversize approval response");
-      body += decoder.decode(value, { stream: true });
-    }
-    return JSON.parse(body + decoder.decode());
-  } finally {
-    res.destroy();
-  }
 }
 
 function sameReview(a: Review | undefined, b: Review) {
@@ -272,11 +222,11 @@ export function monitor(
         const reply = await api(origin, "window/begin", life.signal);
         if (life.signal.aborted) return;
         if (
-          !record(reply) ||
+          !isRecord(reply) ||
           reply.v !== 1 ||
           reply.ok !== true ||
           typeof reply.request !== "string" ||
-          !idPattern.test(reply.request)
+          !requestIdPattern.test(reply.request)
         )
           throw new Error();
         queue.prefer(reply.request);

@@ -19,6 +19,18 @@ The operator TUI polls the adapter's read-only `/api/reviews` endpoint. Requests
 
 Press **Ctrl+Alt+W** or enter `/approvals window` to request the normal approval window. Change `windowShortcut` in `site.json` to another modified letter or digit if your terminal reserves that chord. Confirm via the adapter's existing phone push and fingerprint, or tap the desk YubiKey physically attached to the approval host. A remote SSH session does not provide laptop-key access. The status line shows when the window opens. The shortcut never grants the window, controls a key, or sends a password. Install the matching framework release before enabling these prompts.
 
+## Browse or change tiers
+
+Run `/approvals tiers` in the main Trailcam terminal. Type to filter by row ID, action, or current tier; use the arrow keys and Enter to inspect a row. Fixed rows cannot be changed. An older adapter that lists tiers but does not advertise editing is browse-only.
+
+- **Free:** no operator approval is required by this tier.
+- **Window:** requires an open approval window, which lasts 8 hours.
+- **Touch:** requires approval for each request, even during an open window.
+
+Select **Tighten immediately** or **Request loosening**, choose a target tier, then explicitly submit. Escape or **Cancel** before submitting makes no change. Trailcam checks that the row still matches what you selected before submitting. It reads the table again after an immediate change to verify the current tier.
+
+For loosening, Trailcam shows the old tier, request ID, and trusted approval-page URL. Complete the request on that page using your enrolled phone, YubiKey, or existing master recovery. Trailcam never asks for credentials, completes or approves the request, grants access, or edits local policy. If a submission cannot be verified, check the trusted approval page before trying again; Trailcam never retries it for you.
+
 ## Guard boundary
 
 Registry tool calls (including subagent calls in an extension-enabled session) pass through the configured guard. It receives Claude-shaped `PreToolUse` JSON on stdin. A successful empty reply permits; a `hookSpecificOutput` deny, nonzero exit, invalid response, unsupported decision or timeout blocks. Raw tool input accompanies the compatibility fields. A multi-file edit must pass for each target; edits whose targets cannot be identified are refused.
@@ -27,4 +39,4 @@ Tool-call hooks inspect the proposed input, not changes made later by another tr
 
 ## Offline check
 
-From the checkout run `bun test packages/coding-agent/test/trailcam/item17*.test.ts`. The PTY test starts the real Trailcam TUI in an empty home, uses a temporary gate socket, answers a prompt, and records the requested approval-page URL without opening a browser. No framework service, production endpoint, model, or hardware key is needed.
+From the checkout run `bun test packages/coding-agent/test/trailcam/item17*.test.ts`. The PTY test starts the real Trailcam TUI in an empty home and exercises review, window, and tier commands against loopback fixtures. The wire test checks HTTPS identity, request shape, redirects, and response bounds. No framework service, production endpoint, model, or hardware key is needed.
