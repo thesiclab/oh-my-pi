@@ -108,6 +108,7 @@ async function pack(args: readonly string[]): Promise<void> {
 			"api.ts",
 			"tiers.ts",
 			"indicator.ts",
+			"cancel.ts",
 			"guard.ts",
 			"mcp.json",
 			"site.example.json",
