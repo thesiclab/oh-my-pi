@@ -57,6 +57,7 @@ export async function showTiers(
   notify: ExtensionUIContext["notify"],
   origin: string,
   signal: AbortSignal,
+  history: { last?: string },
   address?: string,
 ): Promise<void> {
   const read = async (lifetime = signal) =>
@@ -64,7 +65,7 @@ export async function showTiers(
   let submitting = false;
   try {
     let snapshot = await read();
-    let result = "";
+    let result = history.last ? `\nLast tier submission: ${history.last}` : "";
     while (!signal.aborted) {
       // Row identity and the original action are kept separate from display-sanitized labels.
       const labels = snapshot.rows.map((row) => ({
@@ -166,13 +167,12 @@ export async function showTiers(
         snapshot = await read(receipt);
         const updated = snapshot.rows.find((r) => r.id === row.id);
         if (!updated || updated.tier !== to || updated.action !== row.action) {
-            notify(
-              "Item 17: the table did not confirm the requested tier. Check the trusted approval page before trying again.",
-              "warning",
-            );
+          history.last = `${row.id}: the table did not confirm the requested tier. Check the trusted approval page before trying again.`;
+          notify(`Item 17: ${history.last}`, "warning");
           return;
         }
         result = `\nVerified current tier: ${row.id} — ${updated.tier}.`;
+        history.last = result.trim();
         if (signal.aborted) notify(`Item 17: ${result.trim()}`, "info");
         submitting = false;
       } else {
@@ -184,6 +184,7 @@ export async function showTiers(
         )
           throw new Error("Invalid pending tier response");
         const url = `${origin}/r/${reply.request}`;
+        history.last = `${row.id}: requested ${row.tier} → ${to}; pending approval. ${url}`;
         const message = `Item 17 · Loosening requested\n${row.id} remains ${row.tier} pending approval.\nRequest ${reply.request}\n` +
           `Complete on the trusted page with your phone, YubiKey, or existing master recovery:\n${url}`;
         if (!signal.aborted) await select(message, ["Close"], { signal });
@@ -193,12 +194,11 @@ export async function showTiers(
     }
   } catch {
     if (submitting || !signal.aborted) {
-      notify(
-        submitting
-          ? "Item 17: tier submission not verified. Check the trusted approval page before trying again."
-          : "Item 17: approval tiers unavailable. Nothing submitted.",
-        "warning",
-      );
+      if (submitting) history.last = "Tier submission not verified. Check the trusted approval page before trying again.";
+      notify(submitting
+        ? "Item 17: tier submission not verified. Check the trusted approval page before trying again."
+        : `Item 17: approval tiers unavailable. Nothing submitted.${history.last ? ` Last tier submission: ${history.last}` : ""}`,
+        "warning");
     }
   }
 }

@@ -98,6 +98,7 @@ test.skipIf(process.platform !== "linux")(
               );
             case 9:
             case 10:
+            case 12:
               return Response.json({ v: 1, tier_edit: 1, rows: [
                 { id: "publish", action: "Publish release", tier: "window", fixed: false },
               ] });
@@ -138,10 +139,17 @@ test.skipIf(process.platform !== "linux")(
 			process.once("message", () => { dialog.abort(); process.send("closed"); });
 			const choices = ["window — publish", "Request loosening", "free", "Submit loosening request"];
 			const notices = [];
+			const history = {};
 			await showTiers(async () => choices.shift(), (message) => notices.push(message),
-				origin, dialog.signal, "127.0.0.1");
+				origin, dialog.signal, history, "127.0.0.1");
 			assert.equal(notices.length, 1);
 			assert.ok(notices[0].includes(origin + "/r/q20261210150200-01234569"));
+			notices.length = 0; // switching sessions rebuilds the transcript after its notifications were emitted
+			const nextSession = [];
+			await showTiers(async (heading) => { nextSession.push(heading); }, (message) => notices.push(message),
+				origin, new AbortController().signal, history, "127.0.0.1");
+			assert.ok(nextSession[0].includes("Last tier submission: publish: requested window → free; pending approval."));
+			assert.ok(nextSession[0].includes(origin + "/r/q20261210150200-01234569"));
 			process.disconnect();
 		`,
         ],
@@ -180,7 +188,7 @@ test.skipIf(process.platform !== "linux")(
         body: '{"v":2,"row":"publish","from":"free","to":"touch"}',
       };
       expect(traffic).toEqual([get, post, post, get, get, get, get, get, get, get,
-        { ...post, body: '{"v":2,"row":"publish","from":"window","to":"free"}' }]);
+        { ...post, body: '{"v":2,"row":"publish","from":"window","to":"free"}' }, get]);
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }
