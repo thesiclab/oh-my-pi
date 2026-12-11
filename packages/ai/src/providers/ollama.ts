@@ -638,6 +638,7 @@ const streamOllamaOnce = (
 				});
 			}
 			stream.push({ type: "start", partial: output });
+			let completed = false;
 			for await (const chunk of readJsonl<OllamaChatChunk>(response.body)) {
 				// Once HTTP 200 has started, Ollama reports failures as NDJSON error records.
 				if (chunk.error) {
@@ -693,7 +694,8 @@ const streamOllamaOnce = (
 						}
 					}
 				}
-				if (chunk.done) {
+				if (chunk.done === true) {
+					completed = true;
 					if (streamMarkupHealing) {
 						for (const event of streamMarkupHealing.flushEvents()) {
 							emitHealingEvent(event);
@@ -723,6 +725,12 @@ const streamOllamaOnce = (
 					output.usage.totalTokens = output.usage.input + output.usage.output + output.usage.cacheRead;
 					calculateCost(model, output.usage, output.timestamp);
 				}
+			}
+			if (!completed) {
+				throw new AIError.ProviderResponseError("Ollama response ended without a terminal record", {
+					provider: model.provider,
+					kind: "incomplete-stream",
+				});
 			}
 			if (streamMarkupHealing) {
 				for (const event of streamMarkupHealing.flushEvents()) {

@@ -24,6 +24,7 @@ interface HookCommand {
 	label: string;
 	command: string;
 	matcher?: RegExp;
+	enabled?: () => boolean;
 	timeoutMs: number;
 }
 
@@ -43,7 +44,7 @@ function nonblank(value: unknown): string | undefined {
 	return typeof value === "string" ? value.trim() || undefined : undefined;
 }
 
-function parseHooks(groups: Fields): Map<HookEvent, HookCommand[]> {
+function parseHooks(groups: Fields, enabled?: WeakMap<object, () => boolean>): Map<HookEvent, HookCommand[]> {
 	const hooks = new Map<HookEvent, HookCommand[]>();
 	for (const event of hookEvents) {
 		const list = groups[event];
@@ -72,6 +73,7 @@ function parseHooks(groups: Fields): Map<HookEvent, HookCommand[]> {
 					label: `hook-${groupIndex + 1}.${commandIndex + 1}`,
 					command: hook.command,
 					matcher,
+					enabled: enabled?.get(hook),
 					timeoutMs: typeof seconds === "number" && seconds > 0 ? Math.min(timeout, seconds * 1_000) : timeout,
 				});
 			}
@@ -185,9 +187,9 @@ export function createEssenceExtension(
 export function createClaudeHookExtension(
 	groups: Fields,
 	hookEnv: NodeJS.ProcessEnv,
-	imported?: { project?: string },
+	imported?: { project?: string; enabled?: WeakMap<object, () => boolean> },
 ): ExtensionFactory | undefined {
-	const hooks = parseHooks(groups);
+	const hooks = parseHooks(groups, imported?.enabled);
 	if (!hooks.size) return;
 
 	return pi => {
@@ -211,7 +213,11 @@ export function createClaudeHookExtension(
 			if (imported?.project && path.resolve(ctx.cwd) !== imported.project) return [];
 			const commands = hooks
 				.get(event)
-				?.filter(hook => matcher === undefined || !hook.matcher || hook.matcher.test(matcher));
+				?.filter(
+					hook =>
+						(!hook.enabled || hook.enabled()) &&
+						(matcher === undefined || !hook.matcher || hook.matcher.test(matcher)),
+				);
 			if (!commands?.length) return [];
 			const common = {
 				session_id: ctx.sessionManager.getSessionId(),

@@ -680,6 +680,7 @@ export type AnthropicClientOptionsArgs = {
 	/** The request advertises the cache-keepalive beta (OAuth profile). */
 	cacheKeepalive?: boolean;
 	fetch?: FetchImpl;
+	requestCompression?: false;
 	privateChat?: StreamOptions["privateChat"];
 	maxRetryDelayMs?: number;
 	sessionId?: string;
@@ -1749,6 +1750,7 @@ const streamAnthropicOnce = (
 					thinkingEnabled: options?.thinkingEnabled,
 					thinkingDisplay: options?.thinkingDisplay,
 					fetch: options?.fetch,
+					requestCompression: options?.requestCompression,
 					privateChat: options?.prewarm ? undefined : options?.privateChat,
 					maxRetryDelayMs: options?.maxRetryDelayMs,
 					copilotCacheKey,
@@ -3255,7 +3257,10 @@ export function buildAnthropicClientOptions(args: AnthropicClientOptionsArgs): A
 	// Disable Bun's native ~300s pre-response fetch timeout (#2422): the client arms its own.
 	const fetchOptions: AnthropicFetchOptions = { ...buildClaudeCodeTlsFetchOptions(model, baseUrl), timeout: false };
 	// Compression sits beneath the cch rewriter, which must hash the uncompressed body.
-	const baseFetch = wrapFetchForRequestCompression(args.fetch ?? fetch, model);
+	const baseFetch =
+		args.requestCompression === false
+			? (args.fetch ?? fetch)
+			: wrapFetchForRequestCompression(args.fetch ?? fetch, model);
 	// Only OAuth requests carry the CC billing header.
 	const cchFetch = oauthToken ? wrapFetchForCch(baseFetch) : baseFetch;
 	const result = (

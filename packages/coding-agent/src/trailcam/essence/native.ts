@@ -5,6 +5,8 @@ import type { ExtensionContext, ExtensionFactory, ExtensionUIContext } from "../
 import { launchHome } from "../trust-store";
 import { type Description, EssenceClient, EssenceError, type Inventory } from "./client";
 import { type Consent, EssenceProfile, storeIdentity } from "./consent";
+import { LearningRuntime } from "./learning";
+import { LearningOwners } from "./learning-owners";
 
 type SetupUI = Pick<ExtensionUIContext, "select" | "input" | "confirm">;
 
@@ -26,13 +28,13 @@ const existing = "Use an existing store";
 const off = "Off";
 const cancel = "Cancel";
 const clean = (text: string) => text.replace(/[\p{Cc}\p{Cf}]/gu, "?");
-function details(profile: EssenceProfile, store: string, scope: string, chat: string) {
+function details(profile: EssenceProfile, store: string, scope: string, chat: string, learning?: string) {
 	return [
 		`Profile: ${clean(profile.name)} · Scope: ${scope}`,
 		`Store: ${clean(store)}`,
 		"Stored locally: portrait, landscapes and monthly sketches.",
 		`Chat: ${clean(chat)}. No Essence context is sent by this version.`,
-		"Learning: off. Synthesis provider/model: none.",
+		learning ?? "Learning: off. Synthesis provider/model: none.",
 	];
 }
 function inventory(store: Inventory) {
@@ -132,9 +134,13 @@ export function nativeEssenceExtension(
 	interactive: boolean,
 	persistent: boolean,
 	client = new EssenceClient(),
+	owners = new LearningOwners(),
 ): ExtensionFactory {
 	return pi => {
+		let runtime: LearningRuntime | undefined;
+		let lifecycle = 0;
 		async function run(ctx: ExtensionContext, startup: boolean) {
+			const activation = lifecycle;
 			if (!interactive || !ctx.hasUI || ctx.mode !== "tui") return;
 			ctx = hostEssenceContext(ctx);
 			if (!persistent || !ctx.sessionManager.getSessionFile()) {
@@ -144,6 +150,7 @@ export function nativeEssenceExtension(
 			try {
 				const profile = new EssenceProfile(launchHome, getActiveProfile(), cwd);
 				const saved = startup ? profile.read() : profile.readForManagement();
+				const learning = (runtime ??= new LearningRuntime(profile, client, owners));
 				if (startup && saved?.mode === "off") return;
 				const chat = ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : "no model selected";
 				if (
@@ -172,40 +179,70 @@ export function nativeEssenceExtension(
 						)
 					) {
 						await profile.save(saved, { mode: "off" });
+						learning.stop();
 					}
 					return;
 				}
 				if (!startup || (saved && saved.mode !== "off")) {
 					const bound = saved && saved.mode !== "off" ? saved : undefined;
 					let status = bound ? bound.mode : "not configured";
+					let storeAvailable = false;
 					if (bound) {
 						try {
 							profile.read();
 							const info = await client.inspect(bound.path);
 							compatible(info, engine);
+							storeAvailable = true;
 							status += ` · ${inventory(info)}`;
 						} catch (e) {
 							if (startup) throw e;
 							status += ` (unavailable: ${clean(e instanceof Error ? e.message : "inspect failed")})`;
 						}
 					}
-					if (startup) return;
-					const options = bound ? ["Change store", "Disconnect", cancel] : ["Set up", cancel];
+					if (activation !== lifecycle) return;
+					if (startup) {
+						await learning.start(ctx, saved, engine);
+						return;
+					}
+					const options = bound
+						? [
+								...(bound.mode === "fresh" && storeAvailable ? ["Learning"] : []),
+								"Change store",
+								"Disconnect",
+								cancel,
+							]
+						: ["Set up", cancel];
 					const action = await ctx.ui.select(
 						[
 							`Essence: ${status}`,
-							...details(profile, bound?.path ?? profile.freshPath, bound?.scope ?? "not selected", chat),
-							`Engine ${engine.packageVersion} · protocol 1.${engine.protocol.minor} · event owner: none`,
+							...details(
+								profile,
+								bound?.path ?? profile.freshPath,
+								bound?.scope ?? "not selected",
+								chat,
+								bound?.learning
+									? `Learning: ${bound.learning.policy} · ${clean(bound.learning.provider)}/${clean(bound.learning.id)}`
+									: undefined,
+							),
+							`Engine ${engine.packageVersion} · protocol 1.${engine.protocol.minor} · PreCompact: ${owners.status("PreCompact")} · SessionEnd: ${owners.status("SessionEnd")}`,
 						].join("\n"),
 						options,
 					);
+					if (activation !== lifecycle) return;
+					if (action === "Learning" && bound) {
+						await learning.menu(ctx, bound, engine);
+						return;
+					}
 					if (action === "Disconnect") {
 						await profile.save(saved, { mode: "off" });
+						learning.stop();
 						return;
 					}
 					if (action !== "Change store" && action !== "Set up") return;
 				}
 				await chooseEssence(ctx.ui, client, engine, profile, saved, chat);
+				const changed = profile.read();
+				if (changed?.mode !== "fresh" || !changed.learning) learning.stop();
 			} catch (error) {
 				ctx.ui.notify(`Essence: ${clean(error instanceof Error ? error.message : "Unavailable.")}`, "warning");
 			}
@@ -214,11 +251,44 @@ export function nativeEssenceExtension(
 		// consent. The UI owns the dialog, not the startup event's lifetime.
 		let dialog: Promise<void> | undefined;
 		function open(ctx: ExtensionContext, startup: boolean) {
-			return (dialog ??= run(ctx, startup).finally(() => {
-				dialog = undefined;
-			}));
+			if (!dialog) {
+				const current = run(ctx, startup).finally(() => {
+					if (dialog === current) dialog = undefined;
+				});
+				dialog = current;
+			}
+			return dialog;
 		}
 		pi.on("session_start", (_event, ctx) => {
+			void open(ctx, true);
+		});
+		pi.on("auto_compaction_start", (_event, ctx) => {
+			runtime?.capture(ctx, "PreCompact");
+		});
+		pi.on("session_compact", (_event, ctx) => {
+			runtime?.compacted(ctx);
+		});
+		pi.on("agent_end", () => {
+			runtime?.schedule();
+		});
+		pi.on("session_stop", () => {
+			runtime?.schedule();
+		});
+		pi.on("session_shutdown", (_event, ctx) => {
+			lifecycle++;
+			runtime?.capture(ctx, "SessionEnd");
+			runtime?.stop(true);
+		});
+		pi.on("session_tree", (_event, ctx) => {
+			runtime?.branchChanged(ctx);
+		});
+		pi.on("session_before_switch", (_event, ctx) => {
+			runtime?.capture(ctx, "SessionEnd");
+		});
+		pi.on("session_switch", (_event, ctx) => {
+			lifecycle++;
+			dialog = undefined;
+			runtime?.stop();
 			void open(ctx, true);
 		});
 		pi.registerCommand("essence", {

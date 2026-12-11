@@ -2,18 +2,20 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { normalizeProfileName } from "@oh-my-pi/pi-utils/dirs";
 import { withFileLock } from "@oh-my-pi/pi-utils/file-lock";
-import { writeFileAtomically } from "../../utils/atomic-file";
+import { writeFileAtomically, writeFileAtomicallySync } from "../../utils/atomic-file";
 import { isProjectPath } from "../trust-store";
 import { EssenceError, type Scope } from "./client";
+import { type LearningGrant, validGrant } from "./learning-owners";
 import { trustedDirectory } from "./trusted-path";
 
 export type Consent =
 	| { mode: "off" }
+	| { mode: "read-only"; path: string; scope: Scope; learning: false }
 	| {
-			mode: "fresh" | "read-only";
+			mode: "fresh";
 			path: string;
 			scope: Scope;
-			learning: false;
+			learning: LearningGrant | false;
 	  };
 function valid(value: unknown): value is Consent {
 	if (!value || typeof value !== "object" || !("mode" in value)) return false;
@@ -23,7 +25,8 @@ function valid(value: unknown): value is Consent {
 			"scope" in value &&
 			(value.scope === "work" || value.scope === "personal") &&
 			"learning" in value &&
-			value.learning === false &&
+			(value.learning === false ||
+				(value.mode === "fresh" && validGrant(value.learning) && value.learning.scope === value.scope)) &&
 			"path" in value &&
 			typeof value.path === "string" &&
 			path.isAbsolute(value.path) &&
@@ -93,7 +96,10 @@ export class EssenceProfile {
 				stat.size > 16384
 			)
 				throw new Error("Unsafe profile settings.");
-			const saved = JSON.parse(fs.readFileSync(fd, "utf8"));
+			const bytes = Buffer.alloc(16_385);
+			const n = fs.readSync(fd, bytes, 0, bytes.length, 0);
+			if (n !== stat.size || n === bytes.length) throw new Error("Invalid profile settings.");
+			const saved = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, n)));
 			if (saved?.version !== 1 || !valid(saved.consent)) throw new Error("Invalid profile settings.");
 			return saved;
 		} catch {
@@ -111,6 +117,47 @@ export class EssenceProfile {
 		if (settings && settings.consent.mode !== "off" && storeIdentity(settings.consent.path) !== settings.identity)
 			throw new EssenceError("conflict");
 		return settings?.consent;
+	}
+	/** Called under the profile lock. This key is kept outside the untrusted work queue. */
+	learningKey(): string {
+		if (!this.#parents(false)) throw new Error("unsafe_queue");
+		const file = path.join(path.dirname(this.file), "essence-learning.key");
+		let fd: number;
+		try {
+			fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+		} catch (err) {
+			if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+			const key = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("hex");
+			writeFileAtomicallySync(file, key);
+			const parent = fs.openSync(
+				path.dirname(file),
+				fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_DIRECTORY,
+			);
+			try {
+				fs.fsyncSync(parent);
+			} finally {
+				fs.closeSync(parent);
+			}
+			return key;
+		}
+		try {
+			const st = fs.fstatSync(fd);
+			if (
+				!st.isFile() ||
+				st.uid !== process.getuid?.() ||
+				st.nlink !== 1 ||
+				(st.mode & 0o777) !== 0o600 ||
+				st.size !== 64
+			)
+				throw new Error("unsafe_queue");
+			const bytes = Buffer.alloc(65);
+			if (fs.readSync(fd, bytes, 0, bytes.length, 0) !== 64) throw new Error("unsafe_queue");
+			const key = bytes.toString("latin1", 0, 64);
+			if (!/^[a-f0-9]{64}$/.test(key)) throw new Error("unsafe_queue");
+			return key;
+		} finally {
+			fs.closeSync(fd);
+		}
 	}
 	/** Recheck consent under the profile lock before touching the store or committing a choice. */
 	async save(previous: Consent | undefined, next: Consent, prepare?: () => Promise<void>, approvedIdentity?: string) {

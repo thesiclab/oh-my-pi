@@ -6,6 +6,14 @@ On its first interactive, persistent run with a compatible companion, a profile 
 
 `/essence` shows the current binding, store format and engine version. Disconnecting leaves all files intact. Canceling does not change your choice. A fresh store is separate for each profile; an explicitly selected existing path can be shared and is never migrated by Trailcam.
 
+## Optional session learning
+
+Open **/essence → Learning** on a fresh writable store to consent to a synthesis provider, wire model, endpoint and credential or routing configuration, and to choose review or automatic application. This consent is separate from normal chat. An older consent or a changed route needs renewed consent. If trusted imported hooks also handle a learning event, identify which should own it; changes to those hooks also require renewed consent.
+
+At compaction or session end, Trailcam saves range identifiers and integrity proofs, not conversation text, in a private local queue. New visible user and final assistant text from an admitted range can be sent with selected store excerpts on idle or the next eligible launch. Tool results, attachments, hidden instructions, workers, and pre-consent history are excluded. The synthesis model has no tools. Changing the binding, scope, or synthesis consent invalidates old work.
+
+Use **Pause** to stop capture and dispatch, **Preview next range** to inspect the exact outbound JSON without contacting the provider or refreshing credentials, or **Cancel queued ranges** to discard work. Retry can send unsent work; for a possibly sent request it only checks for a recorded proposal and recovers a pending automatic approval. Neither cancellation nor disconnect can recall an already sent request. Unsafe work is quarantined without changing the chat journal.
+
 ## Setup and opt-out
 
 - `TRAILCAM_NO_ESSENCE=1 trailcam` skips both first-run setup and the built-in adapter. Export the variable to keep it off across launches. This never removes existing data. To leave the optional package out of an npm installation, use `npm install --global --omit=optional @thesiclab/trailcam` (this omits all optional dependencies).

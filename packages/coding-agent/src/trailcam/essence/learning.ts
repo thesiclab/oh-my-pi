@@ -1,0 +1,640 @@
+import * as path from "node:path";
+import { isRecord } from "@oh-my-pi/pi-utils";
+import { withFileLock } from "@oh-my-pi/pi-utils/file-lock";
+import type { ExtensionContext } from "../../extensibility/extensions/types";
+import type { ModelRegistry } from "../../config/model-registry";
+import { type Description, EssenceError, type EssenceClient } from "./client";
+import { type Consent, type EssenceProfile, storeIdentity } from "./consent";
+import { learningSession, readLearningRange, SessionFloor } from "./learning-journal";
+import { type CaptureEvent, type LearningGrant, LearningOwners } from "./learning-owners";
+import { type LearningPayload, runSynthesis, supportsSynthesisModel, SynthesisError } from "./learning-provider";
+import { LearningQueue, validLearningId, type Work } from "./learning-queue";
+import { type LearningInterval, type LearningSlice, learningSlices } from "./learning-slice";
+
+function available(engine: Description) {
+	return (
+		engine.storeFormats.write.includes(1) &&
+		["synthesis", "proposal", "history"].every(k => engine.capabilities[k] === 1)
+	);
+}
+function bodySource(work: Work, interval: LearningInterval) {
+	const { profileId, sessionId, branchId } = work;
+	const { firstId, lastId, start, end } = interval;
+	return { profileId, sessionId, branchId, firstId, lastId, start, end };
+}
+function intervalMatches(a: LearningInterval, b: LearningInterval) {
+	return a.start === b.start && a.end === b.end && a.firstId === b.firstId && a.lastId === b.lastId;
+}
+function sameGrant(value: Consent | undefined, store: string, g: LearningGrant) {
+	return (
+		value?.mode === "fresh" &&
+		value.path === store &&
+		value.scope === g.scope &&
+		value.learning !== false &&
+		value.learning.revision === g.revision &&
+		JSON.stringify(value.learning) === JSON.stringify(g) &&
+		storeIdentity(store) === g.storeId
+	);
+}
+function commandFree(registry: ModelRegistry, provider: string): boolean {
+	return (
+		!registry.hasCommandBackedApiKey(provider) &&
+		!registry.authStorage.credentials
+			.list(provider)
+			.some(({ credential }) => credential.type === "api_key" && credential.key.startsWith("!"))
+	);
+}
+type Active = {
+	store: string;
+	grant: LearningGrant;
+	queue: LearningQueue;
+	floor: SessionFloor;
+	sessionId: string;
+	ctx: ExtensionContext;
+	abort: AbortController;
+};
+export class LearningRuntime {
+	#active?: Active;
+	#draining?: Promise<void>;
+	#epoch = 0;
+	#previews = new Map<string, { snapshot: string; payload: LearningPayload }>();
+	constructor(
+		readonly profile: EssenceProfile,
+		readonly client: EssenceClient,
+		readonly owners: LearningOwners,
+	) {}
+	stop(keepEventOwner = false) {
+		this.#epoch++;
+		const a = this.#active;
+		this.#active = undefined;
+		if (!keepEventOwner) this.owners.activate();
+		this.#previews.clear();
+		if (!a) return;
+		a.abort.abort();
+	}
+	// Tree navigation can change the selected leaf without emitting a session switch.
+	branchChanged(ctx: ExtensionContext): void {
+		const a = this.#active;
+		if (!a || a.sessionId !== ctx.sessionManager.getSessionId()) return;
+		a.abort.abort();
+		a.abort = new AbortController();
+		this.#previews.clear();
+		try {
+			a.floor = new SessionFloor(ctx.sessionManager, a.queue.captureGeneration(a.grant.revision));
+		} catch {
+			ctx.ui.notify("Essence: capture_failed", "warning");
+		}
+	}
+	async start(ctx: ExtensionContext, saved: Consent | undefined, engine: Description) {
+		this.stop();
+		if (
+			saved?.mode !== "fresh" ||
+			!saved.learning ||
+			!available(engine) ||
+			!ctx.hasUI ||
+			ctx.mode !== "tui" ||
+			!ctx.sessionManager.getSessionFile() ||
+			!learningSession(ctx.sessionManager.getHeader()) ||
+			ctx.sessionManager.getEntries().some(e => e.type === "session_init")
+		)
+			return;
+		const grant = saved.learning,
+			epoch = this.#epoch;
+		if (!grant.route) {
+			ctx.ui.notify("Essence: synthesis route not authorized; renew learning consent.", "warning");
+			return;
+		}
+		if (!this.owners.matches(grant)) {
+			ctx.ui.notify("Essence: learning hook ownership changed; renew learning consent.", "warning");
+			return;
+		}
+		await withFileLock(this.profile.file, async () => {
+			if (epoch !== this.#epoch || !sameGrant(this.profile.read(), saved.path, grant)) return;
+			const queue = new LearningQueue(path.dirname(this.profile.file), this.profile.learningKey());
+			queue.bind(grant.revision);
+			this.owners.activate(grant);
+			this.#active = {
+				store: saved.path,
+				grant,
+				queue,
+				ctx,
+				sessionId: ctx.sessionManager.getSessionId(),
+				floor: new SessionFloor(ctx.sessionManager, queue.captureGeneration(grant.revision)),
+				abort: new AbortController(),
+			};
+		});
+		this.schedule();
+	}
+	capture(ctx: ExtensionContext, event: CaptureEvent) {
+		const a = this.#active;
+		if (
+			!a ||
+			ctx.mode !== "tui" ||
+			!ctx.hasUI ||
+			a.sessionId !== ctx.sessionManager.getSessionId() ||
+			!ctx.sessionManager.getSessionFile()
+		)
+			return;
+		try {
+			if (
+				!this.owners.matches(a.grant) ||
+				!this.owners.native(event) ||
+				!sameGrant(this.profile.read(), a.store, a.grant)
+			)
+				return;
+			a.floor.capture(
+				ctx.sessionManager,
+				a.queue,
+				a.grant.storeId,
+				this.profile.name,
+				a.grant.revision,
+				a.queue.key,
+			);
+		} catch {
+			ctx.ui.notify("Essence: capture_failed", "warning");
+		}
+	}
+	/** Catch manual/bridge compaction without registering a before-compaction policy hook. */
+	compacted(ctx: ExtensionContext): void {
+		this.capture(ctx, "PreCompact");
+		this.schedule();
+	}
+	schedule() {
+		const a = this.#active;
+		if (!a) return;
+		setImmediate(() => {
+			if (this.#active === a) void this.drainIdle();
+		});
+	}
+	drainIdle(): Promise<void> | undefined {
+		const a = this.#active;
+		if (!a || this.#draining) return this.#draining;
+		if (a.abort.signal.aborted || !a.ctx.isIdle() || a.ctx.hasPendingMessages()) return;
+		const signal = a.abort.signal;
+		this.#draining = this.#drain(a)
+			.catch(() => {
+				if (a === this.#active) a.ctx.ui.notify("Essence: drain_failed", "warning");
+			})
+			.finally(() => {
+				this.#draining = undefined;
+				if (this.#active && (this.#active !== a || a.abort.signal !== signal)) this.schedule();
+			});
+		return this.#draining;
+	}
+	async #drain(a: Active) {
+		const signal = a.abort.signal;
+		while (
+			a === this.#active &&
+			!signal.aborted &&
+			a.ctx.isIdle() &&
+			a.queue.active(a.grant.revision) &&
+			sameGrant(this.profile.read(), a.store, a.grant)
+		) {
+			if (!this.owners.matches(a.grant)) {
+				this.stop();
+				a.ctx.ui.notify("Essence: learning hook ownership changed; renew learning consent.", "warning");
+				return;
+			}
+			if (a.ctx.hasPendingMessages() || (!this.owners.native("PreCompact") && !this.owners.native("SessionEnd")))
+				return;
+			const w = a.queue.next(a.grant.revision);
+			if (!w) return;
+			await this.#process(a, w, false);
+		}
+	}
+	async #recover(a: Active, w: Work, from: "attempted" | "failed"): Promise<void> {
+		const { queue: q, grant: g, store, ctx, abort } = a;
+		if (!q.current(w, from)) return;
+		if (w.storeId !== g.storeId || w.profileId !== this.profile.name) throw new SynthesisError("consent_changed");
+		const state = await this.client.request(
+			"proposal.status",
+			{ path: store, source: bodySource(w, w) },
+			abort.signal,
+		);
+		if (!isRecord(state)) throw new SynthesisError("unavailable");
+		if (state.status === "unseen" || state.status === "overlap") {
+			ctx.ui.notify(
+				"Essence: no matching recorded proposal; a possibly sent range will not be sent again.",
+				"warning",
+			);
+			return;
+		}
+		if (state.status === "pending" && g.policy === "automatic") {
+			if (!validLearningId(state.proposalId)) throw new SynthesisError("unavailable");
+			abort.signal.throwIfAborted();
+			if (
+				this.#active !== a ||
+				!this.owners.matches(g) ||
+				!sameGrant(this.profile.read(), store, g) ||
+				!q.current(w, from)
+			)
+				return;
+			await this.client.request("proposal.approve", { path: store, proposalId: state.proposalId }, abort.signal);
+		} else if (state.status !== "pending" && state.status !== "approved" && state.status !== "rejected") {
+			throw new SynthesisError("unavailable");
+		}
+		q.finish(w, from);
+	}
+	async #process(a: Active, w: Work, preview: boolean): Promise<void> {
+		let attempt: Work | undefined;
+		const { grant: g, store: path, queue: q, ctx, abort } = a;
+		const valid = () =>
+			this.#active === a &&
+			!abort.signal.aborted &&
+			this.owners.matches(g) &&
+			sameGrant(this.profile.read(), path, g);
+		try {
+			if (!valid() || w.storeId !== g.storeId || w.profileId !== this.profile.name)
+				throw new SynthesisError("consent_changed");
+			const branch = await readLearningRange(w, q.key, abort.signal);
+			const source = bodySource(w, w);
+			const state = await this.client.request(
+				"proposal.status",
+				{
+					path,
+					source,
+				},
+				abort.signal,
+			);
+			if (!isRecord(state)) throw new SynthesisError("unavailable");
+			if (["approved", "rejected", "pending"].some(s => s === state.status)) {
+				if (!preview)
+					await withFileLock(
+						this.profile.file,
+						async () => {
+							if (!valid() || !q.current(w, "ready")) return;
+							if (state.status === "pending" && g.policy === "automatic") {
+								if (!validLearningId(state.proposalId)) throw new SynthesisError("unavailable");
+								await this.client.request(
+									"proposal.approve",
+									{ path, proposalId: state.proposalId },
+									abort.signal,
+								);
+							}
+							q.finish(w, "ready");
+						},
+						{ signal: abort.signal },
+					);
+				return;
+			}
+			let intervals: [number, number][] = [[w.start, w.end]];
+			if (state.status === "overlap") {
+				const { profileId, sessionId, branchId } = w;
+				const rs = await this.client.request(
+					"proposal.cursors",
+					{
+						path,
+						profileId,
+						sessionId,
+						branchId,
+					},
+					abort.signal,
+				);
+				if (
+					!isRecord(rs) ||
+					!Array.isArray(rs.accepted) ||
+					!Array.isArray(rs.rejected) ||
+					!Array.isArray(rs.pending)
+				)
+					throw new SynthesisError("conflict");
+				const occupied = [...rs.accepted, ...rs.rejected, ...rs.pending];
+				if (occupied.length > 4096) throw new SynthesisError("conflict");
+				for (const r of occupied) {
+					if (
+						!isRecord(r) ||
+						r.profileId !== profileId ||
+						r.sessionId !== sessionId ||
+						r.branchId !== branchId ||
+						typeof r.start !== "number" ||
+						typeof r.end !== "number" ||
+						!Number.isSafeInteger(r.start) ||
+						!Number.isSafeInteger(r.end) ||
+						r.start < 0 ||
+						r.end < r.start
+					)
+						throw new SynthesisError("conflict");
+					const start = r.start,
+						end = r.end;
+					intervals = intervals.flatMap(([x, y]): [number, number][] =>
+						y < start || x > end
+							? [[x, y]]
+							: [
+									...(x < start ? [[x, start - 1] as [number, number]] : []),
+									...(y > end ? [[end + 1, y] as [number, number]] : []),
+								],
+					);
+				}
+				if (intervals.length === 1 && intervals[0][0] === w.start && intervals[0][1] === w.end)
+					throw new SynthesisError("conflict");
+			} else if (state.status !== "unseen") throw new SynthesisError("unavailable");
+			const slices: LearningSlice[] = [];
+			for (const [from, to] of intervals) for (const s of learningSlices(branch, from, to)) slices.push(s);
+			const s = slices[0];
+			if (!preview && (!s || slices.length !== 1 || !intervalMatches(s, w))) {
+				q.split(w, slices);
+				return;
+			}
+			if (!s) return;
+			if ("reason" in s) {
+				if (!preview) q.finish(w, "ready", s.reason);
+				return;
+			}
+			const model = ctx.modelRegistry.find(g.provider, g.id);
+			if (
+				!g.route ||
+				!model ||
+				model.id !== g.id ||
+				model.provider !== g.provider ||
+				!supportsSynthesisModel(model) ||
+				!commandFree(ctx.modelRegistry, model.provider) ||
+				model.baseUrl !== g.baseUrl ||
+				new URL(model.baseUrl).origin !== g.origin
+			)
+				throw new SynthesisError("unavailable");
+			const key = await ctx.modelRegistry.peekApiKey(model);
+			if (!key) throw new SynthesisError("unavailable");
+			if (!valid()) throw new SynthesisError("consent_changed");
+			const base = {
+				path,
+				model: { provider: g.provider, id: g.id },
+				source: bodySource(w, s),
+			};
+			const p = await this.client.request(
+				"proposal.prepare",
+				{
+					...base,
+					messages: s.messages,
+				},
+				abort.signal,
+			);
+			if (
+				!isRecord(p) ||
+				!validLearningId(p.snapshotId) ||
+				typeof p.system !== "string" ||
+				typeof p.prompt !== "string"
+			)
+				throw new SynthesisError("unavailable");
+			const token = JSON.stringify(base.source),
+				expected = this.#previews.get(token);
+			if (!preview && expected && expected.snapshot !== p.snapshotId) throw new SynthesisError("conflict");
+			const result = await runSynthesis(model, key, {
+				provider: g.provider,
+				model: g.id,
+				origin: g.origin,
+				system: p.system,
+				prompt: p.prompt,
+				signal: abort.signal,
+				route: g.route,
+				expected: preview ? undefined : expected?.payload,
+				claim: preview
+					? undefined
+					: send => {
+							const { promise, resolve, reject } = Promise.withResolvers<Response | false>();
+							void withFileLock(
+								this.profile.file,
+								async () => {
+									if (!valid() || !(ctx.isIdle() && !ctx.hasPendingMessages())) {
+										resolve(false);
+										return;
+									}
+									try {
+										await readLearningRange(w, q.key, abort.signal);
+									} catch (err) {
+										if (!abort.signal.aborted && q.finish(w, "ready", "invalid_source"))
+											ctx.ui.notify("Essence: invalid_source", "warning");
+										throw err;
+									}
+									if (!ctx.isIdle() || ctx.hasPendingMessages()) return resolve(false);
+									if (!valid() || !(attempt = q.attempt(w))) return resolve(false);
+									// The durable attempted state precedes the only permitted transmission.
+									resolve(send());
+								},
+								{ signal: abort.signal },
+							).catch(reject);
+							return promise;
+						},
+			});
+			if (result.kind === "preview") {
+				if (!valid()) return;
+				this.#previews.clear();
+				this.#previews.set(token, {
+					snapshot: p.snapshotId,
+					payload: result.payload,
+				});
+				await ctx.ui.editor(
+					`Exact outbound JSON • ${result.payload.endpoint} • close without sending`,
+					result.payload.body,
+				);
+				return;
+			}
+			const owned = attempt;
+			if (!owned) throw new SynthesisError("consent_changed");
+			await withFileLock(
+				this.profile.file,
+				async () => {
+					if (!valid() || !q.current(owned)) throw new SynthesisError("consent_changed");
+					await readLearningRange(owned, q.key, abort.signal);
+					if (!valid() || !q.current(owned)) throw new SynthesisError("consent_changed");
+					const r = await this.client.request(
+						"proposal.record",
+						{
+							...base,
+							snapshotId: p.snapshotId,
+							output: result.output,
+						},
+						abort.signal,
+					);
+					if (
+						!isRecord(r) ||
+						!validLearningId(r.proposalId) ||
+						!["pending", "approved", "rejected"].some(s => s === r.status)
+					)
+						throw new SynthesisError("unavailable");
+					if (r.status === "pending" && g.policy === "automatic" && valid() && q.current(owned))
+						await this.client.request(
+							"proposal.approve",
+							{
+								path,
+								proposalId: r.proposalId,
+							},
+							abort.signal,
+						);
+					q.finish(owned, "attempted");
+					this.#previews.delete(token);
+				},
+				{ signal: abort.signal },
+			);
+		} catch (e) {
+			const reason = abort.signal.aborted
+				? "consent_changed"
+				: e instanceof SynthesisError
+					? e.code
+					: e instanceof EssenceError
+						? "unavailable"
+						: "invalid_source";
+			if (preview || q.finish(attempt ?? w, attempt ? "attempted" : "ready", reason))
+				ctx.ui.notify(
+					reason === "unavailable"
+						? "Essence: synthesis unavailable; no further request sent."
+						: `Essence: ${reason}`,
+					"warning",
+				);
+		}
+	}
+	async menu(ctx: ExtensionContext, saved: Consent, engine: Description): Promise<void> {
+		const epoch = this.#epoch;
+		if (saved.mode !== "fresh" || !available(engine)) {
+			ctx.ui.notify("Essence: writable native store and synthesis/proposal/history v1 required.", "warning");
+			return;
+		}
+		const a = this.#active;
+		const current = a && a.grant.revision === (saved.learning && saved.learning.revision) ? a : undefined;
+		const choices = current
+			? [
+					"Preview next range",
+					current.queue.active(current.grant.revision) ? "Pause" : "Resume",
+					"Cancel queued ranges",
+					"Retry failed or interrupted range",
+					"Change learning consent",
+					"Turn learning off",
+					"Back",
+				]
+			: saved.learning
+				? ["Change learning consent", "Turn learning off", "Back"]
+				: ["Enable learning", "Back"];
+		const status = current
+			? current.queue
+					.counts(current.grant.revision)
+					.map(row => `${row.state}${row.reason ? ` (${row.reason})` : ""}: ${row.count}`)
+					.join(" · ")
+			: "off";
+		const action = await ctx.ui.select(`Learning: ${status || "no queued ranges"}`, choices);
+		if (action === "Enable learning" || action === "Change learning consent") {
+			const models = ctx.modelRegistry
+				.getAvailable()
+				.filter(m => supportsSynthesisModel(m) && commandFree(ctx.modelRegistry, m.provider));
+			if (!models.length) {
+				ctx.ui.notify("No supported authenticated tool-free provider is available.", "warning");
+				return;
+			}
+			const label = await ctx.ui.select(
+				"Which provider and model may receive a session slice and store excerpts?",
+				models.map(m => `${m.provider}/${m.id}`),
+			);
+			const m = models.find(m => `${m.provider}/${m.id}` === label);
+			if (!m) return;
+			const origin = new URL(m.baseUrl).origin;
+			const key = await ctx.modelRegistry.peekApiKey(m);
+			if (!key) {
+				ctx.ui.notify("Essence: no usable local credential for this synthesis route.", "warning");
+				return;
+			}
+			let route;
+			try {
+				const probe = await runSynthesis(m, key, {
+					provider: m.provider,
+					model: m.id,
+					origin,
+					system: "",
+					prompt: JSON.stringify({ requestHash: "0".repeat(32) }),
+					signal: AbortSignal.timeout(5_000),
+				});
+				if (probe.kind !== "preview") throw new SynthesisError("unavailable");
+				route = probe.payload.route;
+			} catch {
+				ctx.ui.notify("Essence: unresolved synthesis route; nothing sent.", "warning");
+				return;
+			}
+			const policy = await ctx.ui.select("What happens to validated proposals?", [
+				"Review first",
+				"Apply automatically",
+				"Cancel",
+			]);
+			if (policy !== "Review first" && policy !== "Apply automatically") return;
+			const owners = await this.owners.choose(ctx.ui);
+			if (!owners) return;
+			if (
+				!(await ctx.ui.confirm(
+					"Enable learning?",
+					`New visible conversation text and selected store excerpts will go to ${label} (wire model ${route.wireModel}) at ${route.endpoint}, using the current credential and routing headers (fingerprint ${route.headerHash.slice(0, 12)}). Past text will not be sent. ${policy}. Turning learning off cannot recall text already sent.`,
+				))
+			)
+				return;
+			const next: Consent = {
+				...saved,
+				learning: {
+					revision: crypto.randomUUID(),
+					provider: m.provider,
+					id: m.id,
+					origin,
+					baseUrl: m.baseUrl,
+					route,
+					scope: saved.scope,
+					storeId: storeIdentity(saved.path),
+					policy: policy === "Review first" ? "review" : "automatic",
+					owners,
+				},
+			};
+			if (epoch !== this.#epoch) return;
+			await this.profile.save(saved, next);
+			if (epoch === this.#epoch) await this.start(ctx, next, engine);
+			return;
+		}
+		if (action === "Turn learning off") {
+			await this.profile.save(saved, { ...saved, learning: false });
+			this.stop();
+			return;
+		}
+		if (!current || epoch !== this.#epoch || !action || action === "Back") return;
+		const { grant, queue } = current;
+		if (action === "Preview next range") {
+			const w = queue.next(grant.revision);
+			if (w) await this.#process(current, w, true);
+			return;
+		}
+		let retry: { work: Work; state: "attempted" | "failed" } | undefined;
+		if (action === "Retry failed or interrupted range") {
+			const candidates = [
+				...queue.list(grant.revision, "failed").map(work => ({ work, state: "failed" as const })),
+				...queue.list(grant.revision, "attempted").map(work => ({ work, state: "attempted" as const })),
+			];
+			if (candidates.length === 0) return;
+			retry = candidates[0];
+			if (candidates.length > 1) {
+				const labels = candidates.map(
+					({ work }) => `Range ${work.id} (${work.sent ? "check for recorded proposal" : "retry unsent work"})`,
+				);
+				const selected = await ctx.ui.select("Which range should Essence retry?", labels);
+				const index = selected === undefined ? -1 : labels.indexOf(selected);
+				if (index < 0) return;
+				retry = candidates[index];
+			}
+			if (
+				!(await ctx.ui.confirm(
+					"Retry one range?",
+					"Unsent work can be retried. Interrupted submissions are checked for a recorded proposal but never sent again.",
+				))
+			)
+				return;
+		}
+		await withFileLock(this.profile.file, async () => {
+			if (epoch !== this.#epoch || this.#active !== current || !sameGrant(this.profile.read(), current.store, grant))
+				return;
+			if (action === "Pause" || action === "Resume") queue.pause(grant.revision, action === "Pause");
+			else if (action === "Cancel queued ranges") queue.cancel(grant.revision);
+			else if (retry) {
+				if (!this.owners.matches(grant) || !queue.active(grant.revision)) return;
+				if (retry.work.sent) await this.#recover(current, retry.work, retry.state);
+				else queue.retry(retry.work);
+			}
+		});
+		if (action === "Pause" || action === "Cancel queued ranges") {
+			this.#previews.clear();
+			current.abort.abort();
+			current.abort = new AbortController();
+		}
+		if (action === "Pause" || action === "Resume" || action === "Cancel queued ranges")
+			current.floor = new SessionFloor(ctx.sessionManager, queue.captureGeneration(grant.revision));
+		this.schedule();
+	}
+}

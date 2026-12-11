@@ -1011,7 +1011,9 @@ const streamOpenAIResponsesOnce = (
 						signal: requestSignal,
 						onRetry: retry => notifyProviderRetry(options, model, retry),
 						fetch: wrapFetchForCopilotFallback(
-							wrapFetchForRequestCompression(options?.fetch ?? fetch, model),
+							options?.requestCompression === false
+								? (options.fetch ?? fetch)
+								: wrapFetchForRequestCompression(options?.fetch ?? fetch, model),
 							model.provider === "github-copilot",
 							resolveCopilotRequestIdentity(options?.headers),
 							copilotCacheKey,

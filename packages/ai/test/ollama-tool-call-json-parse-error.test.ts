@@ -27,16 +27,19 @@ const llamaToolParseFailure = JSON.stringify({
 
 describe("Ollama malformed tool-call JSON errors", () => {
 	afterEach(() => vi.restoreAllMocks());
-	it.each([true, false])("refuses truncated arguments with done=%s", async done => {
+	it.each([true, false])("refuses truncated arguments with the tool call in the terminal record: %s", async done => {
 		const raw = '{"path":"repaired.txt","content":"hello';
 		const result = await streamOllama(model, context, {
 			apiKey: "ollama",
 			fetch: async () =>
-				ndjson({
-					message: { role: "assistant", tool_calls: [{ function: { name: "write", arguments: raw } }] },
-					done,
-					done_reason: "tool_calls",
-				}),
+				ndjson(
+					{
+						message: { role: "assistant", tool_calls: [{ function: { name: "write", arguments: raw } }] },
+						done,
+						...(done ? { done_reason: "tool_calls" } : {}),
+					},
+					...(done ? [] : [{ done: true, done_reason: "tool_calls" }]),
+				),
 		}).result();
 		expect(result.stopReason).toBe("toolUse");
 		const call = result.content.find(block => block.type === "toolCall");

@@ -8,6 +8,7 @@
 - An opt-in Item 17 extension shows pending touch requests in the active Trailcam session and connects MCP through the site's gate ([#12](https://github.com/thesiclab/trailcam/issues/12)).
 - `trailcam --version` reports the Trailcam release and upstream build; interactive startup can show an opt-out daily npm update notice ([#16](https://github.com/thesiclab/trailcam/issues/16)).
 - `/essence` shows a profile’s local store and lets you connect or disconnect it. First-run setup requires a compatible companion and an interactive choice; learning starts off ([#96](https://github.com/thesiclab/trailcam/issues/96)).
+- `/essence` can learn from new session ranges with separate model consent, local payload preview, pause, and cancellation ([#97](https://github.com/thesiclab/trailcam/issues/97)).
 - `trailcam --workshop` selects fullscreen chat, concise activity, routine yolo approvals, background task workers, and a reply footer for outstanding operator actions ([#30](https://github.com/thesiclab/trailcam/issues/30)).
 - Trailcam tarballs include a dependency license inventory with notices, and packing stops for unresolved licenses ([#9](https://github.com/thesiclab/trailcam/issues/9)).
 
@@ -21,6 +22,7 @@
 
 ### Fixed
 
+- Essence learning stops when the authorized route or local work changes; retry checks for a recorded proposal without resending a possibly delivered request.
 - External editor drafts use private files, and host-only prompts are not shared with collaboration guests ([#110](https://github.com/thesiclab/trailcam/issues/110)).
 - The upstream OMP updater looks for OMP launchers and release assets, not Trailcam’s.
 - Longstep keeps its input border the same color when the mode, reasoning level, session name or focus changes ([#57](https://github.com/thesiclab/trailcam/issues/57)).
