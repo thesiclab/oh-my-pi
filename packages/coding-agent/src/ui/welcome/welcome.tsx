@@ -4,16 +4,19 @@
  * `omp` wordmark with the version (and any self-update activity) under it —
  * and the session's tip.
  *
- * Terminal look (`src/ui/styles/welcome/welcome.ts`): the gradient logo and
- * half-block wordmark centered, the tip under it. The intro sweeps the
- * logo's gradient on the terminal clock for {@link INTRO_MS} from
- * `introStart`; a native terminal animates its own builtin mark.
+ * Terminal look (`src/ui/styles/welcome/welcome.ts`): EVIDENCE, one
+ * trail-camera photograph with the stamp along its bottom edge and the tip in
+ * its clearing. The intro fires the camera's flash on the terminal clock for
+ * {@link EVIDENCE_INTRO_MS} from `introStart`; a native terminal animates its
+ * own builtin mark.
  */
 import { type Accessor, computed, type JSXNode, Show, type Signal, signal } from "@oh-my-pi/pi-tui";
 import type { TspSpan, TspText } from "@oh-my-pi/pi-wire";
 import type { VersionUpdate } from "../../modes/view-model/prompt/welcome";
 import "../styles/welcome";
-import { INTRO_MS, WORDMARK } from "./logo";
+import { EVIDENCE_INTRO_MS } from "./evidence";
+import { WORDMARK } from "./logo";
+import { type Sighting, sightingAt } from "./stamp";
 import { isNewTip, type TipKeyStyle, tipText } from "./tips";
 
 export type { VersionUpdate };
@@ -28,6 +31,8 @@ export type WelcomeLook = {
 	readonly tip?: TspText;
 	/** The tip is a `[NEW]` one (a rainbow tag follows it). */
 	readonly isNew?: boolean;
+	/** The launch's moon, time, caption and egg, frozen when the card was built. */
+	readonly sighting: Sighting;
 };
 
 /** Download percent, floored so 100% means every byte arrived. */
@@ -59,6 +64,8 @@ export interface WelcomeProps {
 	readonly keys: Accessor<TipKeyStyle>;
 	/** Terminal-clock ms the intro started; null at rest. */
 	readonly introStart: Accessor<number | null>;
+	/** The card's sighting (see {@link WelcomeModel.sighting}). */
+	readonly sighting: Accessor<Sighting>;
 }
 
 export function Welcome(props: WelcomeProps): JSXNode {
@@ -73,6 +80,7 @@ export function Welcome(props: WelcomeProps): JSXNode {
 			version: props.version(),
 			update: props.update(),
 			introStart: props.introStart(),
+			sighting: props.sighting(),
 			...(tip !== undefined && text !== undefined ? { tip: text, isNew: isNewTip(tip) } : {}),
 		};
 	};
@@ -124,15 +132,17 @@ export function Welcome(props: WelcomeProps): JSXNode {
 }
 
 /**
- * The welcome card's state: version, update activity, the latched tip and the
- * intro. `playIntro` starts the sweep on the terminal clock and settles it
- * after {@link INTRO_MS}; a card built with an intro due stays {@link live}
- * until the intro played or was skipped.
+ * The welcome card's state: version, update activity, the latched tip, the
+ * launch's sighting and the intro. `playIntro` fires the flash on the terminal
+ * clock and settles it after {@link EVIDENCE_INTRO_MS}; a card built with an intro due
+ * stays {@link live} until the intro played or was skipped.
  */
 export class WelcomeModel {
 	readonly version: Signal<string>;
 	readonly update = signal<VersionUpdate | null>(null);
 	readonly introStart = signal<number | null>(null);
+	/** The launch's moon, time, caption and egg: read once here so every repaint stamps the same photo. */
+	readonly sighting: Sighting;
 	/** An intro is due: whoever owns startup will {@link playIntro} or {@link skipIntro}. */
 	readonly #introDue: Signal<boolean>;
 	#timer: Timer | undefined;
@@ -143,9 +153,13 @@ export class WelcomeModel {
 	 */
 	readonly live: Accessor<boolean> = () => this.#introDue() || this.introStart() !== null;
 
-	constructor(version: string, options?: { readonly intro?: boolean }) {
+	constructor(
+		version: string,
+		options?: { readonly intro?: boolean; readonly now?: Date; readonly captionRoll?: number },
+	) {
 		this.version = signal(version);
 		this.#introDue = signal(options?.intro === true);
+		this.sighting = sightingAt(options?.now ?? new Date(), options?.captionRoll ?? Math.random());
 	}
 
 	/** Play the intro from `now` (terminal clock); replays when already playing. */
@@ -154,7 +168,7 @@ export class WelcomeModel {
 		// Start before clearing the due mark: the card never reads as still in between.
 		this.introStart.set(now);
 		this.#introDue.set(false);
-		this.#timer = setTimeout(() => this.stopIntro(), INTRO_MS);
+		this.#timer = setTimeout(() => this.stopIntro(), EVIDENCE_INTRO_MS);
 	}
 
 	/** Settle on the resting logo now. */

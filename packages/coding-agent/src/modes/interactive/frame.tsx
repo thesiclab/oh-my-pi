@@ -606,12 +606,23 @@ export class AppFrame {
 					return (
 						<col>
 							<spacer size="sm" />
-							<text
-								spans={[
-									{ t: mark ? `  ${mark}  Trailcam` : "  Trailcam", s: "accent strong" },
-									{ t: "  The SiC Lab", s: "muted" },
-								]}
-							/>
+							{/* A terminal paints the photo's stamp row alone; a native surface keeps the text line. */}
+							<card
+								role="omp.welcome.stamp"
+								term={() => ({
+									version: this.welcome.version(),
+									update: this.welcome.update(),
+									sighting: this.welcome.sighting,
+									mark,
+								})}
+							>
+								<text
+									spans={[
+										{ t: mark ? `  ${mark}  Trailcam` : "  Trailcam", s: "accent strong" },
+										{ t: "  The SiC Lab", s: "muted" },
+									]}
+								/>
+							</card>
 						</col>
 					);
 				}
@@ -636,6 +647,7 @@ export class AppFrame {
 								action: (action: string) => actionKey(action as Keybinding) || undefined,
 							})}
 							introStart={this.welcome.introStart}
+							sighting={() => this.welcome.sighting}
 						/>
 						<spacer size="sm" />
 					</col>
