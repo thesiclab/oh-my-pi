@@ -20,8 +20,8 @@ import { setTerminalHeadless } from "@oh-my-pi/pi-utils";
 import { mockWindowsConsoleTitle, type WindowsConsoleTitleMock } from "./terminal-title-test-utils";
 
 const LABEL = "my-project";
-// Plain π: window titles render in the OS UI font, so nerd-font glyphs are unusable.
-const BRAND = "π";
+// Plain text: window titles render in the OS UI font, so nerd-font glyphs are unusable.
+const BRAND = "trailcam";
 const WSL = { WSL_DISTRO_NAME: "Ubuntu" };
 const VSCODE = { TERM_PROGRAM: "vscode" };
 
@@ -64,7 +64,7 @@ describe("buildTerminalTitleWithState", () => {
 		[undefined, "attention", 0, true, undefined, undefined, undefined, `${BRAND} !`],
 		[undefined, "working", 0, true, "linux", "braille", {}, `${BRAND} ⠋`],
 		[undefined, "working", 1, true, "win32", undefined, {}, `${BRAND} ⠸`],
-		// Disabled: the pre-state `π: label` layout regardless of state.
+		// Disabled: the pre-state `trailcam: label` layout regardless of state.
 		[LABEL, "working", 3, false, undefined, undefined, undefined, `${BRAND}: ${LABEL}`],
 		[LABEL, "idle", 0, false, undefined, undefined, undefined, `${BRAND}: ${LABEL}`],
 		[LABEL, "attention", 0, false, undefined, undefined, undefined, `${BRAND}: ${LABEL}`],
@@ -218,8 +218,8 @@ describe("disposeTerminalTitleState", () => {
 	});
 
 	it.each([
-		{ style: "line", pattern: /^π [-\\|/] my-project$/ },
-		{ style: "pulse", pattern: /^π [○◔◑◕●] my-project$/ },
+		{ style: "line", pattern: /^trailcam [-\\|/] my-project$/ },
+		{ style: "pulse", pattern: /^trailcam [○◔◑◕●] my-project$/ },
 	])("emits the $style glyph set on live spinner ticks", ({ style, pattern }) => {
 		setTerminalTitleSpinnerStyle(style);
 		setTerminalTitleState("working");
@@ -254,29 +254,29 @@ describe("disposeTerminalTitleState", () => {
 		setTerminalTitleSpinnerInterval(0);
 		reset();
 		setTerminalTitleState("working");
-		expect(titles()).toEqual(["π : my-project"]);
+		expect(titles()).toEqual(["trailcam : my-project"]);
 		expect(vi.getTimerCount()).toBe(0);
 		expect(ticked(DEFAULT_SPINNER_INTERVAL_MS * 10)).toEqual([]);
 		// Other states are unaffected by the static spinner.
 		setTerminalTitleState("idle");
-		expect(titles()).toEqual(["π > my-project"]);
+		expect(titles()).toEqual(["trailcam > my-project"]);
 	});
 
 	it("puts the title prefix before the live title but not before an extension's title", () => {
 		setTerminalTitlePrefix(" 🔵 ");
-		expect(titles()).toEqual(["🔵 π > my-project"]);
+		expect(titles()).toEqual(["🔵 trailcam > my-project"]);
 		reset();
 		setTerminalTitleState("working");
 		const ticks = ticked(DEFAULT_SPINNER_INTERVAL_MS * 2);
 		expect(ticks.length).toBeGreaterThan(0);
-		for (const title of ticks) expect(title).toMatch(/^🔵 π \S my-project$/);
+		for (const title of ticks) expect(title).toMatch(/^🔵 trailcam \S my-project$/);
 		reset();
 		setExtensionTerminalTitle("owned");
 		expect(titles()).toEqual(["owned"]);
 		reset();
 		setSessionTerminalTitle("next");
 		setTerminalTitlePrefix("");
-		expect(titles().at(-1)).toMatch(/^π \S next$/);
+		expect(titles().at(-1)).toMatch(/^trailcam \S next$/);
 	});
 
 	it("clears the title before popping the saved one on shutdown", () => {
@@ -294,7 +294,7 @@ describe("disposeTerminalTitleState", () => {
 			windowsTitleMock.current = "original-shell-title";
 			initTerminalTitleState();
 			setSessionTerminalTitle("running-session");
-			expect(windowsTitleMock.titles).toContain("π > running-session");
+			expect(windowsTitleMock.titles).toContain("trailcam > running-session");
 
 			reset();
 			// The `InteractiveMode.shutdown()` order: dispose, then pop.

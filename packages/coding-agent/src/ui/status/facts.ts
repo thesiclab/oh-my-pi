@@ -121,7 +121,7 @@ export interface StatusFacts {
 	readonly pinned?: boolean;
 	/** Subagent the view is proxied at, if any. */
 	readonly focusedAgentId?: string;
-	/** Active named profile (`work` → `π-work`). */
+	/** Active named profile (`work` → `⡴⠋-work`). */
 	readonly profile?: string;
 	readonly usage: StatusUsage;
 	readonly usingSubscription: boolean;

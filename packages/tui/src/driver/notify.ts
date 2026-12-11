@@ -9,6 +9,7 @@
  * `PI_NOTIFICATIONS=off|0|false` suppresses every notification, and nothing
  * is sent while the terminal is headless (tests, non-interactive runs).
  */
+import { APP_NAME } from "@oh-my-pi/pi-utils";
 import { isTerminalHeadless } from "@oh-my-pi/pi-utils/env";
 import type { NotifyProtocol } from "./caps/identity";
 import { sendDesktopNotification, shouldDeliverDesktopNotification } from "./desktop-notify";
@@ -93,7 +94,7 @@ export function sendNotification(message: string | TerminalNotification, target:
 // C0/C1 controls cannot ride in an OSC payload as text; such payloads go base64.
 const OSC99_UNSAFE = /[\x00-\x1f\x7f\x80-\x9f]/u;
 const OSC99_MAX_PAYLOAD_BYTES = 2048;
-const OSC99_APP_NAME = "omp";
+const OSC99_APP_NAME = APP_NAME;
 // Kitty matches notification ids across its whole process, so ids carry a
 // per-process prefix: two omp sessions in one kitty must not replace each other's.
 const OSC99_ID_PREFIX = `omp-${crypto.randomUUID().slice(0, 8)}`;
