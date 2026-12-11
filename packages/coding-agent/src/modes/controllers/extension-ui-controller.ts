@@ -290,9 +290,11 @@ export class ExtensionUiController {
 			},
 			getEditorText: () => this.ctx.composer.text(),
 			editor: (title, prefill, dialogOptions, editorOptions) =>
-				this.#raceCollabDialog({ kind: "editor", title, prefill }, dialogOptions?.signal, signal =>
-					this.showHookEditor(title, prefill, { ...dialogOptions, signal }, editorOptions),
-				),
+				dialogOptions?.hostOnly
+					? this.showHookEditor(title, prefill, dialogOptions, editorOptions)
+					: this.#raceCollabDialog({ kind: "editor", title, prefill }, dialogOptions?.signal, signal =>
+							this.showHookEditor(title, prefill, { ...dialogOptions, signal }, editorOptions),
+						),
 			addAutocompleteProvider: factory => this.ctx.addAutocompleteProvider(factory),
 			composer: {
 				addKeyHandler: handler => this.ctx.composer.addKeyHandler(key => handler(key)),
@@ -592,6 +594,7 @@ export class ExtensionUiController {
 		dialogOptions?: InteractiveSelectorDialogOptions,
 		extra?: { slider?: HookSelectorSlider; kind?: BlockedKind },
 	): Promise<string | undefined> {
+		if (dialogOptions?.hostOnly) return this.showHookSelector(title, options, dialogOptions, extra);
 		const request: CollabUiRequestDraft = {
 			kind: "select",
 			title,
@@ -1572,7 +1575,7 @@ export class ExtensionUiController {
 		dialogOptions?: InteractiveSelectorDialogOptions,
 		extra?: { slider?: HookSelectorSlider; kind?: DialogKind },
 	): Promise<string | undefined> {
-		return this.#presentDialog({ kind: extra?.kind ?? "question", msg: title }, dialogOptions?.signal, settle => {
+		return this.#presentDialog({ kind: dialogOptions?.hostOnly ? "user" : extra?.kind ?? "question", msg: title }, dialogOptions?.signal, settle => {
 			const maxVisible = Math.max(4, Math.min(15, this.ctx.shell.size().rows - 12));
 			// Left/Right report the key, then dismiss the selector.
 			const thenCancel = (key: "onLeft" | "onRight") =>
@@ -1625,7 +1628,7 @@ export class ExtensionUiController {
 		dialogOptions?: ExtensionUIDialogOptions,
 		extra?: { kind?: DialogKind },
 	): Promise<string | undefined> {
-		return this.#presentDialog({ kind: extra?.kind ?? "question", msg: title }, dialogOptions?.signal, settle => {
+		return this.#presentDialog({ kind: dialogOptions?.hostOnly ? "user" : extra?.kind ?? "question", msg: title }, dialogOptions?.signal, settle => {
 			this.ctx.hookInput = this.#showEditorAreaDialog(
 				() =>
 					HookInput({
@@ -1665,7 +1668,7 @@ export class ExtensionUiController {
 		dialogOptions?: ExtensionUIDialogOptions,
 		extra?: { promptStyle?: boolean; kind?: DialogKind },
 	): Promise<string | undefined> {
-		return this.#presentDialog({ kind: extra?.kind ?? "question", msg: title }, dialogOptions?.signal, settle => {
+		return this.#presentDialog({ kind: dialogOptions?.hostOnly ? "user" : extra?.kind ?? "question", msg: title }, dialogOptions?.signal, settle => {
 			this.ctx.hookEditor = this.#showEditorAreaDialog(
 				() =>
 					HookEditor({

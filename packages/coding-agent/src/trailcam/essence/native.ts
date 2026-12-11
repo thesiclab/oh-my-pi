@@ -16,6 +16,27 @@ import {
 import { type Consent, EssenceProfile } from "./consent";
 
 type SetupUI = Pick<ExtensionUIContext, "select" | "input" | "confirm">;
+
+/** Keep live getters and handler signals; never mirror profile consent or store contents to guests. */
+function hostEssenceContext(ctx: ExtensionContext): ExtensionContext {
+  const ui = ctx.ui;
+  const dialogs = {
+    select: (title, choices, opts) =>
+      ui.select(title, choices, { ...opts, hostOnly: true }),
+    confirm: (title, message, opts) =>
+      ui.confirm(title, message, { ...opts, hostOnly: true }),
+    input: (title, placeholder, opts) =>
+      ui.input(title, placeholder, { ...opts, hostOnly: true }),
+    editor: (title, text, opts, editor) =>
+      ui.editor(title, text, { ...opts, hostOnly: true }, editor),
+  } satisfies Pick<
+    ExtensionUIContext,
+    "select" | "confirm" | "input" | "editor"
+  >;
+  return Object.create(ctx, {
+    ui: { value: Object.setPrototypeOf(dialogs, ui) },
+  });
+}
 const fresh = "Start fresh";
 const existing = "Use an existing store";
 const off = "Off";
@@ -141,6 +162,7 @@ export function nativeEssenceExtension(
   return (pi) => {
     async function run(ctx: ExtensionContext, startup: boolean) {
       if (!interactive || !ctx.hasUI || ctx.mode !== "tui") return;
+      ctx = hostEssenceContext(ctx);
       if (!persistent || !ctx.sessionManager.getSessionFile()) {
         if (!startup)
           ctx.ui.notify(
