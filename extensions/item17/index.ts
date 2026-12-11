@@ -123,6 +123,9 @@ export default async function item17(pi: ExtensionAPI) {
   const config = await loadSite();
   const shortcut = config?.windowShortcut ?? "ctrl+alt+w";
   const cancelShortcut = config?.cancelShortcut ?? "ctrl+alt+x";
+  // The same chord twice would let the later binding silently replace the window shortcut.
+  const cancelClash =
+    shortcut.split("+").sort().join("+") === cancelShortcut.split("+").sort().join("+");
   let operator: OperatorMonitor | undefined;
   let tierDialog: AbortController | undefined;
   let cancelDialog: AbortController | undefined;
@@ -138,8 +141,8 @@ export default async function item17(pi: ExtensionAPI) {
     operator?.stop();
     operator = undefined;
   }
-  /** The selected request (the review pop-up's, else the named or oldest one), or all; never blocks the turn. */
-  async function cancel(ctx: ExtensionContext, target: string | undefined, all: boolean) {
+  /** The review pop-up's request (else a named or the oldest one), or every request shown; never blocks the turn. */
+  async function cancel(ctx: ExtensionContext, pick: { id?: string; named?: boolean; all?: boolean }) {
     if (!isOperator(ctx) || cancelDialog) return;
     if (!config) return ctx.ui.notify(badConfig, "error");
     if (!operator || !ctx.ui.selectLocal)
@@ -148,17 +151,17 @@ export default async function item17(pi: ExtensionAPI) {
         "warning",
       );
     const door = config.agentDoor;
+    const ui = ctx.ui; // a late receipt is shown only to the session that confirmed it
     const dialog = new AbortController();
     cancelDialog = dialog;
     try {
       await cancelRequests(
         ctx.ui.selectLocal,
-        (...notice) => operatorUi?.notify(...notice),
+        (...notice) => ui.notify(...notice),
         door ? (line, signal) => agentDoor(door, line, signal) : undefined,
         config.approvalOrigin,
         operator.queue.current,
-        target ?? operator.queue.showing,
-        all,
+        { ...pick, id: pick.id ?? operator.queue.showing },
         dialog.signal,
       );
     } finally {
@@ -182,6 +185,11 @@ export default async function item17(pi: ExtensionAPI) {
           `Item 17: ${key} conflicts with a Trailcam binding. Use ${command} or change ${setting} in site.json.`,
           "warning",
         );
+    if (cancelClash)
+      ctx.ui.notify(
+        `Item 17: windowShortcut and cancelShortcut are both ${shortcut}; the cancel shortcut is off. Use /approvals cancel.`,
+        "warning",
+      );
     operator = monitor(
       config.approvalOrigin,
       ctx.ui,
@@ -205,12 +213,13 @@ export default async function item17(pi: ExtensionAPI) {
       if (isOperator(ctx)) return operator?.requestWindow();
     },
   });
-  pi.registerShortcut(cancelShortcut, {
-    description: "Cancel a waiting Item 17 request",
-    handler: (ctx) => {
-      void cancel(ctx, undefined, false);
-    },
-  });
+  if (!cancelClash)
+    pi.registerShortcut(cancelShortcut, {
+      description: "Cancel a waiting Item 17 request",
+      handler: (ctx) => {
+        void cancel(ctx, {});
+      },
+    });
   pi.registerCommand("approvals", {
     description:
       "List Item 17 requests, review or cancel an ID, request a window, or browse tiers",
@@ -244,7 +253,8 @@ export default async function item17(pi: ExtensionAPI) {
       if (id === "window" && isOperator(ctx)) return operator?.requestWindow();
       const cancelArg = /^cancel(?:\s+(all|q[0-9]{14}-[0-9a-f]{8}))?$/.exec(id);
       if (cancelArg) {
-        void cancel(ctx, cancelArg[1] === "all" ? undefined : cancelArg[1], cancelArg[1] === "all");
+        const arg = cancelArg[1];
+        void cancel(ctx, arg === "all" ? { all: true } : arg ? { id: arg, named: true } : {});
         return;
       }
       if (id && q?.reviews.some((r) => r.id === id)) {
