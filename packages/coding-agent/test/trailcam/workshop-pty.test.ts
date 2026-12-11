@@ -44,11 +44,11 @@ test.skipIf(process.platform === "win32").each([true, false])(
 			port: 0,
 			async fetch(req) {
 				if (req.method === "GET") return Response.json({ object: "list", data: models });
-				const body: {
+				const body = (await req.json()) as {
 					model: string;
 					tools?: { function?: { name?: string } }[];
 					messages: { role: string; content: unknown }[];
-				} = await req.json();
+				};
 				const taskEnabled = body.tools?.some(t => t.function?.name === "task");
 				calls.push(
 					`${body.model} (${taskEnabled ? "task" : "no task"}; ${JSON.stringify(body.messages.filter(m => m.role === "tool").at(-1)?.content)?.slice(0, 350) ?? "no result"})`,

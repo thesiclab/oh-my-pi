@@ -72,7 +72,9 @@ describe("resolveModelTokenizer", () => {
 	test("uses the generic estimate for Gemma, including local and hosted variants", () => {
 		expect(resolveModelTokenizer("gemma3:4b", "ollama")).toBe("o200k-estimate");
 		expect(resolveModelTokenizer("google/gemma-4-31B-it")).toBe("o200k-estimate");
-		expect(resolveModelTokenizer("Gemma-4-31B-Claude-4.6-Opus-Reasoning-Distilled", "nanogpt")).toBe("o200k-estimate");
+		expect(resolveModelTokenizer("Gemma-4-31B-Claude-4.6-Opus-Reasoning-Distilled", "nanogpt")).toBe(
+			"o200k-estimate",
+		);
 	});
 
 	test("buildModel materializes wire-model tokenizer policy and preserves explicit policy", () => {

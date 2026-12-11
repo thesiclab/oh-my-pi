@@ -75,7 +75,9 @@ function sensitive(relative: string): boolean {
 	const name = parts.at(-1)!;
 	return (
 		parts.some(part => SENSITIVE_NAME.test(part)) ||
-		/^\.env(?:\.|$)|^config\.ya?ml$|^agent\.db(?:$|-)|^login data(?:$|-)|^\.npmrc$|^\.netrc$|\.(?:key|pem)$/.test(name)
+		/^\.env(?:\.|$)|^config\.ya?ml$|^agent\.db(?:$|-)|^login data(?:$|-)|^\.npmrc$|^\.netrc$|\.(?:key|pem)$/.test(
+			name,
+		)
 	);
 }
 
@@ -90,7 +92,8 @@ async function planImport(source: string, destination: string, link: boolean): P
 	const entries: ImportEntry[] = [];
 	const ancestors = new Set<string>();
 	async function visit(relative: string, sourcePath: string, stat: Stats): Promise<void> {
-		const skip = (reason: string) => entries.push({ relative, source: sourcePath, operation: "skip", mode: 0, reason });
+		const skip = (reason: string) =>
+			entries.push({ relative, source: sourcePath, operation: "skip", mode: 0, reason });
 		const skipped = relative && skipReason(relative, stat);
 		if (skipped) {
 			skip(skipped);

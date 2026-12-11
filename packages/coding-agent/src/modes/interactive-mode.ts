@@ -2210,7 +2210,9 @@ export class InteractiveMode implements InteractiveModeContext {
 				// Keep private rows out of snapshots, recording seeds and the first public frame's outgoing history.
 				this.#lastFrame = privateDialog
 					? { ...frame, history: [], viewport: ["[Private host dialog]"] }
-					: previousPrivate ? { ...frame, history: [] } : frame;
+					: previousPrivate
+						? { ...frame, history: [] }
+						: frame;
 				previousPrivate = privateDialog;
 				for (const listener of this.#frameListeners) listener(this.#lastFrame);
 			}),

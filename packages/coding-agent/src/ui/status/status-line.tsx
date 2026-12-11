@@ -264,7 +264,10 @@ export function createStatusLine(props: StatusLineProps): {
 		bottomBar: (cx, groups, width) => cx.paint(bottoms[groups], width).rows[0] ?? "",
 	};
 	const panel = (
-		<col role="omp.status.panel" term={(): StatusPanelLook => ({ placement: props.placement(), footer: props.footer?.() })}>
+		<col
+			role="omp.status.panel"
+			term={(): StatusPanelLook => ({ placement: props.placement(), footer: props.footer?.() })}
+		>
 			<status
 				key="bar"
 				ref={node => {

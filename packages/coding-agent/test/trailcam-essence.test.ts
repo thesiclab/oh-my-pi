@@ -119,13 +119,16 @@ test("explicit data and hook paths select the existing install instead of the ho
 	).toBeUndefined();
 });
 
-test.skipIf(process.platform === "win32")("the implicit settings path cannot redirect execution to a project file", async () => {
-	await fs.mkdir(data, { mode: 0o700 });
-	const projectFile = path.join(cwd, "hooks.json");
-	await writeHooks("SessionStart", [{ type: "command", command: sessionStart }], projectFile);
-	await fs.symlink(projectFile, settings);
-	expect(createEssenceExtension(cwd, env, home)).toBeUndefined();
-});
+test.skipIf(process.platform === "win32")(
+	"the implicit settings path cannot redirect execution to a project file",
+	async () => {
+		await fs.mkdir(data, { mode: 0o700 });
+		const projectFile = path.join(cwd, "hooks.json");
+		await writeHooks("SessionStart", [{ type: "command", command: sessionStart }], projectFile);
+		await fs.symlink(projectFile, settings);
+		expect(createEssenceExtension(cwd, env, home)).toBeUndefined();
+	},
+);
 
 test("command hook dispatch works without fetch and ignores HTTP hook entries", async () => {
 	await fs.mkdir(data, { mode: 0o700 });
@@ -138,10 +141,12 @@ test("command hook dispatch works without fetch and ignores HTTP hook entries", 
 	try {
 		await adapter.start();
 		expect(await adapter.emit("input", { source: "rpc", text: "Read the portrait." })).toBeUndefined();
-		expect(adapter.messages).toEqual([{
-			message: { customType: "essence-hooks:prompt", content: "Remember the sketchbook", display: false },
-			options: { deliverAs: "nextTurn" },
-		}]);
+		expect(adapter.messages).toEqual([
+			{
+				message: { customType: "essence-hooks:prompt", content: "Remember the sketchbook", display: false },
+				options: { deliverAs: "nextTurn" },
+			},
+		]);
 		expect(fetch).not.toHaveBeenCalled();
 	} finally {
 		fetch.mockRestore();
@@ -161,24 +166,27 @@ test("a denied prompt reports its reason instead of adding hidden context or for
 	expect(adapter.messages).toEqual([]);
 });
 
-test.skipIf(process.platform === "win32")("a timed-out hook cannot keep a Bash child running or inject output", async () => {
-	await fs.mkdir(data, { mode: 0o700 });
-	await writeHooks("SessionStart", [
-		{
-			type: "command",
-			command: "printf 'partial identity'; (sleep 0.4; touch escaped-child) & wait",
-			timeout: 0.1,
-		},
-	]);
-	const adapter = bind(createEssenceExtension(cwd, env, home));
-	await adapter.start();
-	await adapter.emit("session_start");
-	expect(adapter.logs).toMatchObject([{ event: "SessionStart", exitCode: 124 }]);
-	expect(adapter.messages).toEqual([]);
-	// Let a real OS child reach its write if the deadline failed to kill its group.
-	await Bun.sleep(450);
-	expect(await Bun.file(path.join(cwd, "escaped-child")).exists()).toBe(false);
-});
+test.skipIf(process.platform === "win32")(
+	"a timed-out hook cannot keep a Bash child running or inject output",
+	async () => {
+		await fs.mkdir(data, { mode: 0o700 });
+		await writeHooks("SessionStart", [
+			{
+				type: "command",
+				command: "printf 'partial identity'; (sleep 0.4; touch escaped-child) & wait",
+				timeout: 0.1,
+			},
+		]);
+		const adapter = bind(createEssenceExtension(cwd, env, home));
+		await adapter.start();
+		await adapter.emit("session_start");
+		expect(adapter.logs).toMatchObject([{ event: "SessionStart", exitCode: 124 }]);
+		expect(adapter.messages).toEqual([]);
+		// Let a real OS child reach its write if the deadline failed to kill its group.
+		await Bun.sleep(450);
+		expect(await Bun.file(path.join(cwd, "escaped-child")).exists()).toBe(false);
+	},
+);
 
 test("Essence's byte offsets survive rebind; the private transcript omits reasoning and exposes compaction", async () => {
 	await fs.mkdir(data, { mode: 0o700 });
@@ -205,13 +213,15 @@ test("Essence's byte offsets survive rebind; the private transcript omits reason
 	expect(await Bun.file(path.join(cwd, "end.json")).json()).toMatchObject({ transcript_path: adapter.sidecar });
 	const before = await Bun.file(adapter.sidecar).text();
 	if (process.platform !== "win32") expect((await fs.stat(adapter.sidecar)).mode & 0o777).toBe(0o600);
-	expect(Bun.JSONL.parse(before)).toMatchObject([{
-		type: "assistant",
-		message: {
-			content: [{ type: "tool_use", id: "call-id", name: "Read", input: { file_path: "portrait.md" } }],
-			usage: { input_tokens: 10, cache_read_input_tokens: 4, cache_creation_input_tokens: 2 },
+	expect(Bun.JSONL.parse(before)).toMatchObject([
+		{
+			type: "assistant",
+			message: {
+				content: [{ type: "tool_use", id: "call-id", name: "Read", input: { file_path: "portrait.md" } }],
+				usage: { input_tokens: 10, cache_read_input_tokens: 4, cache_creation_input_tokens: 2 },
+			},
 		},
-	}]);
+	]);
 	expect(before).not.toContain("private reasoning");
 	adapter.branch.push({ id: "compact", type: "compaction" });
 	await adapter.start();

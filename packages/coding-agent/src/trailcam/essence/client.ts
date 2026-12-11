@@ -9,234 +9,174 @@ export const ESSENCE_VERSION = "3.7.0"; // Historical npm pin, not a native-prot
 const ENTRY = "scripts/essence-protocol.py";
 const LIMIT = 1024 * 1024;
 const reasons = {
-  missing:
-    "No native companion beside this Trailcam installation. Use a build with a v1 companion.",
-  unsafe_companion:
-    "Unsafe companion installation. Use a root- or user-owned package not writable by other users.",
-  runtime:
-    "The system Python 3 runtime is unavailable. Use a supported Linux or macOS installation.",
-  unavailable:
-    "The companion cannot use this runtime or filesystem. Use a supported local store.",
-  unsupported_protocol:
-    "Incompatible companion protocol. Install a matching Trailcam and Essence pair.",
-  capability:
-    "The companion does not support store v1. Use a compatible companion.",
-  unsupported_format:
-    "Unsupported store format. Use a compatible engine; the store was not downgraded.",
-  unsafe_store:
-    "The store is unsafe. Choose a private, regular store directory.",
-  not_store: "Not an Essence store. Choose an existing store or start fresh.",
-  conflict: "The store changed. Inspect it again before continuing.",
-  invalid_request:
-    "The companion rejected this request. Check the installed versions.",
-  unknown_operation: "The companion does not implement this operation.",
-  io_error: "The companion could not access the store. Check its permissions.",
-  transport:
-    "Invalid or incomplete companion reply. Check the installed companion and Python runtime.",
+	missing: "No native companion beside this Trailcam installation. Use a build with a v1 companion.",
+	unsafe_companion: "Unsafe companion installation. Use a root- or user-owned package not writable by other users.",
+	runtime: "The system Python 3 runtime is unavailable. Use a supported Linux or macOS installation.",
+	unavailable: "The companion cannot use this runtime or filesystem. Use a supported local store.",
+	unsupported_protocol: "Incompatible companion protocol. Install a matching Trailcam and Essence pair.",
+	capability: "The companion does not support store v1. Use a compatible companion.",
+	unsupported_format: "Unsupported store format. Use a compatible engine; the store was not downgraded.",
+	unsafe_store: "The store is unsafe. Choose a private, regular store directory.",
+	not_store: "Not an Essence store. Choose an existing store or start fresh.",
+	conflict: "The store changed. Inspect it again before continuing.",
+	invalid_request: "The companion rejected this request. Check the installed versions.",
+	unknown_operation: "The companion does not implement this operation.",
+	io_error: "The companion could not access the store. Check its permissions.",
+	transport: "Invalid or incomplete companion reply. Check the installed companion and Python runtime.",
 } as const;
 export class EssenceError extends Error {
-  constructor(readonly code: keyof typeof reasons) {
-    super(reasons[code]);
-  }
+	constructor(readonly code: keyof typeof reasons) {
+		super(reasons[code]);
+	}
 }
 export type Scope = "personal" | "work";
 export type Operation = "describe" | "store.inspect" | "store.create";
 export interface WireRequest {
-  v: number;
-  id: string;
-  op: Operation;
-  args: Record<string, unknown>;
+	v: number;
+	id: string;
+	op: Operation;
+	args: Record<string, unknown>;
 }
-type Transport = (
-  request: WireRequest,
-  signal?: AbortSignal,
-) => Promise<unknown>;
+type Transport = (request: WireRequest, signal?: AbortSignal) => Promise<unknown>;
 function record(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 function integer(v: unknown): v is number {
-  return typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+	return typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
 }
 export function decodeReply(value: unknown, id: string): unknown {
-  if (!record(value) || value.id !== id || !integer(value.v))
-    throw new EssenceError("transport");
-  if (value.v !== 1) throw new EssenceError("unsupported_protocol");
-  if (value.ok === true && "result" in value && !("error" in value))
-    return value.result;
-  if (
-    value.ok === false &&
-    !("result" in value) &&
-    record(value.error) &&
-    typeof value.error.message === "string"
-  ) {
-    const code = value.error.code;
-    // Never display private store data or terminal escapes from the subprocess.
-    if (typeof code === "string" && Object.hasOwn(reasons, code))
-      throw new EssenceError(code as keyof typeof reasons);
-  }
-  throw new EssenceError("transport");
+	if (!record(value) || value.id !== id || !integer(value.v)) throw new EssenceError("transport");
+	if (value.v !== 1) throw new EssenceError("unsupported_protocol");
+	if (value.ok === true && "result" in value && !("error" in value)) return value.result;
+	if (value.ok === false && !("result" in value) && record(value.error) && typeof value.error.message === "string") {
+		const code = value.error.code;
+		// Never display private store data or terminal escapes from the subprocess.
+		if (typeof code === "string" && Object.hasOwn(reasons, code))
+			throw new EssenceError(code as keyof typeof reasons);
+	}
+	throw new EssenceError("transport");
 }
 export interface Description {
-  packageVersion: string;
-  protocol: { major: number; minor: number };
-  storeFormats: { read: number[]; write: number[] };
-  capabilities: Record<string, number>;
+	packageVersion: string;
+	protocol: { major: number; minor: number };
+	storeFormats: { read: number[]; write: number[] };
+	capabilities: Record<string, number>;
 }
 export function decodeDescription(value: unknown): Description {
-  if (
-    !record(value) ||
-    !record(value.protocol) ||
-    !integer(value.protocol.major)
-  )
-    throw new EssenceError("transport");
-  if (value.protocol.major !== 1)
-    throw new EssenceError("unsupported_protocol");
-  if (
-    !integer(value.protocol.minor) ||
-    typeof value.packageVersion !== "string" ||
-    !/^[\w.+-]{1,80}$/.test(value.packageVersion) ||
-    !record(value.storeFormats) ||
-    !Array.isArray(value.storeFormats.read) ||
-    !value.storeFormats.read.every(integer) ||
-    !Array.isArray(value.storeFormats.write) ||
-    !value.storeFormats.write.every(integer) ||
-    !record(value.capabilities) ||
-    !Object.values(value.capabilities).every(integer)
-  )
-    throw new EssenceError("transport");
-  if (value.capabilities.store !== 1) throw new EssenceError("capability");
-  return value as unknown as Description;
+	if (!record(value) || !record(value.protocol) || !integer(value.protocol.major)) throw new EssenceError("transport");
+	if (value.protocol.major !== 1) throw new EssenceError("unsupported_protocol");
+	if (
+		!integer(value.protocol.minor) ||
+		typeof value.packageVersion !== "string" ||
+		!/^[\w.+-]{1,80}$/.test(value.packageVersion) ||
+		!record(value.storeFormats) ||
+		!Array.isArray(value.storeFormats.read) ||
+		!value.storeFormats.read.every(integer) ||
+		!Array.isArray(value.storeFormats.write) ||
+		!value.storeFormats.write.every(integer) ||
+		!record(value.capabilities) ||
+		!Object.values(value.capabilities).every(integer)
+	)
+		throw new EssenceError("transport");
+	if (value.capabilities.store !== 1) throw new EssenceError("capability");
+	return value as unknown as Description;
 }
 export interface Inventory {
-  kind: "legacy" | "native";
-  format: number;
-  writable: boolean;
-  migrationRequired: boolean;
-  documents: { portrait: number; landscapes: number; months: number };
+	kind: "legacy" | "native";
+	format: number;
+	writable: boolean;
+	migrationRequired: boolean;
+	documents: { portrait: number; landscapes: number; months: number };
 }
 export function decodeStore(value: unknown): Inventory {
-  if (record(value) && (value.kind === "empty" || value.kind === "missing"))
-    throw new EssenceError("not_store");
-  if (
-    !record(value) ||
-    !(value.kind === "legacy" || value.kind === "native") ||
-    !integer(value.format) ||
-    typeof value.writable !== "boolean" ||
-    typeof value.migrationRequired !== "boolean" ||
-    !record(value.documents) ||
-    ![
-      value.documents.portrait,
-      value.documents.landscapes,
-      value.documents.months,
-    ].every(integer)
-  )
-    throw new EssenceError("transport");
-  if (value.format !== (value.kind === "legacy" ? 0 : 1))
-    throw new EssenceError("unsupported_format");
-  return value as unknown as Inventory;
+	if (record(value) && (value.kind === "empty" || value.kind === "missing")) throw new EssenceError("not_store");
+	if (
+		!record(value) ||
+		!(value.kind === "legacy" || value.kind === "native") ||
+		!integer(value.format) ||
+		typeof value.writable !== "boolean" ||
+		typeof value.migrationRequired !== "boolean" ||
+		!record(value.documents) ||
+		![value.documents.portrait, value.documents.landscapes, value.documents.months].every(integer)
+	)
+		throw new EssenceError("transport");
+	if (value.format !== (value.kind === "legacy" ? 0 : 1)) throw new EssenceError("unsupported_format");
+	return value as unknown as Inventory;
 }
 
 /** Accept exactly the packed npm layout. Source, compiled and embedded entries have no companion. */
 export function companionEntry(entry: string, cwd: string): string {
-  const real = canonicalPath(entry);
-  if (
-    real &&
-    real.endsWith(
-      `${path.sep}node_modules${path.sep}trailcam${path.sep}dist${path.sep}cli.js`,
-    )
-  ) {
-    const root = path.resolve(real, "../..");
-    for (const modules of [
-      path.join(root, "node_modules"),
-      path.dirname(root),
-    ]) {
-      const candidate = path.join(modules, ESSENCE_PACKAGE, ENTRY);
-      if (!fs.existsSync(candidate)) continue;
-      if (isProjectPath(candidate, candidate, cwd)) break;
-      try {
-        if (
-          canonicalPath(candidate) === candidate &&
-          fs.statSync(candidate).isFile() &&
-          trustedPackage(path.join(modules, ESSENCE_PACKAGE))
-        )
-          return candidate;
-      } catch {
-        // Missing/unreadable package members cannot be trusted.
-      }
-      throw new EssenceError("unsafe_companion");
-    }
-  }
-  throw new EssenceError("missing");
+	const real = canonicalPath(entry);
+	if (real && real.endsWith(`${path.sep}node_modules${path.sep}trailcam${path.sep}dist${path.sep}cli.js`)) {
+		const root = path.resolve(real, "../..");
+		for (const modules of [path.join(root, "node_modules"), path.dirname(root)]) {
+			const candidate = path.join(modules, ESSENCE_PACKAGE, ENTRY);
+			if (!fs.existsSync(candidate)) continue;
+			if (isProjectPath(candidate, candidate, cwd)) break;
+			try {
+				if (
+					canonicalPath(candidate) === candidate &&
+					fs.statSync(candidate).isFile() &&
+					trustedPackage(path.join(modules, ESSENCE_PACKAGE))
+				)
+					return candidate;
+			} catch {
+				// Missing/unreadable package members cannot be trusted.
+			}
+			throw new EssenceError("unsafe_companion");
+		}
+	}
+	throw new EssenceError("missing");
 }
 function invoke(request: WireRequest, signal?: AbortSignal): Promise<unknown> {
-  const entry = companionEntry(Bun.main, process.cwd());
-  if (process.platform !== "darwin" && process.platform !== "linux")
-    throw new EssenceError("runtime");
-  const input = JSON.stringify(request);
-  if (Buffer.byteLength(input) > LIMIT)
-    throw new EssenceError("invalid_request");
-  const done = Promise.withResolvers<unknown>();
-  const child = execFile(
-    "/usr/bin/python3",
-    ["-I", "-S", "-B", entry],
-    {
-      cwd: path.resolve(entry, "../.."),
-      env: { LC_ALL: "C" },
-      signal,
-      timeout: 5000,
-      killSignal: "SIGKILL",
-      maxBuffer: LIMIT,
-      encoding: "buffer",
-    },
-    (error, stdout) => {
-      if (error) {
-        done.reject(
-          new EssenceError(error.code === "ENOENT" ? "runtime" : "transport"),
-        );
-        return;
-      }
-      try {
-        done.resolve(
-          JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(stdout)),
-        );
-      } catch {
-        done.reject(new EssenceError("transport"));
-      }
-    },
-  );
-  child.stdin?.on("error", () => done.reject(new EssenceError("transport")));
-  child.stdin?.end(input);
-  return done.promise;
+	const entry = companionEntry(Bun.main, process.cwd());
+	if (process.platform !== "darwin" && process.platform !== "linux") throw new EssenceError("runtime");
+	const input = JSON.stringify(request);
+	if (Buffer.byteLength(input) > LIMIT) throw new EssenceError("invalid_request");
+	const done = Promise.withResolvers<unknown>();
+	const child = execFile(
+		"/usr/bin/python3",
+		["-I", "-S", "-B", entry],
+		{
+			cwd: path.resolve(entry, "../.."),
+			env: { LC_ALL: "C" },
+			signal,
+			timeout: 5000,
+			killSignal: "SIGKILL",
+			maxBuffer: LIMIT,
+			encoding: "buffer",
+		},
+		(error, stdout) => {
+			if (error) {
+				done.reject(new EssenceError(error.code === "ENOENT" ? "runtime" : "transport"));
+				return;
+			}
+			try {
+				done.resolve(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(stdout)));
+			} catch {
+				done.reject(new EssenceError("transport"));
+			}
+		},
+	);
+	child.stdin?.on("error", () => done.reject(new EssenceError("transport")));
+	child.stdin?.end(input);
+	return done.promise;
 }
 export class EssenceClient {
-  constructor(readonly transport: Transport = invoke) {}
-  async request(
-    op: Operation,
-    args: Record<string, unknown>,
-    signal?: AbortSignal,
-  ) {
-    const id = crypto.randomUUID();
-    return decodeReply(
-      await this.transport({ v: 1, id, op, args }, signal),
-      id,
-    );
-  }
-  async describe() {
-    return decodeDescription(await this.request("describe", {}));
-  }
-  async inspect(path: string, signal?: AbortSignal) {
-    return decodeStore(await this.request("store.inspect", { path }, signal));
-  }
-  async create(path: string, scope: Scope) {
-    const result = decodeStore(
-      await this.request("store.create", { path, scope }),
-    );
-    if (
-      result.kind !== "native" ||
-      !result.writable ||
-      result.migrationRequired
-    )
-      throw new EssenceError("transport");
-    return result;
-  }
+	constructor(readonly transport: Transport = invoke) {}
+	async request(op: Operation, args: Record<string, unknown>, signal?: AbortSignal) {
+		const id = crypto.randomUUID();
+		return decodeReply(await this.transport({ v: 1, id, op, args }, signal), id);
+	}
+	async describe() {
+		return decodeDescription(await this.request("describe", {}));
+	}
+	async inspect(path: string, signal?: AbortSignal) {
+		return decodeStore(await this.request("store.inspect", { path }, signal));
+	}
+	async create(path: string, scope: Scope) {
+		const result = decodeStore(await this.request("store.create", { path, scope }));
+		if (result.kind !== "native" || !result.writable || result.migrationRequired) throw new EssenceError("transport");
+		return result;
+	}
 }

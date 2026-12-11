@@ -106,7 +106,12 @@ export function createTranscriptProjection(): (manager: ExtensionContext["sessio
 			const stat = fs.fstatSync(fd);
 			if (!stat.isFile() || stat.nlink !== 1) return;
 			if (process.platform !== "win32" && (stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0)) return;
-			if (cursor?.file !== file || cursor.device !== stat.dev || cursor.inode !== stat.ino || cursor.size !== stat.size) {
+			if (
+				cursor?.file !== file ||
+				cursor.device !== stat.dev ||
+				cursor.inode !== stat.ino ||
+				cursor.size !== stat.size
+			) {
 				const data = fs.readFileSync(fd, "utf8");
 				if (data && !data.endsWith("\n")) return;
 				const rows: unknown[] = Bun.JSONL.parse(data);

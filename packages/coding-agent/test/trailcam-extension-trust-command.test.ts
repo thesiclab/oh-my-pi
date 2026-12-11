@@ -57,24 +57,27 @@ testOnUnix("Trailcam records the reviewed bytes, lists their fingerprint, and re
 	});
 });
 
-testOnUnix("the launcher ignores project Bun preloads and will not approve through a linked trust directory", async () => {
-	await withProject(async (cwd, home) => {
-		const marker = path.join(cwd, "preload-ran");
-		await Bun.write(path.join(cwd, "bunfig.toml"), 'preload = ["./preload.ts"]\n');
-		await Bun.write(path.join(cwd, "preload.ts"), `await Bun.write(${JSON.stringify(marker)}, "ran");\n`);
-		const projectStore = path.join(cwd, "store");
-		await fs.mkdir(projectStore);
-		await fs.symlink(projectStore, path.join(home, ".trailcam"));
-		const file = path.join(cwd, "extension.ts");
-		await Bun.write(file, "export default () => {};\n");
+testOnUnix(
+	"the launcher ignores project Bun preloads and will not approve through a linked trust directory",
+	async () => {
+		await withProject(async (cwd, home) => {
+			const marker = path.join(cwd, "preload-ran");
+			await Bun.write(path.join(cwd, "bunfig.toml"), 'preload = ["./preload.ts"]\n');
+			await Bun.write(path.join(cwd, "preload.ts"), `await Bun.write(${JSON.stringify(marker)}, "ran");\n`);
+			const projectStore = path.join(cwd, "store");
+			await fs.mkdir(projectStore);
+			await fs.symlink(projectStore, path.join(home, ".trailcam"));
+			const file = path.join(cwd, "extension.ts");
+			await Bun.write(file, "export default () => {};\n");
 
-		const approved = await trust(cwd, home, [file], "y\n");
-		expect(approved.exit).toBe(1);
-		expect(approved.stderr).toContain("approval directory");
-		expect(await fs.readdir(projectStore)).toEqual([]);
-		expect(await Bun.file(marker).exists()).toBe(false);
-	});
-});
+			const approved = await trust(cwd, home, [file], "y\n");
+			expect(approved.exit).toBe(1);
+			expect(approved.stderr).toContain("approval directory");
+			expect(await fs.readdir(projectStore)).toEqual([]);
+			expect(await Bun.file(marker).exists()).toBe(false);
+		});
+	},
+);
 
 testOnUnix("directory approval refuses to include a symlinked dependency", async () => {
 	await withProject(async (cwd, home) => {
