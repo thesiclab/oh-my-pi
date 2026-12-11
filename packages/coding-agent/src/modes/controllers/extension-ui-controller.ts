@@ -96,6 +96,7 @@ import { getAvailableThemesWithPaths, getThemeByName, setTheme } from "../../ui/
 import { getEditorCommand, openInEditor } from "../../utils/external-editor";
 import { disambiguateDisplayLabels, sanitizeCarriageReturns } from "../../utils/render-utils";
 import { type BlockedKind, type DialogKind, holdBlockedStatus } from "../../utils/run-status";
+import { isPrivateDialog, PRIVATE_DIALOG_STATUS } from "./private-dialog";
 import { setExtensionTerminalTitle, setSessionTerminalTitle } from "../../utils/title-generator";
 import {
 	type AskDialogPrompt,
@@ -839,8 +840,13 @@ export class ExtensionUiController {
 		remote: (host: CollabHost, signal: AbortSignal) => Promise<GuestResult<T | undefined>> | null,
 	): Promise<T | undefined> {
 		const host = this.ctx.collabHost;
+		if (!host || signal?.aborted) return local(signal);
+		if (isPrivateDialog()) {
+			host.notifyPrivateDialog();
+			return local(signal);
+		}
 		const remoteAbort = new AbortController();
-		const remoteResult = host ? remote(host, linkedSignal(signal, remoteAbort)) : null;
+		const remoteResult = remote(host, linkedSignal(signal, remoteAbort));
 		if (!remoteResult) return local(signal);
 		const localAbort = new AbortController();
 		const localWinner = local(linkedSignal(signal, localAbort)).then(value => ({ remote: false, value }));
@@ -1965,6 +1971,9 @@ export class ExtensionUiController {
 		background = false,
 	): Promise<T | undefined> {
 		const { promise, resolve, reject } = Promise.withResolvers<T | undefined>();
+		// A queued dialog may be presented by a different async flow.
+		const { kind } = prompt;
+		const msg = isPrivateDialog() ? PRIVATE_DIALOG_STATUS : prompt.msg;
 		let settled = false;
 		let started = false;
 		let hide: (() => void) | undefined;
@@ -1994,7 +2003,6 @@ export class ExtensionUiController {
 			started = true;
 			this.#dialogActive = true;
 			// Held before `present` so a synchronous settle still releases it.
-			const { kind, msg } = prompt;
 			if (kind !== "user") release = holdBlockedStatus({ state: "blocked", kind, msg });
 			try {
 				hide = present(settle);

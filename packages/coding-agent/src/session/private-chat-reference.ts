@@ -5,6 +5,8 @@ import type { ReadonlySessionManager } from "./session-manager";
 
 interface PrivateChatReference {
 	model: string;
+	/** Without an explicit alias grant only the selected catalog ID may go on the wire. */
+	wireModel?: string;
 	endpoint: string;
 	read(): string | undefined;
 }
@@ -51,7 +53,7 @@ export function bindPrivateChatReference(
 		omit("the transport destination cannot be verified");
 		return undefined;
 	}
-	const wireModel = model.requestModelId ?? model.id;
+	const wireModel = source.wireModel ?? model.id;
 	return {
 		omit,
 		read(provider, id, baseUrl, outboundWireModel) {

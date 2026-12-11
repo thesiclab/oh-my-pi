@@ -119,7 +119,7 @@ it("completes a redirected request without forwarding the private reference", as
 		port: 0,
 		async fetch(request) {
 			if (new URL(request.url).pathname === "/v1/messages")
-				return Response.redirect(new URL("/upstream", request.url), 307);
+				return Response.redirect(new URL("/upstream", request.url).href, 307);
 			received.push(await request.text());
 			return new Response("completed");
 		},

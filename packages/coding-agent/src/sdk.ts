@@ -312,7 +312,12 @@ import {
 } from "./session/cache-warmer";
 import { SessionModelRestoreError } from "./session/model-restore-error";
 import { resolvePrewalkTarget } from "./session/prewalk-target";
-import { bindPrivateChatReference } from "./session/private-chat-reference";
+import {
+	bindCollabSafeReference,
+	collabSafeContext,
+	privateTurnId,
+	withoutPrivateTurnHistory,
+} from "./session/collab-private-turn";
 import { createSettingsAwareStreamFn } from "./session/settings-stream-fn";
 import { SettingsToolCallLoopGuard } from "./session/settings-tool-call-loop-guard";
 import { SnapcompactInlineTransformer } from "./session/snapcompact-inline";
@@ -3064,7 +3069,12 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 				const messages = session?.messages ?? [];
 				return buildCallContext(messages, toolCallId, source, resolveToolCallIntent(messages, toolCallId));
 			},
-			getContextMessages: () => convertToLlm(session?.messages ?? [], session?.model, secrets.obfuscator),
+			getContextMessages: () =>
+				convertToLlm(
+					withoutPrivateTurnHistory(sessionManager, session?.messages ?? []),
+					session?.model,
+					secrets.obfuscator,
+				),
 			noteEvalPreludeCall: name => session?.noteEvalPreludeCall(name),
 			setWorkPoolYieldItems: items => session.setWorkPoolYieldItems(items),
 			getCheckpointState: () => session.getCheckpointState(),
@@ -5245,6 +5255,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 		};
 
 		const transformContext = async (messages: AgentMessage[], signal?: AbortSignal) => {
+			messages = collabSafeContext(sessionManager, messages, agent.state.model);
 			// Descriptions recorded by older versions were made for the model active back then; the provider
 			// transform describes each image for the model actually receiving it.
 			const current = messages.some(isLegacyImageDescription)
@@ -5593,8 +5604,8 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 				const stream = primaryStreamFn(streamModel, context, {
 					...merged,
 					...request.instrument(merged),
-					privateChat: bindPrivateChatReference(sessionManager, streamModel, message =>
-						session.emitNotice("info", message),
+					privateChat: bindCollabSafeReference(sessionManager, streamModel, message =>
+						session.emitNotice("info", message, "private-chat"),
 					),
 					...(fallbackCreditRedemption !== undefined ? { fallbackCreditRedemption } : {}),
 					onPayload: (payload, payloadModel, signal) => {
@@ -5612,7 +5623,8 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 				// loop (side-channel, advisor, and maintenance requests use
 				// dedicated wrappers), so it owns the warmer. The replay omits the
 				// one-shot fallback-credit redemption.
-				session.startCacheWarming(streamModel, context, merged);
+				if (privateTurnId(sessionManager)) cacheWarmer?.cancel();
+				else session.startCacheWarming(streamModel, context, merged);
 				return stream;
 			},
 			cursorExecHandlers,
@@ -6819,7 +6831,8 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 					...captureOptions,
 					cwd: sessionManager.getCwd(),
 					cwdResolver: () => sessionManager.getCwd(),
-					convertToLlm: convertToLlmFinal,
+					convertToLlm: (messages, reader) =>
+						convertToLlmFinal(withoutPrivateTurnHistory(sessionManager, messages), reader),
 					transformContext: async messages => wrapSteeringForModel(messages),
 					// The primary's chain and reminder placements, so the capture matches its cached prompt.
 					transformProviderContext: createTransformProviderContext({

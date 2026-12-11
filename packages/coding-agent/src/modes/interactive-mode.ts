@@ -248,6 +248,7 @@ import { CleanseCommandController } from "./controllers/cleanse-command-controll
 import { CommandController } from "./controllers/command-controller";
 import { EventController } from "./controllers/event-controller";
 import { ExtensionUiController } from "./controllers/extension-ui-controller";
+import { isPrivateDialog, PRIVATE_DIALOG_STATUS } from "./controllers/private-dialog";
 import { InputController } from "./controllers/input-controller";
 import { LiveCommandController } from "./controllers/live-command-controller";
 import { MCPCommandController } from "./controllers/mcp-command-controller";
@@ -6146,7 +6147,10 @@ export class InteractiveMode implements InteractiveModeContext {
 		const pending = this.#pendingPlanReview;
 		// Bind the mirror to this room and review, not a successor. Replacing its request ID on an
 		// edit or tier change prevents a guest approving a plan or set of choices it hasn't seen.
-		const host = this.collabHost;
+		// Host input can refresh the review outside the async scope that opened it.
+		const privateReview = isPrivateDialog();
+		const host = privateReview ? undefined : this.collabHost;
+		if (privateReview) this.collabHost?.notifyPrivateDialog();
 		let guestReview: AbortController | undefined;
 		let guestApprovedContent: string | undefined;
 		const refreshGuestReview = (): void => {
@@ -6261,7 +6265,11 @@ export class InteractiveMode implements InteractiveModeContext {
 			() => requestDelivered.resolve(),
 			() => requestDelivered.resolve(),
 		);
-		const release = holdBlockedStatus({ state: "blocked", kind: "permission", msg: `Review plan: ${details.title}` });
+		const release = holdBlockedStatus({
+			state: "blocked",
+			kind: "permission",
+			msg: privateReview ? PRIVATE_DIALOG_STATUS : `Review plan: ${details.title}`,
+		});
 		const choice = await choicePromise.finally(() => {
 			guestReview?.abort();
 			release();

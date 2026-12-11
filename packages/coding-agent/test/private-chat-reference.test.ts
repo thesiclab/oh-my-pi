@@ -19,22 +19,26 @@ it.each(["anthropic", "openai-codex"] as const)(
 	async provider => {
 		const bodies: string[] = [];
 		const anthropic = provider === "anthropic";
-		const response = anthropic
-			? textEvents("ok")
-					.map(e => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`)
-					.join("")
-			: createCompletedCodexSse("ok");
 		using server = Bun.serve({
 			hostname: "127.0.0.1",
 			port: 0,
 			async fetch(request) {
-				bodies.push(await request.text());
-				return sseResponse(response);
+				const body = await request.text();
+				bodies.push(body);
+				const reply = body.includes(sentinel) ? sentinel : "ok";
+				return sseResponse(
+					anthropic
+						? textEvents(reply)
+								.map(e => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`)
+								.join("")
+						: createCompletedCodexSse(reply),
+				);
 			},
 		});
 		const model = {
 			...(anthropic ? getBundledModel("anthropic", "claude-sonnet-4-5") : createSseTestModel(server.url.origin)),
 			baseUrl: server.url.origin,
+			requestModelId: "approved-wire-alias",
 			preferWebsockets: false,
 		};
 		await using kit = new LeanSessionKit("private-chat-", { keys: [provider] });
@@ -49,11 +53,13 @@ it.each(["anthropic", "openai-codex"] as const)(
 			cacheWarming: "off",
 		});
 		const sentinel = "private-reference-not-for-maintenance";
-		setPrivateChatReference(session.sessionManager, {
+		const reference = {
 			model: `${provider}/${model.id}`,
+			wireModel: model.requestModelId,
 			endpoint: new Bun.CryptoHasher("sha256").update(privateChatBaseUrl(model)!).digest("hex"),
 			read: () => sentinel,
-		});
+		};
+		setPrivateChatReference(session.sessionManager, reference);
 		const warming = spyOn(session, "startCacheWarming");
 		const notices = spyOn(session, "emitNotice");
 		try {
@@ -85,6 +91,9 @@ it.each(["anthropic", "openai-codex"] as const)(
 			} finally {
 				await fs.rm(dump!);
 			}
+			expect(warming).not.toHaveBeenCalled();
+			setPrivateChatReference(session.sessionManager, undefined);
+			await session.prompt("public turn after closing the private reference");
 			const [warmModel, context, options] = warming.mock.calls.at(-1)!;
 			bodies.length = 0;
 			await completeSimple(warmModel, context, {
@@ -102,6 +111,12 @@ it.each(["anthropic", "openai-codex"] as const)(
 				expect(bodies.length).toBeGreaterThan(0);
 				expect(bodies.join("")).not.toContain(sentinel);
 			}
+			setPrivateChatReference(session.sessionManager, reference);
+			session.agent.setModel({ ...model, requestModelId: "unapproved-wire-alias" });
+			bodies.length = 0;
+			await session.prompt("use the changed alias");
+			expect(bodies.length).toBeGreaterThan(0);
+			expect(bodies.join("")).not.toContain(sentinel);
 			session.agent.setModel({
 				...model,
 				baseUrl: `${server.url.origin}/other`,
