@@ -267,6 +267,8 @@ export class ExtensionUiController {
 			timeoutStartsOnPresentation: true,
 			supportsEditor: true,
 			select: (title, options, dialogOptions) => this.showCollabAwareSelector(title, options, dialogOptions),
+			selectLocal: (title, options, dialogOptions) =>
+				this.showHookSelector(title, options, dialogOptions, { kind: "user", literalDescriptions: true }),
 			confirm: (title, message, dialogOptions) => this.showHookConfirm(title, message, dialogOptions),
 			input: (title, placeholder, dialogOptions) => this.showHookInput(title, placeholder, dialogOptions),
 			askDialog: (questions, dialogOptions) => this.showAskDialog(questions, dialogOptions),
@@ -1593,7 +1595,7 @@ export class ExtensionUiController {
 		title: string,
 		options: ExtensionUISelectItem[],
 		dialogOptions?: InteractiveSelectorDialogOptions,
-		extra?: { slider?: HookSelectorSlider; kind?: DialogKind },
+		extra?: { slider?: HookSelectorSlider; kind?: DialogKind; literalDescriptions?: boolean },
 	): Promise<string | undefined> {
 		return this.#presentDialog(
 			{
@@ -1623,6 +1625,7 @@ export class ExtensionUiController {
 							onLeft: thenCancel("onLeft"),
 							onRight: thenCancel("onRight"),
 							maxVisible,
+							literalDescriptions: extra?.literalDescriptions,
 							slider: extra?.slider,
 						}),
 					focusKind("picker", "list"),

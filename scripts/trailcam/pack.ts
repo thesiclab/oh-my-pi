@@ -105,6 +105,8 @@ async function pack(args: readonly string[]): Promise<void> {
 		for (const file of [
 			"package.json",
 			"index.ts",
+			"api.ts",
+			"tiers.ts",
 			"indicator.ts",
 			"guard.ts",
 			"mcp.json",

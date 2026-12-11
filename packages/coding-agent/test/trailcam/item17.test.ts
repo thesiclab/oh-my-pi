@@ -186,7 +186,7 @@ test("the window shortcut requests a ceremony once, not a grant; the open window
 			throw new Error("unexpected browser");
 		},
 		async (_origin, route) => {
-			calls.push(route);
+			calls.push(typeof route === "string" ? route : "tier/begin");
 			return route === "reviews" ? { ...snapshot(), ok: true, v: 1 } : started.promise;
 		},
 	);
