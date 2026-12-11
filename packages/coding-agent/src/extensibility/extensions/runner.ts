@@ -2557,6 +2557,7 @@ export class ExtensionRunner {
 								const prior = result as SessionStopEventResult;
 								result = {
 									continue: true,
+									...(prior.textOnly || stopResult.textOnly ? { textOnly: true } : {}),
 									additionalContext: `${prior.additionalContext || prior.reason}\n\n${continuationContext}`,
 								};
 							} else {

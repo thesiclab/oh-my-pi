@@ -1,0 +1,285 @@
+import { decodeKey } from "@oh-my-pi/pi-tui/driver/input/keys";
+import { isRecord } from "@oh-my-pi/pi-utils";
+import { withFileLock } from "@oh-my-pi/pi-utils/file-lock";
+import type { ExtensionUIContext } from "../../extensibility/extensions/types";
+import { wrapTextWithAnsi } from "../../utils/text-width";
+import { EssenceError, type Description, type EssenceClient, type Operation } from "./client";
+import { storeIdentity, type Consent, type EssenceProfile } from "./consent";
+
+export type Bound = Exclude<Consent, { mode: "off" }>;
+export const line = (s: string) => s.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "�");
+export function requireWire(ok: unknown): asserts ok {
+	if (!ok) throw new EssenceError("transport");
+}
+/** Keep the selected store and scope pinned across a dialog, including the final write. */
+export function boundCall(
+	profile: EssenceProfile,
+	saved: Bound,
+	client: EssenceClient,
+	op: Operation,
+	args: Record<string, unknown>,
+	stillAuthorized?: () => boolean,
+) {
+	return withFileLock(profile.file, async () => {
+		const now = profile.read();
+		if (
+			!now ||
+			(stillAuthorized && !stillAuthorized()) ||
+			now.mode !== saved.mode ||
+			now.path !== saved.path ||
+			now.scope !== saved.scope ||
+			(op === "check.evaluate" && JSON.stringify(now.checks) !== JSON.stringify(saved.checks)) ||
+			JSON.stringify(now.learning) !== JSON.stringify(saved.learning)
+		)
+			throw new Error("Profile changed. Reopen /essence.");
+		return client.request(op, { ...args, path: saved.path });
+	});
+}
+/** Only a confirmed, currently bound profile-owned store may roll back its journal. */
+export async function recoverOwnedChange(
+	ui: Pick<ExtensionUIContext, "confirm">,
+	profile: EssenceProfile,
+	saved: Bound,
+	client: EssenceClient,
+	engine: Description,
+	active: () => boolean,
+) {
+	if (
+		saved.mode !== "fresh" ||
+		saved.path !== profile.freshPath ||
+		engine.capabilities.proposal !== 1 ||
+		!engine.storeFormats.write.includes(1)
+	)
+		return false;
+	const identity = storeIdentity(saved.path);
+	if (
+		!(await ui.confirm(
+			"Recover interrupted change?",
+			`Recover the unfinished transaction in this profile’s own store?\n${line(saved.path)}\nConflicting edits will not be overwritten.`,
+		))
+	)
+		return false;
+	const result = await boundCall(
+		profile,
+		saved,
+		client,
+		"proposal.recover",
+		{},
+		() => active() && storeIdentity(saved.path) === identity,
+	);
+	requireWire(isRecord(result) && typeof result.recovered === "boolean");
+	return true;
+}
+function summary(item: unknown, profileId: string) {
+	requireWire(
+		isRecord(item) &&
+			typeof item.proposalId === "string" &&
+			["pending", "approved", "rejected"].includes(String(item.status)),
+	);
+	const s = item.source,
+		m = item.model;
+	requireWire(
+		isRecord(s) &&
+			s.profileId === profileId &&
+			typeof s.sessionId === "string" &&
+			typeof s.branchId === "string" &&
+			typeof s.firstId === "string" &&
+			typeof s.lastId === "string" &&
+			Number.isSafeInteger(s.start) &&
+			Number.isSafeInteger(s.end) &&
+			isRecord(m) &&
+			typeof m.provider === "string" &&
+			typeof m.id === "string",
+	);
+	return {
+		id: item.proposalId,
+		status: String(item.status),
+		source: `${line(s.sessionId)} / ${line(s.branchId)}`,
+		range: `${s.start}–${s.end} (${line(s.firstId)} → ${line(s.lastId)})`,
+		model: `${line(m.provider)}/${line(m.id)}`,
+	};
+}
+function delta(input: unknown, reverse: boolean): string[] {
+	requireWire(Array.isArray(input));
+	if (!input.length) return ["No edits. Approval marks only this source range as processed."];
+	return input.flatMap(c => {
+		requireWire(
+			isRecord(c) &&
+				typeof c.documentId === "string" &&
+				typeof c.sectionId === "string" &&
+				typeof c.before === "string" &&
+				typeof c.after === "string" &&
+				typeof c.reason === "string",
+		);
+		const [before, after] = reverse ? [c.after, c.before] : [c.before, c.after];
+		return [
+			`Target: ${line(c.documentId)} / ${line(c.sectionId)}`,
+			`Reason: ${line(c.reason)}`,
+			...(before ? before.split("\n").map(s => `− ${line(s)}`) : []),
+			...(after ? after.split("\n").map(s => `+ ${line(s)}`) : []),
+			"",
+		];
+	});
+}
+type Choice = "approve" | "reject" | "undo";
+type ReviewUI = Pick<ExtensionUIContext, "custom" | "select" | "notify">;
+/** A local, scrollable view: never send private diffs to a collab select dialog or chat history. */
+async function inspectDiff(ui: ReviewUI, text: string[], mode: "pending" | "preview" | "read") {
+	return ui.custom<Choice | undefined>(
+		(host, theme, _keys, done) => {
+			let width = 0,
+				rows: string[] = [],
+				top = 0,
+				height = 1;
+			return {
+				render(w) {
+					if (width !== w) {
+						width = w;
+						rows = text.flatMap(s => wrapTextWithAnsi(s, Math.max(1, w)));
+					}
+					height = Math.max(1, host.size().rows - 5);
+					top = Math.min(top, Math.max(0, rows.length - height));
+					return [
+						theme.bold(mode === "preview" ? "Essence • Undo preview" : "Essence • Learned change"),
+						...rows.slice(top, top + height),
+						"",
+						`${mode === "pending" ? "a Approve  r Reject  " : mode === "preview" ? "u Undo  " : ""}↑/↓ Scroll  Esc Back`,
+					];
+				},
+				handleInput(raw) {
+					const event = decodeKey(raw, { kitty: true, backspaceIsCtrl: false });
+					if (!event || event.kind === "release") return;
+					const key = event.id;
+					if (key === "escape" || key === "q") return done(undefined);
+					if (mode === "pending" && (key === "a" || key === "r")) return done(key === "a" ? "approve" : "reject");
+					if (mode === "preview" && key === "u") return done("undo");
+					const distance = (
+						{
+							up: -1,
+							k: -1,
+							down: 1,
+							j: 1,
+							pageUp: -height,
+							pageDown: height,
+							space: height,
+						} as Record<string, number>
+					)[key];
+					if (distance) {
+						top = Math.max(0, Math.min(Math.max(0, rows.length - height), top + distance));
+						host.requestRender();
+					}
+				},
+			};
+		},
+		{ overlay: true, fullscreen: true },
+	);
+}
+export async function reviewChanges(
+	ui: ReviewUI,
+	profile: EssenceProfile,
+	saved: Bound,
+	client: EssenceClient,
+	engine: Description,
+	retry: () => Promise<void>,
+) {
+	// History operations can perform journal recovery. Never open them on a read-only external store.
+	if (saved.mode !== "fresh")
+		return ui.notify("Changes requires a writable native store; this binding is read-only.", "info");
+	const call = (op: Operation, args: Record<string, unknown>) => boundCall(profile, saved, client, op, args);
+	const section = await ui.select("Essence • Changes", [
+		"Learned changes",
+		"Undo history",
+		"Retry failed learning…",
+		"Back",
+	]);
+	if (section === "Retry failed learning…") return retry();
+	if (section !== "Learned changes" && section !== "Undo history") return;
+	const history = section === "Undo history";
+	if (engine.capabilities[history ? "history" : "proposal"] !== 1)
+		return ui.notify(`Companion lacks ${history ? "history" : "proposal"} v1.`, "warning");
+	try {
+		let offset = 0;
+		for (;;) {
+			const list = await call(history ? "history.list" : "proposal.list", {
+				profileId: profile.name,
+				offset,
+				limit: 12,
+			});
+			requireWire(
+				isRecord(list) &&
+					Array.isArray(list.items) &&
+					list.items.length <= 12 &&
+					(list.nextOffset === null || list.nextOffset === offset + 12),
+			);
+			const items = list.items.map((raw: unknown, index: number) => {
+				const s = summary(raw, profile.name);
+				requireWire(
+					isRecord(raw) &&
+						(!history ||
+							(typeof raw.transactionId === "string" &&
+								["approve", "reject", "undo"].includes(String(raw.kind)))),
+				);
+				return {
+					s,
+					tx: raw.transactionId,
+					kind: raw.kind,
+					label: `${offset + index + 1}. ${history ? raw.kind : s.status} · ${s.source} · ${s.model}`,
+				};
+			});
+			const selected = await ui.select(`Essence • ${section}${items.length ? "" : " — none yet"}`, [
+				...items.map(i => i.label),
+				...(list.nextOffset !== null ? ["Next page"] : []),
+				...(offset ? ["Previous page"] : []),
+				"Back",
+			]);
+			if (selected === "Next page" && typeof list.nextOffset === "number") {
+				offset = list.nextOffset;
+				continue;
+			}
+			if (selected === "Previous page" && offset) {
+				offset -= 12;
+				continue;
+			}
+			const item = items.find(i => i.label === selected);
+			if (!item) return;
+			const preview = history && item.kind === "approve";
+			const r = preview
+				? await call("history.previewUndo", { transactionId: item.tx })
+				: await call("proposal.review", { proposalId: item.s.id });
+			requireWire(isRecord(r) && (preview ? r.transactionId === item.tx : r.proposalId === item.s.id));
+			const s = preview ? item.s : summary(r, profile.name);
+			const action = await inspectDiff(
+				ui,
+				[
+					`Source: ${s.source}`,
+					`Range: ${s.range}`,
+					`Model: ${s.model}`,
+					`Outcome: ${history ? item.kind : s.status}`,
+					"",
+					...delta(r.changes, history && item.kind === "undo"),
+				],
+				preview ? "preview" : !history && s.status === "pending" ? "pending" : "read",
+			);
+			if (!action) continue;
+			if (action === "undo") {
+				const undone = await call("history.undo", { transactionId: item.tx });
+				requireWire(isRecord(undone) && undone.undoOf === item.tx && typeof undone.transactionId === "string");
+				ui.notify("Undone. The source range will not be replayed.", "info");
+			} else {
+				const expected = action === "approve" ? "approved" : "rejected";
+				const result = await call(action === "approve" ? "proposal.approve" : "proposal.reject", {
+					proposalId: s.id,
+				});
+				requireWire(isRecord(result) && result.proposalId === s.id && result.status === expected);
+				ui.notify(`Change ${expected}.`, "info");
+			}
+			return;
+		}
+	} catch (error) {
+		if (!(error instanceof EssenceError) || error.code !== "conflict") throw error;
+		ui.notify(
+			"Conflict: the change no longer matches the store. No files were overwritten. Reopen Changes to inspect it.",
+			"warning",
+		);
+	}
+}

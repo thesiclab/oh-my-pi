@@ -1,0 +1,265 @@
+import { isRecord } from "@oh-my-pi/pi-utils";
+import { parseTextSignature } from "@oh-my-pi/pi-ai/providers/openai-shared";
+import type { ExtensionAPI, ExtensionUIContext } from "../../extensibility/extensions/types";
+import type { SessionStopEvent } from "../../extensibility/shared-events";
+import type { Description, EssenceClient } from "./client";
+import type { Consent, EssenceProfile } from "./consent";
+import type { LearningOwners, OwnerChoice } from "./learning-owners";
+import { boundCall, line, requireWire, type Bound } from "./review";
+
+type Outcome = "requested" | "completed" | "interrupted" | "failed";
+type Fired = { token: string; id: string; reason: string; outcome: Outcome };
+export type CheckSettings = {
+	enabled: boolean;
+	owners: Record<string, OwnerChoice>;
+	last?: Fired;
+};
+export function validChecks(v: unknown): v is CheckSettings {
+	return (
+		isRecord(v) &&
+		typeof v.enabled === "boolean" &&
+		isRecord(v.owners) &&
+		Object.entries(v.owners).every(
+			([key, c]) => /^[a-f0-9]{64}$/.test(key) && (c === "replace" || c === "compatibility" || c === "unrelated"),
+		) &&
+		(v.last === undefined ||
+			(isRecord(v.last) &&
+				typeof v.last.token === "string" &&
+				typeof v.last.id === "string" &&
+				typeof v.last.reason === "string" &&
+				["requested", "completed", "failed", "interrupted"].includes(String(v.last.outcome))))
+	);
+}
+function rules(v: unknown) {
+	requireWire(isRecord(v) && Array.isArray(v.rules) && v.rules.length <= 64 && typeof v.baseHash === "string");
+	return {
+		baseHash: v.baseHash,
+		items: v.rules.map((r: unknown) => {
+			requireWire(
+				isRecord(r) &&
+					typeof r.id === "string" &&
+					typeof r.enabled === "boolean" &&
+					typeof r.reason === "string" &&
+					(r.examples === undefined ||
+						(Array.isArray(r.examples) && r.examples.every(x => typeof x === "string"))),
+			);
+			return {
+				id: r.id,
+				reason: r.reason,
+				enabled: r.enabled,
+				examples: (r.examples ?? []) as string[],
+			};
+		}),
+	};
+}
+export function checkStatus(saved: Bound) {
+	const last = saved.checks?.last;
+	return `Checks: ${saved.checks?.enabled ? "on" : "off"} · Last fired: ${last ? `${line(last.id)} — ${line(last.reason)} (${last.outcome})` : "none"}`;
+}
+export function onNewCheckInput(pi: ExtensionAPI, current: () => NativeChecks | undefined) {
+	// before_agent_start also prepares hidden, agent-authored continuations.
+	// Interrupt only when a real user message enters the conversation.
+	pi.on("message_start", ({ message }) => {
+		if (
+			(message.role === "user" && message.attribution === "user" && !message.synthetic) ||
+			(message.role === "custom" && message.attribution === "user")
+		)
+			return current()?.interrupt();
+	});
+}
+export class NativeChecks {
+	#active?: string;
+	#choices?: string;
+	#generation = 0;
+	#lastUser?: { session: string; timestamp: number };
+	#pending?: {
+		path: string;
+		token: string;
+		signal: AbortSignal;
+		abort: () => void;
+	};
+	constructor(
+		readonly profile: EssenceProfile,
+		readonly client: EssenceClient,
+		readonly owners: LearningOwners,
+	) {}
+	activate(saved?: Consent, engine?: Description) {
+		const active = saved?.mode === "fresh" && engine?.capabilities.check === 1 && saved.checks?.enabled;
+		this.#active = active ? saved.path : undefined;
+		this.#choices = active ? JSON.stringify(saved.checks!.owners) : undefined;
+		this.owners.activateEvents(["Stop"], active ? saved.checks!.owners : undefined);
+	}
+	async menu(ui: ExtensionUIContext, saved: Bound, engine: Description) {
+		if (engine.capabilities.check !== 1) return ui.notify("Checks unavailable: companion lacks check v1.", "warning");
+		const settings = saved.checks ?? { enabled: false, owners: {} };
+		const list = rules(await boundCall(this.profile, saved, this.client, "check.list", {}));
+		const master = settings.enabled ? "Turn all checks off" : "Enable native checks…";
+		const labels = list.items.map((r, i) => `${i + 1}. ${r.enabled ? "On" : "Off"} · ${line(r.id)}`);
+		const choice = await ui.select(
+			[
+				"Essence • Checks",
+				checkStatus(saved),
+				`Stop owner: ${this.owners.status("Stop")}`,
+				"The first answer may already have streamed. At most one correction.",
+			].join("\n"),
+			[
+				...(saved.mode === "fresh" ? [master, ...(settings.enabled ? ["Choose Stop owner…"] : [])] : []),
+				...labels,
+				"Back",
+			],
+		);
+		if (saved.mode === "fresh" && (choice === master || choice === "Choose Stop owner…")) {
+			const enabled = choice !== "Turn all checks off";
+			const owners = enabled ? await this.owners.choose(ui, ["Stop"]) : settings.owners;
+			if (!owners) return;
+			const next = { ...saved, checks: { ...settings, enabled, owners } };
+			await this.profile.save(saved, next);
+			this.activate(next, engine);
+			return;
+		}
+		const item = list.items[labels.indexOf(choice ?? "")];
+		if (!item) return;
+		const toggle = item.enabled ? "Turn rule off" : "Turn rule on";
+		const decision = await ui.select(
+			[
+				line(item.id),
+				line(item.reason),
+				...item.examples.map(e => `Example: ${line(e)}`),
+				...(saved.mode === "read-only" ? ["Read-only store"] : []),
+			].join("\n"),
+			saved.mode === "fresh" ? [toggle, "Back"] : ["Back"],
+		);
+		if (decision !== toggle || saved.mode !== "fresh") return;
+		const set = await boundCall(this.profile, saved, this.client, "check.set", {
+			id: item.id,
+			enabled: !item.enabled,
+			baseHash: list.baseHash,
+		});
+		requireWire(
+			isRecord(set) && set.id === item.id && set.enabled === !item.enabled && typeof set.baseHash === "string",
+		);
+		ui.notify(`${line(item.id)} ${set.enabled ? "enabled" : "disabled"}.`, "info");
+	}
+	interrupt() {
+		this.#generation++;
+		return this.finish("interrupted");
+	}
+	async finish(outcome: Outcome) {
+		const p = this.#pending;
+		if (!p) return;
+		this.#pending = undefined;
+		p.signal.removeEventListener("abort", p.abort);
+		const saved = this.profile.read();
+		if (saved?.mode !== "fresh" || saved.path !== p.path || saved.checks?.last?.token !== p.token) return;
+		await this.profile.save(saved, {
+			...saved,
+			checks: { ...saved.checks, last: { ...saved.checks.last, outcome } },
+		});
+	}
+	async settle(e: SessionStopEvent, ui: Pick<ExtensionUIContext, "notify">) {
+		const generation = this.#generation;
+		if (e.stop_hook_active) {
+			const last = e.last_assistant_message;
+			await this.finish(
+				e.signal.aborted || last?.role !== "assistant" || last.stopReason === "aborted"
+					? "interrupted"
+					: last.stopReason === "stop" && last.content.some(p => p.type === "text" && p.text.trim())
+						? "completed"
+						: "failed",
+			);
+			return;
+		}
+		if (!this.#active || !e.session_file || e.signal.aborted) return;
+		const msg = e.last_assistant_message;
+		if (msg?.role !== "assistant" || msg.stopReason !== "stop") return;
+		const user = e.messages.findLast(m => m.role === "user" || (m.role === "custom" && m.attribution === "user"));
+		if (
+			user?.role !== "user" ||
+			user.attribution !== "user" ||
+			user.synthetic ||
+			user.parentIrc ||
+			(this.#lastUser?.session === e.session_id && this.#lastUser.timestamp === user.timestamp)
+		)
+			return;
+		this.#lastUser = { session: e.session_id, timestamp: user.timestamp };
+		const saved = this.profile.read();
+		if (saved?.mode !== "fresh" || saved.path !== this.#active || !saved.checks?.enabled) {
+			this.activate();
+			return;
+		}
+		if (JSON.stringify(saved.checks.owners) !== this.#choices) return;
+		if (!this.owners.native("Stop")) return;
+		const list = rules(await this.client.request("check.list", { path: saved.path }));
+		const enabledIds = list.items.filter(r => r.enabled).map(r => r.id);
+		if (!enabledIds.length || e.signal.aborted) return;
+		const reply = msg.content
+			.filter(
+				p =>
+					p.type === "text" &&
+					(!p.textSignature || (parseTextSignature(p.textSignature)?.phase ?? "final_answer") === "final_answer"),
+			)
+			.map(p => (p.type === "text" ? p.text : ""))
+			.join("\n");
+		const userText = user.richText
+			? user.richText.map(p => (typeof p === "string" ? p : p.type === "md" ? p.data : " ")).join("")
+			: typeof user.content === "string"
+				? user.content
+				: user.content
+						.filter(p => p.type === "text")
+						.map(p => p.text)
+						.join("\n");
+		if (!reply.trim()) return;
+		if (reply.length > 65536 || userText.length > 65536) {
+			ui.notify("Essence check skipped: turn exceeds local check size limit.", "info");
+			return;
+		}
+		if (e.signal.aborted || generation !== this.#generation) return;
+		const result = await boundCall(this.profile, saved, this.client, "check.evaluate", {
+			enabledIds,
+			reply,
+			userText,
+		});
+		requireWire(isRecord(result));
+		if (result.fired === null || e.signal.aborted || generation !== this.#generation) return;
+		const f = result.fired;
+		requireWire(
+			isRecord(f) &&
+				typeof f.id === "string" &&
+				enabledIds.includes(f.id) &&
+				typeof f.reason === "string" &&
+				f.reason.length > 0 &&
+				f.reason.length <= 2048,
+		);
+		// Saving the request compares the exact consent generation again under the profile lock.
+		const last: Fired = {
+			id: f.id,
+			reason: f.reason,
+			token: crypto.randomUUID(),
+			outcome: "requested",
+		};
+		await this.profile.save(saved, {
+			...saved,
+			checks: { ...saved.checks, last },
+		});
+		const abort = () => {
+			void this.finish("interrupted").catch(() => ui.notify("Could not record interrupted correction.", "warning"));
+		};
+		this.#pending = {
+			path: saved.path,
+			token: last.token,
+			signal: e.signal,
+			abort,
+		};
+		if (e.signal.aborted || generation !== this.#generation) {
+			await this.finish("interrupted");
+			return;
+		}
+		e.signal.addEventListener("abort", abort, { once: true });
+		ui.notify(`Essence • ${line(f.id)}: ${line(f.reason)} · requesting one correction`, "info");
+		return {
+			continue: true,
+			textOnly: true,
+			additionalContext: `Revise the preceding answer once to address this local style check. Do not take external actions. Check: ${JSON.stringify({ id: last.id, reason: last.reason })}`,
+		};
+	}
+}

@@ -205,7 +205,9 @@ beforeEach(async () => {
 		ui: {
 			notify: (s: string) => notices.push(s),
 			select: async (title: string, choices: string[]) =>
-				title.startsWith("Learning:") ? "Retry failed or interrupted range" : choices.at(-1),
+				title.startsWith("Learning:")
+					? "Retry failed or interrupted range"
+					: choices.filter(choice => choice !== "Back").at(-1),
 			confirm: async () => true,
 		},
 		modelRegistry: {

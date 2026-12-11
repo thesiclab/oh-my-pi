@@ -638,6 +638,8 @@ export interface SessionBeforeShutdownResult {
 export interface SessionStopEventResult {
 	/** Continue the main session with additional context before settling */
 	continue?: boolean;
+	/** Restrict this continuation to one completed text request without tools. */
+	textOnly?: boolean;
 	/** OMP-native model-visible context for the continuation */
 	additionalContext?: string;
 	/** Claude/Codex-compatible block decision; maps to a continuation */

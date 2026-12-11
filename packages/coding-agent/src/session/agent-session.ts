@@ -1737,6 +1737,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	#inFlightSettledCallbacks: Array<() => void | Promise<void>> = [];
 	#sessionStopContinuationCount = 0;
 	#sessionStopHookActive = false;
+	#removeTextOnlyStopGate?: () => void;
 	readonly #secrets: SessionSecrets;
 
 	get #obfuscator(): SecretObfuscator | undefined {
@@ -4082,6 +4083,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	 *   3. else undefined.
 	 */
 	nextToolChoiceDirective(): ToolChoiceDirective | undefined {
+		if (this.#removeTextOnlyStopGate) return "none";
 		const hard = this.#nextHardToolChoice();
 		if (hard !== undefined) return hard;
 		const head = this.#toolChoiceQueue.peekPendingHead();
@@ -6152,6 +6154,18 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			// outside the session transcript (issue #6177).
 			logTurnError(msg);
 
+			// A text-only correction gets one provider request, even when that
+			// request fails, returns tools instead of prose, or produces no text.
+			if (
+				this.#removeTextOnlyStopGate &&
+				(msg.stopReason !== "stop" || !msg.content.some(p => p.type === "text" && p.text.trim()))
+			) {
+				this.#resetSessionStopContinuationState();
+				this.#recovery.resolveRetry();
+				endLoop();
+				return;
+			}
+
 			// Invalidate GitHub Copilot credentials on a hard auth failure (401, or an
 			// expired/revoked token) so stale tokens aren't reused on the next request.
 			// Account usage caps and concurrency caps leave the credential valid: the
@@ -6896,6 +6910,13 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	 * non-loop execution still emit there).
 	 */
 	async #beforeToolCall(ctx: BeforeToolCallContext, signal?: AbortSignal): Promise<BeforeToolCallResult | undefined> {
+		if (this.#removeTextOnlyStopGate) {
+			this.agent.abort();
+			return {
+				block: true,
+				reason: "A text-only continuation cannot execute tools.",
+			};
+		}
 		const runner = this.#extensionRunner;
 		runner?.markLoopToolCall?.(ctx.toolCall.id, ctx.tool.name);
 		const ttsrResult = await this.#ttsr.beforeToolCall(ctx);
@@ -6975,6 +6996,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	}
 
 	#resetSessionStopContinuationState(): void {
+		this.#removeTextOnlyStopGate?.();
+		this.#removeTextOnlyStopGate = undefined;
 		this.#sessionStopContinuationCount = 0;
 		this.#sessionStopHookActive = false;
 	}
@@ -7199,6 +7222,21 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		}
 		if (result?.decision !== "block") this.#sessionStopContinuationCount++;
 		this.#sessionStopHookActive = true;
+		this.#removeTextOnlyStopGate?.();
+		this.#removeTextOnlyStopGate = undefined;
+		if (result?.textOnly) {
+			let sent = false;
+			this.#removeTextOnlyStopGate = this.agent.addBeforeModelCall(context => {
+				if (sent)
+					return {
+						stop: true,
+						reason: "The single text-only continuation has ended.",
+					};
+				context.tools = [];
+				context.inactiveTools = [];
+				sent = true;
+			});
+		}
 		this.#queueHiddenNextTurnMessage(
 			{
 				role: "custom",

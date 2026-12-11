@@ -202,9 +202,10 @@ export class LearningRuntime {
 			await this.#process(a, w, false);
 		}
 	}
-	async #recover(a: Active, w: Work, from: "attempted" | "failed"): Promise<void> {
+	/** Settles a possibly sent range without sending it again. False when the range or consent changed first. */
+	async #recover(a: Active, w: Work, from: "attempted" | "failed"): Promise<boolean> {
 		const { queue: q, grant: g, store, ctx, abort } = a;
-		if (!q.current(w, from)) return;
+		if (!q.current(w, from)) return false;
 		if (w.storeId !== g.storeId || w.profileId !== this.profile.name) throw new SynthesisError("consent_changed");
 		const state = await this.client.request(
 			"proposal.status",
@@ -217,7 +218,7 @@ export class LearningRuntime {
 				"Essence: no matching recorded proposal; a possibly sent range will not be sent again.",
 				"warning",
 			);
-			return;
+			return true;
 		}
 		if (state.status === "pending" && g.policy === "automatic") {
 			if (!validLearningId(state.proposalId)) throw new SynthesisError("unavailable");
@@ -228,12 +229,12 @@ export class LearningRuntime {
 				!sameGrant(this.profile.read(), store, g) ||
 				!q.current(w, from)
 			)
-				return;
+				return false;
 			await this.client.request("proposal.approve", { path: store, proposalId: state.proposalId }, abort.signal);
 		} else if (state.status !== "pending" && state.status !== "approved" && state.status !== "rejected") {
 			throw new SynthesisError("unavailable");
 		}
-		q.finish(w, from);
+		return q.finish(w, from);
 	}
 	async #process(a: Active, w: Work, preview: boolean): Promise<void> {
 		let attempt: Work | undefined;
@@ -481,6 +482,57 @@ export class LearningRuntime {
 				);
 		}
 	}
+	/** Unsent work is queued again; a possibly sent range is only checked for a recorded proposal, never resent. */
+	async retry(ctx: ExtensionContext, saved: Consent): Promise<void> {
+		const epoch = this.#epoch;
+		const current = this.#active;
+		if (!current || saved.mode !== "fresh" || !saved.learning || !sameGrant(saved, current.store, current.grant)) {
+			ctx.ui.notify("No active learning consent for this store. No range was sent.", "info");
+			return;
+		}
+		const { grant, queue } = current;
+		const candidates = (["failed", "attempted"] as const).flatMap(state =>
+			queue.list(grant.revision, state).map(work => ({
+				work,
+				state,
+				label: `#${work.id} · ${work.sent ? "delivery unconfirmed" : "failed"} · ${work.sessionId} / ${work.branchId} · ${work.start}–${work.end}`.replace(
+					/[\p{Cc}\p{Cf}]/gu,
+					"�",
+				),
+			})),
+		);
+		if (!candidates.length) return ctx.ui.notify("No failed or unconfirmed ranges to retry.", "info");
+		const selection = await ctx.ui.select("Which learning range should be retried?", [
+			...candidates.map(c => c.label),
+			"Back",
+		]);
+		const chosen = candidates.find(c => c.label === selection);
+		if (
+			!chosen ||
+			!(await ctx.ui.confirm(
+				`Retry ${chosen.label}?`,
+				chosen.work.sent
+					? `Destination: ${grant.provider}/${grant.id}. This request may already have reached the provider. Trailcam checks the companion for a recorded proposal and never sends it again.`
+					: `Destination: ${grant.provider}/${grant.id}. This range was not sent. It is queued to send once while learning is active.`,
+			))
+		)
+			return;
+		const settled = await withFileLock(this.profile.file, async () => {
+			if (
+				epoch !== this.#epoch ||
+				current !== this.#active ||
+				!sameGrant(this.profile.read(), current.store, grant) ||
+				!this.owners.matches(grant) ||
+				!queue.active(grant.revision)
+			)
+				return false;
+			return chosen.work.sent ? this.#recover(current, chosen.work, chosen.state) : queue.retry(chosen.work);
+		});
+		if (!settled) return ctx.ui.notify("The range or consent changed. No retry was queued.", "warning");
+		if (chosen.work.sent) ctx.ui.notify("Range checked with the companion. Nothing was sent again.", "info");
+		else ctx.ui.notify("Range queued for retry when learning is active.", "info");
+		this.schedule();
+	}
 	async menu(ctx: ExtensionContext, saved: Consent, engine: Description): Promise<void> {
 		const epoch = this.#epoch;
 		if (saved.mode !== "fresh" || !available(engine)) {
@@ -592,41 +644,12 @@ export class LearningRuntime {
 			if (w) await this.#process(current, w, true);
 			return;
 		}
-		let retry: { work: Work; state: "attempted" | "failed" } | undefined;
-		if (action === "Retry failed or interrupted range") {
-			const candidates = [
-				...queue.list(grant.revision, "failed").map(work => ({ work, state: "failed" as const })),
-				...queue.list(grant.revision, "attempted").map(work => ({ work, state: "attempted" as const })),
-			];
-			if (candidates.length === 0) return;
-			retry = candidates[0];
-			if (candidates.length > 1) {
-				const labels = candidates.map(
-					({ work }) => `Range ${work.id} (${work.sent ? "check for recorded proposal" : "retry unsent work"})`,
-				);
-				const selected = await ctx.ui.select("Which range should Essence retry?", labels);
-				const index = selected === undefined ? -1 : labels.indexOf(selected);
-				if (index < 0) return;
-				retry = candidates[index];
-			}
-			if (
-				!(await ctx.ui.confirm(
-					"Retry one range?",
-					"Unsent work can be retried. Interrupted submissions are checked for a recorded proposal but never sent again.",
-				))
-			)
-				return;
-		}
+		if (action === "Retry failed or interrupted range") return this.retry(ctx, saved);
 		await withFileLock(this.profile.file, async () => {
 			if (epoch !== this.#epoch || this.#active !== current || !sameGrant(this.profile.read(), current.store, grant))
 				return;
 			if (action === "Pause" || action === "Resume") queue.pause(grant.revision, action === "Pause");
 			else if (action === "Cancel queued ranges") queue.cancel(grant.revision);
-			else if (retry) {
-				if (!this.owners.matches(grant) || !queue.active(grant.revision)) return;
-				if (retry.work.sent) await this.#recover(current, retry.work, retry.state);
-				else queue.retry(retry.work);
-			}
 		});
 		if (action === "Pause" || action === "Cancel queued ranges") {
 			this.#previews.clear();

@@ -4,6 +4,7 @@ import { normalizeProfileName } from "@oh-my-pi/pi-utils/dirs";
 import { withFileLock } from "@oh-my-pi/pi-utils/file-lock";
 import { writeFileAtomically, writeFileAtomicallySync } from "../../utils/atomic-file";
 import { isProjectPath } from "../trust-store";
+import { type CheckSettings, validChecks } from "./checks";
 import { type LearningGrant, validGrant } from "./learning-owners";
 import { type ContextGrant, validContext } from "./memory";
 import { EssenceError, type Scope } from "./client";
@@ -16,6 +17,7 @@ export type Consent =
 			path: string;
 			scope: Scope;
 			learning: false;
+			checks?: never;
 			context?: ContextGrant;
 	  }
 	| {
@@ -23,6 +25,7 @@ export type Consent =
 			path: string;
 			scope: Scope;
 			learning: LearningGrant | false;
+			checks?: CheckSettings;
 			context?: ContextGrant;
 	  };
 function valid(value: unknown): value is Consent {
@@ -30,6 +33,7 @@ function valid(value: unknown): value is Consent {
 	return (
 		value.mode === "off" ||
 		((value.mode === "fresh" || value.mode === "read-only") &&
+			(!("checks" in value) || (value.mode === "fresh" && validChecks(value.checks))) &&
 			"scope" in value &&
 			(value.scope === "work" || value.scope === "personal") &&
 			(!("context" in value) || validContext(value.context)) &&
