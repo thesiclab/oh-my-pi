@@ -588,6 +588,8 @@ export interface StreamOptions {
 	 * errors are not replayed above the transport, so retries share this limit.
 	 */
 	maxHttpAttempts?: number;
+	/** Disable transparent request compression for transports that must inspect exact wire JSON. */
+	requestCompression?: false;
 	apiKey?: string;
 	/** @internal Stored credential row serving this request, when known. */
 	credentialId?: number;

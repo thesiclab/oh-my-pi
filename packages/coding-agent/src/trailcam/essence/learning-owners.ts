@@ -1,4 +1,5 @@
 import type { ExtensionUIContext } from "../../extensibility/extensions/types";
+import type { SynthesisRoute } from "./learning-provider";
 
 export type CaptureEvent = "PreCompact" | "SessionEnd";
 export type OwnerEvent = CaptureEvent | "SessionStart" | "Stop";
@@ -9,6 +10,8 @@ export interface LearningGrant {
 	id: string;
 	origin: string;
 	baseUrl: string;
+	/** Older grants remain readable for management, but cannot authorize a wire request. */
+	route?: SynthesisRoute;
 	scope: "work" | "personal";
 	storeId: string;
 	policy: "review" | "automatic";
@@ -19,13 +22,31 @@ export function validGrant(v: unknown): v is LearningGrant {
 	const g = v as Partial<LearningGrant>;
 	return (
 		[g.revision, g.provider, g.id, g.origin, g.baseUrl, g.storeId].every(
-			s => typeof s === "string" && !!s && !/[\p{Cc}\p{Cf}]/u.test(s),
+			s => typeof s === "string" && !!s && s.length <= 4096 && !/[\p{Cc}\p{Cf}]/u.test(s),
 		) &&
+		(g.route === undefined ||
+			(!!g.route &&
+				typeof g.route === "object" &&
+				typeof g.route.api === "string" &&
+				g.route.api.length > 0 &&
+				g.route.api.length <= 128 &&
+				!/[\p{Cc}\p{Cf}]/u.test(g.route.api) &&
+				typeof g.route.endpoint === "string" &&
+				g.route.endpoint.length <= 4096 &&
+				URL.parse(g.route.endpoint)?.origin === g.origin &&
+				!/[\p{Cc}\p{Cf}]/u.test(g.route.endpoint) &&
+				typeof g.route.wireModel === "string" &&
+				!!g.route.wireModel &&
+				g.route.wireModel.length <= 256 &&
+				!/[\p{Cc}\p{Cf}]/u.test(g.route.wireModel) &&
+				typeof g.route.headerHash === "string" &&
+				/^[a-f0-9]{64}$/.test(g.route.headerHash))) &&
 		(g.scope === "work" || g.scope === "personal") &&
 		(g.policy === "review" || g.policy === "automatic") &&
 		!!g.owners &&
 		typeof g.owners === "object" &&
 		!Array.isArray(g.owners) &&
+		Object.keys(g.owners).length <= 128 &&
 		Object.entries(g.owners).every(
 			([k, c]) => /^[a-f0-9]{64}$/.test(k) && (c === "replace" || c === "compatibility" || c === "unrelated"),
 		)
@@ -70,6 +91,14 @@ export class LearningOwners {
 	}
 	native(event: OwnerEvent): boolean {
 		return this.status(event) === "native";
+	}
+	/** A removed or replaced receipt is as significant as an undeclared new hook. */
+	matches(grant: LearningGrant): boolean {
+		const candidates = [...this.#candidates.values()].filter(c => captureEvents.includes(c.event as CaptureEvent));
+		return (
+			candidates.length === Object.keys(grant.owners).length &&
+			candidates.every(c => Object.hasOwn(grant.owners, c.token))
+		);
 	}
 	compatibility(token: string): boolean {
 		const c = this.#candidates.get(token);

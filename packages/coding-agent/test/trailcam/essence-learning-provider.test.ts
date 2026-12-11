@@ -1,20 +1,28 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { runSynthesis } from "../../src/trailcam/essence/learning-provider";
+import type { Api, Model } from "@oh-my-pi/pi-ai";
+import { type LearningCall, runSynthesis } from "../../src/trailcam/essence/learning-provider";
 
 let server: Bun.Server<undefined>;
 let bodies: string[];
+let paths: string[];
 let parts: object[];
+let reply: (() => Response) | undefined;
 const requestHash = "a".repeat(32);
 const proposal = JSON.stringify({ schemaVersion: 1, requestHash, edits: [] });
 beforeEach(() => {
 	bodies = [];
+	paths = [];
+	reply = undefined;
 	parts = [{ delta: { content: proposal }, finish_reason: "stop" }];
 	server = Bun.serve({
 		hostname: "127.0.0.1",
 		port: 0,
 		async fetch(req) {
+			const url = new URL(req.url);
+			paths.push(url.pathname + url.search);
 			bodies.push(await req.text());
+			if (reply) return reply();
 			return new Response(
 				parts
 					.map(
@@ -59,13 +67,14 @@ test("preview is offline and byte-identical to the one authorized, tool-free POS
 	const preview = await runSynthesis(model, "fixture", call);
 	if (preview.kind !== "preview") throw new Error("expected preview");
 	expect(bodies).toEqual([]);
-	await expect(runSynthesis(model, "fixture", { ...call, claim: async () => false })).rejects.toThrow(
-		"consent_changed",
-	);
+	await expect(
+		runSynthesis(model, "fixture", { ...call, route: preview.payload.route, claim: async () => false }),
+	).rejects.toThrow("consent_changed");
 	expect(bodies).toEqual([]);
 	await expect(
 		runSynthesis(model, "fixture", {
 			...call,
+			route: preview.payload.route,
 			expected: preview.payload,
 			claim: send => send(),
 		}),
@@ -89,7 +98,7 @@ test("an otherwise valid empty response for another request is rejected", async 
 			finish_reason: "stop",
 		},
 	];
-	await expect(runSynthesis(model, "fixture", { ...call, claim: send => send() })).rejects.toThrow("invalid_output");
+	await expect(runSynthesis(model, "fixture", await dispatch(model, call))).rejects.toThrow("invalid_output");
 });
 test.each(["tool", "invalid", "oversize"])("terminates %s response without interpreting it", async kind => {
 	const { model, call } = input();
@@ -118,6 +127,83 @@ test.each(["tool", "invalid", "oversize"])("terminates %s response without inter
 						finish_reason: "stop",
 					},
 				];
-	await expect(runSynthesis(model, "fixture", { ...call, claim: send => send() })).rejects.toThrow("invalid_output");
+	await expect(runSynthesis(model, "fixture", await dispatch(model, call))).rejects.toThrow("invalid_output");
 	expect(bodies.length).toBe(1);
 });
+
+async function dispatch(model: Model<Api>, call: LearningCall): Promise<LearningCall> {
+	const preview = await runSynthesis(model, "fixture", call);
+	if (preview.kind !== "preview") throw new Error("expected preview");
+	return { ...call, route: preview.payload.route, claim: send => send() };
+}
+
+test("same-origin changes to path, tenant, wire model or fallback fail before any POST", async () => {
+	const { model, call } = input();
+	const authorized = await dispatch(model, call);
+	for (const changed of [
+		{ ...model, baseUrl: `${server.url.origin}/other/v1` },
+		{ ...model, headers: { ...model.headers, "OpenAI-Organization": "other-tenant" } },
+		{ ...model, requestModelId: "other-model" },
+		{ ...model, compat: { ...model.compat, extraBody: { fallbacks: ["other-model"] } } },
+	]) {
+		await expect(runSynthesis(changed, "fixture", authorized)).rejects.toThrow("unavailable");
+	}
+	expect(bodies).toEqual([]);
+});
+
+test("Anthropic OAuth authorizes the beta path and sends the previewed bytes", async () => {
+	const { model: fixture, call } = input();
+	const model = buildModel({ ...fixture, api: "anthropic-messages", compat: undefined, isOAuth: true });
+	reply = () => new Response(null, { status: 400 });
+	const preview = await runSynthesis(model, "fixture", call);
+	if (preview.kind !== "preview") throw new Error("expected preview");
+	expect(preview.payload.endpoint).toBe(`${server.url.origin}/v1/messages?beta=true`);
+	expect(bodies).toEqual([]);
+	await expect(
+		runSynthesis(model, "fixture", {
+			...call,
+			route: preview.payload.route,
+			expected: preview.payload,
+			claim: send => send(),
+		}),
+	).rejects.toThrow("provider_failure");
+	expect(bodies).toEqual([preview.payload.body]);
+	expect(paths).toEqual(["/v1/messages?beta=true"]);
+});
+
+test.each(["encoded", "oversize", "stalled"])(
+	"refuses a %s raw HTTP response before accepting a proposal",
+	async kind => {
+		const { model, call } = input();
+		const authorized = await dispatch(model, call);
+		const controller = new AbortController();
+		const started = Promise.withResolvers<void>();
+		reply = () => {
+			const looksComplete = `data: ${JSON.stringify({ id: "r", object: "chat.completion.chunk", model: "fixture", choices: [{ index: 0, delta: { content: proposal }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`;
+			const headers: Record<string, string> = { "content-type": "text/event-stream" };
+			if (kind === "encoded") {
+				headers["content-encoding"] = "gzip";
+				return new Response(Bun.gzipSync(looksComplete), { headers });
+			}
+			return new Response(
+				new ReadableStream({
+					start(stream) {
+						stream.enqueue(new TextEncoder().encode(looksComplete));
+						if (kind === "oversize") {
+							stream.enqueue(new Uint8Array(256 * 1024));
+							stream.close();
+						} else started.resolve();
+					},
+				}),
+				{ headers },
+			);
+		};
+		const pending = runSynthesis(model, "fixture", { ...authorized, signal: controller.signal });
+		if (kind === "stalled") {
+			await started.promise;
+			controller.abort();
+		}
+		await expect(pending).rejects.toThrow(kind === "stalled" ? "provider_failure" : "invalid_output");
+		expect(bodies).toHaveLength(1);
+	},
+);

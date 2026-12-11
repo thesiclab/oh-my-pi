@@ -114,7 +114,7 @@ export async function writeFileAtomically(filePath: string, content: string, mod
  * Synchronous sibling of {@link writeFileAtomically} for callers that cannot
  * await, such as the boot-time config migration.
  */
-export function writeFileAtomicallySync(filePath: string, content: string, mode: number = 0o600): void {
+export function writeFileAtomicallySync(filePath: string, content: string | Uint8Array, mode: number = 0o600): void {
 	const tempPath = `${filePath}.${process.pid}.${crypto.randomUUID()}.tmp`;
 	let fd: number | undefined;
 	try {

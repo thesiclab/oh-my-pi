@@ -679,6 +679,7 @@ export type AnthropicClientOptionsArgs = {
 	/** The request advertises the cache-keepalive beta (OAuth profile). */
 	cacheKeepalive?: boolean;
 	fetch?: FetchImpl;
+	requestCompression?: false;
 	maxRetryDelayMs?: number;
 	sessionId?: string;
 	/** Parent conversation of a side request; routes OpenCode's `x-opencode-session` (see `applyInferenceHeaders`). */
@@ -1747,6 +1748,7 @@ const streamAnthropicOnce = (
 					thinkingEnabled: options?.thinkingEnabled,
 					thinkingDisplay: options?.thinkingDisplay,
 					fetch: options?.fetch,
+					requestCompression: options?.requestCompression,
 					maxRetryDelayMs: options?.maxRetryDelayMs,
 					copilotCacheKey,
 					copilotCacheSnapshot: copilotCached ?? null,
@@ -3251,7 +3253,10 @@ export function buildAnthropicClientOptions(args: AnthropicClientOptionsArgs): A
 	// Disable Bun's native ~300s pre-response fetch timeout (#2422): the client arms its own.
 	const fetchOptions: AnthropicFetchOptions = { ...buildClaudeCodeTlsFetchOptions(model, baseUrl), timeout: false };
 	// Compression sits beneath the cch rewriter, which must hash the uncompressed body.
-	const baseFetch = wrapFetchForRequestCompression(args.fetch ?? fetch, model);
+	const baseFetch =
+		args.requestCompression === false
+			? (args.fetch ?? fetch)
+			: wrapFetchForRequestCompression(args.fetch ?? fetch, model);
 	// Only OAuth requests carry the CC billing header.
 	const cchFetch = oauthToken ? wrapFetchForCch(baseFetch) : baseFetch;
 	const result = (

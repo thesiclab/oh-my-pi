@@ -9,6 +9,7 @@ import { EssenceClient, type Operation } from "../../src/trailcam/essence/client
 import { type Consent, EssenceProfile } from "../../src/trailcam/essence/consent";
 import { LearningRuntime } from "../../src/trailcam/essence/learning";
 import { LearningOwners } from "../../src/trailcam/essence/learning-owners";
+import { runSynthesis } from "../../src/trailcam/essence/learning-provider";
 import { LearningQueue } from "../../src/trailcam/essence/learning-queue";
 
 const engine = {
@@ -32,6 +33,8 @@ let idle: boolean,
 	received: PromiseWithResolvers<void>,
 	prepared: PromiseWithResolvers<void>,
 	saved: Extract<Consent, { mode: "fresh" }>;
+let recorded: Set<string>, approvalFails: boolean;
+let failResponse: boolean;
 function append(content: string, synthetic = false) {
 	const entry: SessionEntry = {
 		type: "message",
@@ -60,6 +63,9 @@ beforeEach(async () => {
 	notices = [];
 	delay = undefined;
 	received = Promise.withResolvers<void>();
+	recorded = new Set();
+	approvalFails = false;
+	failResponse = false;
 	prepared = Promise.withResolvers<void>();
 	idle = false;
 	persistent = true;
@@ -80,6 +86,7 @@ beforeEach(async () => {
 			bodies.push(await req.text());
 			received.resolve();
 			if (delay) await delay;
+			if (failResponse) return new Response(null, { status: 400 });
 			const requestHash = JSON.parse(JSON.parse(bodies.at(-1)!).messages.at(-1).content).requestHash;
 			const content = JSON.stringify({
 				schemaVersion: 1,
@@ -117,6 +124,15 @@ beforeEach(async () => {
 			fs.mkdirSync(profile.freshPath, { mode: 0o700 });
 		},
 	);
+	const probe = await runSynthesis(model, "fixture", {
+		provider: model.provider,
+		model: model.id,
+		origin: server.url.origin,
+		system: "Quoted data only",
+		prompt: JSON.stringify({ requestHash: "a".repeat(32) }),
+		signal: AbortSignal.timeout(5000),
+	});
+	if (probe.kind !== "preview") throw new Error("expected route preview");
 	const s = fs.statSync(profile.freshPath, { bigint: true });
 	saved = {
 		mode: "fresh",
@@ -128,6 +144,7 @@ beforeEach(async () => {
 			revision: "epoch-one",
 			baseUrl,
 			origin: server.url.origin,
+			route: probe.payload.route,
 			provider: "fixture",
 			id: "example",
 			policy: "review",
@@ -140,9 +157,10 @@ beforeEach(async () => {
 		new EssenceClient(async r => {
 			calls.push(r.op);
 			let result: unknown;
+			const source = JSON.stringify(r.args.source);
 			switch (r.op) {
 				case "proposal.status":
-					result = { status: "unseen" };
+					result = recorded.has(source) ? { status: "pending", proposalId: "p" } : { status: "unseen" };
 					break;
 				case "proposal.prepare":
 					prepared.resolve();
@@ -156,7 +174,14 @@ beforeEach(async () => {
 					};
 					break;
 				case "proposal.record":
+					if (recorded.has(source)) throw new Error("duplicate proposal");
+					recorded.add(source);
 					result = { proposalId: "p", status: "pending" };
+					break;
+				case "proposal.approve":
+					if (approvalFails)
+						return { v: 1, id: r.id, ok: false, error: { code: "io_error", message: "interrupted" } };
+					result = { proposalId: "p", status: "approved" };
 					break;
 				default:
 					throw new Error("unexpected operation");
@@ -177,12 +202,17 @@ beforeEach(async () => {
 		},
 		isIdle: () => idle,
 		hasPendingMessages: () => false,
-		ui: { notify: (s: string) => notices.push(s) },
+		ui: {
+			notify: (s: string) => notices.push(s),
+			select: async (title: string, choices: string[]) =>
+				title.startsWith("Learning:") ? "Retry failed or interrupted range" : choices.at(-1),
+			confirm: async () => true,
+		},
 		modelRegistry: {
 			find: () => model,
 			hasCommandBackedApiKey: () => false,
 			authStorage: { credentials: { list: () => [] } },
-			getApiKey: async () => "fixture",
+			peekApiKey: async () => "fixture",
 		},
 	} as unknown as ExtensionContext;
 });
@@ -227,7 +257,7 @@ test("shutdown captures refs only; next eligible launch sends one new visible ra
 	expect(calls).toEqual([]);
 	expect(bodies).toEqual([]);
 	expect(
-		fs.readFileSync(path.join(dir(), "essence-learning", "queue.sqlite")).includes(Buffer.from("summaries")),
+		fs.readFileSync(path.join(dir(), "essence-learning", "queue.v2.sqlite")).includes(Buffer.from("summaries")),
 	).toBeFalse();
 	await runtime.start(ctx, saved, engine);
 	idle = true;
@@ -290,9 +320,96 @@ test("revocation while a provider is responding prevents recording or applying t
 	}
 	await drain;
 	expect(calls).toEqual(["proposal.status", "proposal.prepare"]);
-	using q = new LearningQueue(dir());
+	const q = new LearningQueue(dir(), profile.learningKey());
 	expect(q.counts("epoch-one")).toEqual([{ state: "failed", reason: "consent_changed", count: 1 }]);
 });
+
+test("retry during a second runtime's slow POST cannot send again or skip an uncaptured turn", async () => {
+	await enable();
+	append("First admission");
+	runtime.capture(ctx, "PreCompact");
+	const other = new LearningRuntime(profile, runtime.client, new LearningOwners());
+	await other.start(ctx, saved, engine);
+	const hold = Promise.withResolvers<void>();
+	delay = hold.promise;
+	idle = true;
+	const drain = runtime.drainIdle();
+	try {
+		await received.promise;
+		append("Captured after retry");
+		await other.menu(ctx, saved, engine);
+		expect(bodies).toHaveLength(1);
+		expect(calls.filter(op => op === "proposal.record")).toEqual([]);
+	} finally {
+		hold.resolve();
+		await drain;
+		other.capture(ctx, "SessionEnd");
+		await other.drainIdle();
+		other.stop();
+	}
+	expect(bodies.map(body => JSON.parse(JSON.parse(body).messages.at(-1).content).messages[0].text)).toEqual([
+		"First admission",
+		"Captured after retry",
+	]);
+	expect(calls.filter(op => op === "proposal.record")).toHaveLength(2);
+});
+
+test("retry recovers an already recorded automatic proposal without another POST or record", async () => {
+	if (!saved.learning) throw new Error("missing fixture grant");
+	saved = { ...saved, learning: { ...saved.learning, policy: "automatic" } };
+	await enable();
+	append("Possibly sent, but never recorded");
+	runtime.capture(ctx, "PreCompact");
+	failResponse = true;
+	idle = true;
+	await runtime.drainIdle();
+	expect(calls).toEqual(["proposal.status", "proposal.prepare"]);
+	failResponse = false;
+	append("Record before the process stops");
+	runtime.capture(ctx, "PreCompact");
+	approvalFails = true;
+	idle = true;
+	await runtime.drainIdle();
+	expect(calls.slice(2)).toEqual(["proposal.status", "proposal.prepare", "proposal.record", "proposal.approve"]);
+	runtime.stop();
+	approvalFails = false;
+	await runtime.start(ctx, saved, engine);
+	await runtime.menu(ctx, saved, engine);
+	await runtime.drainIdle();
+	expect(calls.slice(6)).toEqual(["proposal.status", "proposal.approve"]);
+	expect(bodies).toHaveLength(2);
+	const q = new LearningQueue(dir(), profile.learningKey());
+	expect(q.counts("epoch-one")).toEqual([
+		{ state: "done", reason: null, count: 1 },
+		{ state: "failed", reason: "provider_failure", count: 1 },
+	]);
+});
+
+test.each(["rewrite", "replacement", "malformed"])(
+	"a journal %s after capture quarantines work, not the chat journal",
+	async kind => {
+		await enable();
+		append("Consented first entry");
+		runtime.capture(ctx, "PreCompact");
+		append("Consented coalesced entry");
+		runtime.capture(ctx, "SessionEnd");
+		const original = fs.readFileSync(session, "utf8");
+		const changed = original.replace("Consented coalesced entry", "Different content, same IDs");
+		if (kind === "replacement") {
+			fs.writeFileSync(`${session}.next`, original, { mode: 0o600 });
+			fs.renameSync(`${session}.next`, session);
+		} else fs.writeFileSync(session, kind === "rewrite" ? changed : original + "{\n");
+		const onDisk = fs.readFileSync(session, "utf8");
+		idle = true;
+		await runtime.drainIdle();
+		expect(bodies).toEqual([]);
+		expect(calls).toEqual([]);
+		expect(notices).toEqual(["Essence: invalid_source"]);
+		expect(fs.readFileSync(session, "utf8")).toBe(onDisk);
+		const q = new LearningQueue(dir(), profile.learningKey());
+		expect(q.counts("epoch-one")).toEqual([{ state: "quarantined", reason: null, count: 1 }]);
+	},
+);
 test("trusted imports require an explicit owner per event without disabling unrelated hooks", () => {
 	const receipt = owners.declare("SessionEnd", "trusted/1", "first")!,
 		other = owners.declare("SessionEnd", "trusted/2", "other")!;

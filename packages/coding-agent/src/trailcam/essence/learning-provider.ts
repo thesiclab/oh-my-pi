@@ -1,18 +1,23 @@
+import * as http from "node:http";
+import * as https from "node:https";
+import { getCustomApi } from "@oh-my-pi/pi-ai/api-registry";
 import type { Api, FetchImpl, Model } from "@oh-my-pi/pi-ai";
 import { getProviderHooks } from "@oh-my-pi/pi-ai/provider-hooks";
+import { getProviderDefinition } from "@oh-my-pi/pi-ai/registry";
 import { stream } from "@oh-my-pi/pi-ai/stream";
-import { requestBodyText } from "@oh-my-pi/pi-ai/utils/request-body";
 import { isRequestDebugEnabled } from "@oh-my-pi/pi-ai/utils/request-debug";
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { isAnthropicOAuthToken } from "@oh-my-pi/pi-catalog/utils";
+import { isRecord, untilAborted } from "@oh-my-pi/pi-utils";
+import { readBoundedBody } from "@oh-my-pi/pi-utils/bounded-json";
 
 /** Each of these built-in text adapters supports a per-call, HTTP-only transport with no agent harness. */
 const HTTP_TEXT_APIS: Record<string, true> = {
 	"openai-completions": true,
 	"openai-responses": true,
-	"openai-codex-responses": true,
 	"anthropic-messages": true,
 	"ollama-chat": true,
 };
+// Codex needs dispatch-time attestation and mutable turn-routing metadata, so it cannot be previewed offline.
 export function supportsSynthesisModel(model: Model<Api>): boolean {
 	const url = URL.parse(model.baseUrl);
 	if (
@@ -27,22 +32,153 @@ export function supportsSynthesisModel(model: Model<Api>): boolean {
 		)
 	)
 		return false;
+	const definition = getProviderDefinition(model.provider);
+	if (definition?.prepareModel || definition?.prepareRequest) return false;
+	const compat = model.compat;
+	if (
+		compat &&
+		(("isOpenRouterHost" in compat && compat.isOpenRouterHost) ||
+			("isVercelGatewayHost" in compat && compat.isVercelGatewayHost) ||
+			("openRouterRouting" in compat && compat.openRouterRouting) ||
+			("vercelGatewayRouting" in compat && compat.vercelGatewayRouting) ||
+			("extraBody" in compat && compat.extraBody))
+	)
+		return false;
 	return (
 		Object.hasOwn(HTTP_TEXT_APIS, model.api) &&
 		model.provider !== "gitlab-duo" &&
+		model.provider !== "google-vertex" &&
 		!model.requiresGlyphTokenization &&
 		!model.resolveHeaders &&
+		!getCustomApi(model.api) &&
+		!process.env.NODE_EXTRA_CA_CERTS &&
+		!process.env.CLAUDE_CODE_CLIENT_CERT &&
+		!process.env.CLAUDE_CODE_CLIENT_KEY &&
 		!getProviderHooks(model.provider)?.stream &&
 		!isRequestDebugEnabled()
 	);
 }
+
+// A closed vocabulary: new adapter/gateway request controls require an explicit review here.
+const fields = new Set(
+	"model stream messages system input instructions tools tool_choice max_tokens max_completion_tokens max_output_tokens stream_options store reasoning reasoning_effort enable_thinking think thinking thinking_budget chat_template_kwargs output_config include text options keep_alive parallel_tool_calls metadata temperature top_p top_k min_p frequency_penalty presence_penalty stop seed verbosity".split(
+		" ",
+	),
+);
+const nestedFields = {
+	metadata: ["user_id"],
+	chat_template_kwargs: ["reasoning_effort", "enable_thinking", "thinking_basis"],
+	options: [
+		"num_predict",
+		"temperature",
+		"top_p",
+		"top_k",
+		"min_p",
+		"frequency_penalty",
+		"presence_penalty",
+		"repeat_penalty",
+		"seed",
+		"stop",
+		"num_ctx",
+	],
+	output_config: ["effort"],
+	reasoning: ["effort", "summary"],
+	text: ["verbosity"],
+	thinking: ["type", "budget_tokens", "display"],
+	stream_options: ["include_usage", "include_obfuscation"],
+};
+const MAX_REQUEST_BYTES = 512 * 1024;
+const MAX_RESPONSE_BYTES = 256 * 1024;
+const MAX_WIRE_MS = 30_000;
+const deviceId = new Bun.CryptoHasher("sha256").update(crypto.randomUUID()).digest("hex");
+
+function endpointFor(model: Model<Api>, apiKey: string): string {
+	const base = model.baseUrl.replace(/\/+$/, "");
+	switch (model.api) {
+		case "openai-completions":
+			return new URL(`${base}/chat/completions`).href;
+		case "openai-responses":
+			return new URL(`${base}/responses`).href;
+		case "anthropic-messages":
+			return new URL(
+				`${base.replace(/\/v1$/, "")}/v1/messages${(model.isOAuth ?? isAnthropicOAuthToken(apiKey)) ? "?beta=true" : ""}`,
+			).href;
+		case "ollama-chat":
+			return new URL(`${base.replace(/\/api$/, "")}/api/chat`).href;
+		default:
+			throw new SynthesisError("unavailable");
+	}
+}
+
+/** Hold raw identity-encoded bytes until the cap, EOF, and deadline have been checked.
+ * Unlike Fetch, http.request does not transparently inflate a server's unsolicited encoding. */
+function responseBytes(url: URL, headers: Headers, body: Uint8Array, signal: AbortSignal): Promise<Response> {
+	const done = Promise.withResolvers<Response>();
+	const request = (url.protocol === "https:" ? https : http).request(
+		url,
+		{ method: "POST", headers: Object.fromEntries(headers), signal, maxHeaderSize: 32_768, agent: false },
+		response => {
+			const status = response.statusCode ?? 0;
+			const encoding = response.headers["content-encoding"];
+			const reject = (code: SynthesisError["code"]) => {
+				done.reject(new SynthesisError(code));
+				request.destroy();
+			};
+			response.on("error", () => reject("provider_failure"));
+			if (status < 200 || status >= 300) return reject("provider_failure");
+			if (
+				(encoding !== undefined && encoding !== "identity") ||
+				Number(response.headers["content-length"]) > MAX_RESPONSE_BYTES
+			)
+				return reject("invalid_output");
+			let buffer = Buffer.allocUnsafe(16 * 1024);
+			let size = 0;
+			response.on("data", (chunk: Buffer) => {
+				const end = size + chunk.length;
+				if (end > MAX_RESPONSE_BYTES) return reject("invalid_output");
+				if (end > buffer.length) {
+					const grown = Buffer.allocUnsafe(Math.min(MAX_RESPONSE_BYTES, Math.max(end, buffer.length * 2)));
+					buffer.copy(grown, 0, 0, size);
+					buffer = grown;
+				}
+				chunk.copy(buffer, size);
+				size = end;
+			});
+			response.on("end", () => {
+				if (!response.complete || status === 204 || status === 205) return reject("provider_failure");
+				try {
+					const responseHeaders = new Headers();
+					for (const [name, value] of Object.entries(response.headers)) {
+						if (typeof value === "string") responseHeaders.set(name, value);
+					}
+					done.resolve(new Response(buffer.subarray(0, size), { status, headers: responseHeaders }));
+				} catch {
+					reject("provider_failure");
+				}
+			});
+		},
+	);
+	request.on("error", () => done.reject(new SynthesisError("provider_failure")));
+	request.end(body);
+	return done.promise;
+}
+
+export interface SynthesisRoute {
+	api: Api;
+	endpoint: string;
+	wireModel: string;
+	/** Hash of the actual header set, including tenant selectors and credential, never the headers themselves. */
+	headerHash: string;
+}
 export interface LearningPayload {
 	endpoint: string;
 	body: string;
+	route: SynthesisRoute;
 }
 export type LearningResult = { kind: "preview"; payload: LearningPayload } | { kind: "output"; output: string };
 export class SynthesisError extends Error {
 	constructor(readonly code: "invalid_output" | "provider_failure" | "consent_changed" | "unavailable" | "conflict") {
+		// Codes are stable notices, never provider errors or credential-bearing URLs/headers.
 		super(code);
 	}
 }
@@ -56,6 +192,7 @@ export interface LearningCall {
 	/** Start the one POST inside the same admission lock used by consent changes; do not hold it for the response. */
 	claim?: (send: () => Promise<Response>) => Promise<Response | false>;
 	expected?: LearningPayload;
+	route?: SynthesisRoute;
 }
 
 /** The HTTP adapter constructs the real wire body even for preview. A preview stops at the fetch boundary,
@@ -74,8 +211,24 @@ export async function runSynthesis(model: Model<Api>, apiKey: string, call: Lear
 	if (!isRecord(prepared) || typeof prepared.requestHash !== "string" || !/^[0-9a-f]{32}$/.test(prepared.requestHash))
 		throw new SynthesisError("unavailable");
 	const cancel = new AbortController();
-	const signal = AbortSignal.any([call.signal, cancel.signal]);
+	const signal = AbortSignal.any([call.signal, cancel.signal, AbortSignal.timeout(MAX_WIRE_MS)]);
+	const endpoint = endpointFor(model, apiKey);
+	const wireModel = model.api === "ollama-chat" ? model.id : (model.requestModelId ?? model.id);
+	if (
+		(call.claim && !call.route) ||
+		(call.route &&
+			(call.route.api !== model.api || call.route.endpoint !== endpoint || call.route.wireModel !== wireModel))
+	)
+		throw new SynthesisError("unavailable");
+	// An isolated auxiliary request, with no chat session/device identity lookup.
+	// Keep its body deterministic across preview and submission for this payload.
+	const anthropicOAuth = model.api === "anthropic-messages" && (model.isOAuth ?? isAnthropicOAuthToken(apiKey));
+	const hash = prepared.requestHash;
+	const sessionId = anthropicOAuth
+		? `${hash.slice(0, 8)}-${hash.slice(8, 12)}-${hash.slice(12, 16)}-${hash.slice(16, 20)}-${hash.slice(20)}`
+		: undefined;
 	let payload: LearningPayload | undefined;
+	const preview = call.claim ? undefined : Promise.withResolvers<LearningResult>();
 	let refused: SynthesisError | undefined;
 	function refuse(code: SynthesisError["code"]): never {
 		refused = new SynthesisError(code);
@@ -84,55 +237,117 @@ export async function runSynthesis(model: Model<Api>, apiKey: string, call: Lear
 	}
 	const gate: FetchImpl = async (input, init) => {
 		signal.throwIfAborted();
+		if (payload) refuse("provider_failure");
 		const url = new URL(input instanceof Request ? input.url : String(input));
 		if (
-			payload ||
+			!supportsSynthesisModel(model) ||
 			url.origin !== call.origin ||
-			url.username ||
-			url.password ||
-			url.search ||
-			url.hash ||
-			!(
-				url.protocol === "https:" ||
-				(url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))
-			) ||
-			(init?.method ?? (input instanceof Request ? input.method : "GET")) !== "POST"
+			url.href !== endpoint ||
+			(init?.method ?? (input instanceof Request ? input.method : "GET")) !== "POST" ||
+			(init && "proxy" in init && init.proxy)
 		)
 			refuse("unavailable");
-		const body = requestBodyText(init) ?? (input instanceof Request ? await input.clone().text() : undefined);
-		if (!body || Buffer.byteLength(body) > 512 * 1024) refuse("unavailable");
-		if (/[\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(body)) refuse("unavailable");
-		const value: unknown = JSON.parse(body);
+		const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
 		if (
-			!isRecord(value) ||
-			(value.tools !== undefined && (!Array.isArray(value.tools) || value.tools.length)) ||
-			value.functions !== undefined ||
-			value.mcp_servers !== undefined ||
-			value.web_search_options !== undefined ||
-			value.plugins !== undefined ||
-			value.fallbacks !== undefined
+			headers.has("content-encoding") ||
+			headers.has("host") ||
+			headers.has("transfer-encoding") ||
+			Number(headers.get("content-length")) > MAX_REQUEST_BYTES
 		)
 			refuse("unavailable");
-		payload = { endpoint: url.href, body };
-		if (!call.claim) {
-			cancel.abort();
+		let headerBytes = 0;
+		for (const [name, value] of headers) headerBytes += name.length + value.length + 4;
+		if (headerBytes > 32_768) refuse("unavailable");
+		const body = init?.body;
+		let bytes: Uint8Array;
+		if (typeof body === "string" && Buffer.byteLength(body) <= MAX_REQUEST_BYTES) bytes = Buffer.from(body);
+		else if (body instanceof Uint8Array && body.byteLength <= MAX_REQUEST_BYTES) bytes = body.slice();
+		else if (body == null && input instanceof Request) {
+			const bounded = await readBoundedBody(input, MAX_REQUEST_BYTES, { signal });
+			if (!bounded || bounded.truncated) refuse("unavailable");
+			bytes = bounded.bytes;
+		} else refuse("unavailable");
+		if (payload) refuse("provider_failure");
+		let text: string;
+		let value: unknown;
+		try {
+			text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+			value = JSON.parse(text);
+		} catch {
+			refuse("unavailable");
+		}
+		if (
+			/[\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(text) ||
+			!isRecord(value) ||
+			value.model !== wireModel ||
+			value.stream !== true ||
+			Object.keys(value).some(field => !fields.has(field)) ||
+			(value.tools !== undefined && (!Array.isArray(value.tools) || value.tools.length)) ||
+			(value.tool_choice !== undefined &&
+				value.tool_choice !== "none" &&
+				!(
+					model.api === "anthropic-messages" &&
+					isRecord(value.tool_choice) &&
+					value.tool_choice.type === "none" &&
+					Object.keys(value.tool_choice).length === 1
+				)) ||
+			(value.store !== undefined && value.store !== false)
+		)
+			refuse("unavailable");
+		for (const [field, allowed] of Object.entries(nestedFields)) {
+			const control = value[field];
+			if (
+				control !== undefined &&
+				(field !== "reasoning" || typeof control !== "string") &&
+				(!isRecord(control) ||
+					Object.entries(control).some(
+						([k, v]) =>
+							!allowed.includes(k) ||
+							(v !== null &&
+								typeof v === "object" &&
+								!(k === "stop" && Array.isArray(v) && v.every(s => typeof s === "string"))),
+					))
+			)
+				refuse("unavailable");
+		}
+		headers.set("accept-encoding", "identity");
+		headers.delete("content-length");
+		const headerHash = new Bun.CryptoHasher("sha256");
+		for (const pair of headers) {
+			// This adapter overwrites these correlation-only headers for each auxiliary request.
+			if (
+				anthropicOAuth &&
+				((pair[0] === "x-client-request-id" && /^[\da-f-]{36}$/.test(pair[1])) ||
+					(pair[0] === "x-claude-code-session-id" && pair[1] === sessionId))
+			)
+				continue;
+			headerHash.update(JSON.stringify(pair));
+		}
+		const route = { api: model.api, endpoint, wireModel, headerHash: headerHash.digest("hex") };
+		if (call.route && route.headerHash !== call.route.headerHash) refuse("unavailable");
+		signal.throwIfAborted();
+		payload = { endpoint, body: text, route };
+		const claim = call.claim;
+		if (!claim) {
+			preview?.resolve({ kind: "preview", payload });
 			throw new SynthesisError("consent_changed");
 		}
-		if (call.expected && (call.expected.endpoint !== payload.endpoint || call.expected.body !== body))
-			refuse("conflict");
-		signal.throwIfAborted();
-		const response = await call.claim(() => {
+		if (call.expected && (call.expected.endpoint !== endpoint || call.expected.body !== text)) refuse("conflict");
+		let started = false;
+		const response = await claim(() => {
+			if (started) throw new SynthesisError("provider_failure");
 			signal.throwIfAborted();
-			return fetch(input, { ...init, redirect: "error" });
+			started = true;
+			return responseBytes(url, headers, bytes, signal).catch(err =>
+				refuse(err instanceof SynthesisError ? err.code : "provider_failure"),
+			);
 		});
 		if (!response) refuse("consent_changed");
 		return response;
 	};
-	try {
+	const consume = async (): Promise<LearningResult> => {
 		const response = stream(
-			model.api === "openai-codex-responses" || model.api === "openai-responses"
-				? { ...model, preferWebsockets: false }
-				: model,
+			model.api === "openai-responses" ? { ...model, preferWebsockets: false } : model,
 			{
 				systemPrompt: [call.system],
 				messages: [{ role: "user", content: call.prompt, timestamp: 0 }],
@@ -143,22 +358,25 @@ export async function runSynthesis(model: Model<Api>, apiKey: string, call: Lear
 				fetch: gate,
 				signal,
 				preferWebsockets: false,
-				codexSseMaxAttempts: 1,
 				maxHttpAttempts: 1,
+				requestCompression: false,
+				...(sessionId
+					? { sessionId, metadata: { user_id: JSON.stringify({ device_id: deviceId, session_id: sessionId }) } }
+					: {}),
 				acceptEmptyResponse: true,
 				loopGuard: { enabled: false },
 				maxTokens: 8192,
 				disableReasoning: true,
 				toolChoice: "none",
 				cacheRetention: "none",
-				beforeDispatch() {
-					if (!supportsSynthesisModel(model)) refuse("unavailable");
-				},
 			},
 		);
 		let bytes = 0;
-		for await (const e of response) {
-			if (!call.claim && payload) return { kind: "preview", payload };
+		const events = response[Symbol.asyncIterator]();
+		for (;;) {
+			const next = await untilAborted(signal, () => events.next());
+			if (next.done) break;
+			const e = next.value;
 			if (e.type === "error") throw refused ?? new SynthesisError("provider_failure");
 			if (e.type === "thinking_delta" || e.type === "text_delta") bytes += Buffer.byteLength(e.delta);
 			if (bytes > 32_768 || e.type.startsWith("toolcall_") || e.type === "image_end") refuse("invalid_output");
@@ -191,12 +409,18 @@ export async function runSynthesis(model: Model<Api>, apiKey: string, call: Lear
 				refuse("invalid_output");
 			return { kind: "output", output };
 		}
+		throw new SynthesisError("provider_failure");
+	};
+	try {
+		return await (preview ? Promise.race([preview.promise, consume()]) : consume());
 	} catch (err) {
-		if (!call.claim && payload && !refused) return { kind: "preview", payload };
-		throw refused ?? (err instanceof SynthesisError ? err : new SynthesisError("provider_failure"));
+		throw (
+			refused ??
+			(call.claim && err instanceof SynthesisError
+				? err
+				: new SynthesisError(call.claim && payload ? "provider_failure" : "unavailable"))
+		);
 	} finally {
 		cancel.abort();
 	}
-	if (!call.claim && payload) return { kind: "preview", payload };
-	throw new SynthesisError("provider_failure");
 }

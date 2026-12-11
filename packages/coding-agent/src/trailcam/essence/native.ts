@@ -326,14 +326,11 @@ export function nativeEssenceExtension(
     pi.on("session_start", (_event, ctx) => {
       void open(ctx, true);
     });
-    pi.on("session_before_compact", (_event, ctx) => {
-      runtime?.capture(ctx, "PreCompact");
-    });
     pi.on("auto_compaction_start", (_event, ctx) => {
       runtime?.capture(ctx, "PreCompact");
     });
-    pi.on("session_compact", () => {
-      runtime?.schedule();
+    pi.on("session_compact", (_event, ctx) => {
+      runtime?.compacted(ctx);
     });
     pi.on("agent_end", () => {
       runtime?.schedule();
@@ -345,6 +342,9 @@ export function nativeEssenceExtension(
       lifecycle++;
       runtime?.capture(ctx, "SessionEnd");
       runtime?.stop(true);
+    });
+    pi.on("session_tree", (_event, ctx) => {
+      runtime?.branchChanged(ctx);
     });
     pi.on("session_before_switch", (_event, ctx) => {
       runtime?.capture(ctx, "SessionEnd");

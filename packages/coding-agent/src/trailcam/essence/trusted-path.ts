@@ -22,15 +22,22 @@ export function trustedDirectory(directory: string): boolean {
 /** Python can import siblings, extension modules and bytecode; trusting just the entry script isn't sufficient. */
 export function trustedPackage(root: string): boolean {
   if (!trustedDirectory(root)) return false;
+  const deadline = performance.now() + 500;
+  let remaining = 16_384;
   const directories = [root];
   while (directories.length) {
     const directory = directories.pop()!;
-    for (const name of fs.readdirSync(directory)) {
-      const file = path.join(directory, name);
-      const st = fs.lstatSync(file);
-      if (!trustedOwner(st) || st.mode & 0o022) return false;
-      if (st.isDirectory()) directories.push(file);
-      else if (!st.isFile()) return false;
+    const dir = fs.opendirSync(directory);
+    try {
+      for (let entry = dir.readSync(); entry; entry = dir.readSync()) {
+        if (--remaining < 0 || performance.now() >= deadline) return false;
+        const st = fs.lstatSync(path.join(directory, entry.name));
+        if (!trustedOwner(st) || st.mode & 0o022) return false;
+        if (st.isDirectory()) directories.push(path.join(directory, entry.name));
+        else if (!st.isFile()) return false;
+      }
+    } finally {
+      dir.closeSync();
     }
   }
   return true;

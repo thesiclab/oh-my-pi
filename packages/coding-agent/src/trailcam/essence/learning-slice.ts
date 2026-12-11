@@ -42,7 +42,7 @@ export function eligible(entry: SessionEntry): boolean {
 }
 
 /** Read the local journal's display fields; never reuse prompt expansion or provider replay. */
-function visibleMessage(entry: SessionEntry): LearningMessage | undefined {
+export function visibleMessage(entry: SessionEntry): LearningMessage | undefined {
 	if (entry.type !== "message") return;
 	const m = entry.message;
 	if (m.role === "user") {

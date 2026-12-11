@@ -34,3 +34,15 @@ it.each([
 			expect.objectContaining({ type: "toolCall", name: "bash", arguments: { command: "ls" } }),
 		);
 });
+
+it("reports EOF without a terminal Ollama record as failure, not a completed reply", async () => {
+	const { fetch } = captureFetch(() => ndjson({ message: { content: "Partial reply" }, done: false }));
+	const stream = streamOllama(model, context, { apiKey: "ollama", fetch });
+	const events = await Array.fromAsync(stream);
+	expect(events.at(-1)?.type).toBe("error");
+	expect(events.some(event => event.type === "done")).toBe(false);
+	expect(await stream.result()).toMatchObject({
+		stopReason: "error",
+		errorMessage: expect.stringContaining("terminal record"),
+	});
+});

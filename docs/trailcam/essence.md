@@ -8,11 +8,11 @@ On its first interactive, persistent run with a compatible companion, a profile 
 
 ## Optional session learning
 
-Open **/essence → Learning** on a fresh writable store to choose a synthesis provider, model, and whether to review proposals or apply them automatically. This consent is separate from normal chat. If trusted imported hooks also handle a learning event, identify which should own it. Unknown hooks do not enable native capture.
+Open **/essence → Learning** on a fresh writable store to consent to a synthesis provider, wire model, endpoint and credential or routing configuration, and to choose review or automatic application. This consent is separate from normal chat. An older consent or a changed route needs renewed consent. If trusted imported hooks also handle a learning event, identify which should own it; changes to those hooks also require renewed consent.
 
-Before compaction or at session end, Trailcam saves only range identifiers in a private local queue. New visible user and final assistant text from the persisted main branch can be sent with selected store excerpts on idle or the next eligible launch. Tool results, attachments, hidden instructions, workers, and pre-consent history are excluded. The synthesis model has no tools. Changing the binding, scope, or synthesis consent invalidates old work.
+At compaction or session end, Trailcam saves range identifiers and integrity proofs, not conversation text, in a private local queue. New visible user and final assistant text from an admitted range can be sent with selected store excerpts on idle or the next eligible launch. Tool results, attachments, hidden instructions, workers, and pre-consent history are excluded. The synthesis model has no tools. Changing the binding, scope, or synthesis consent invalidates old work.
 
-Use **Pause** to stop capture and dispatch, **Preview next range** to inspect the outbound request body locally, or **Cancel queued ranges** to discard work. If a request was interrupted, retry is explicit: a provider may already have received it. Neither cancellation nor disconnect can recall an already sent request.
+Use **Pause** to stop capture and dispatch, **Preview next range** to inspect the exact outbound JSON without contacting the provider or refreshing credentials, or **Cancel queued ranges** to discard work. Retry can send unsent work; for a possibly sent request it only checks for a recorded proposal and recovers a pending automatic approval. Neither cancellation nor disconnect can recall an already sent request. Unsafe work is quarantined without changing the chat journal.
 
 ## Setup and opt-out
 

@@ -20,6 +20,7 @@
 
 ### Fixed
 
+- Essence learning stops when the authorized route or local work changes; retry checks for a recorded proposal without resending a possibly delivered request.
 - The upstream OMP updater looks for OMP launchers and release assets, not Trailcam’s.
 - Longstep keeps its input border the same color when the mode, reasoning level, session name or focus changes ([#57](https://github.com/thesiclab/trailcam/issues/57)).
 ## [19.4.11] - 2026-12-10

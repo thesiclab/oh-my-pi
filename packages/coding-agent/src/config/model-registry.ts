@@ -5547,6 +5547,13 @@ export class ModelRegistry {
 		});
 	}
 
+	/** Inspect local authentication without refreshing tokens or advancing the selected account. */
+	async peekApiKey(model: Model<Api>): Promise<string | undefined> {
+		if (this.#isProviderDisabled(model.provider)) return undefined;
+		if (this.#isKeylessProvider(model.provider)) return kNoAuth;
+		return this.authStorage.keys.peek(model.provider, { noCommands: true });
+	}
+
 	/** Resolve request authentication through the historical Pi extension facade. */
 	async getApiKeyAndHeaders(model: Model<Api>): Promise<ResolvedRequestAuth> {
 		try {
