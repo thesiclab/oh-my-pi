@@ -74,6 +74,8 @@ import type { StatusContext } from "../../ui/status/facts";
 import { type ActivityFooter, createStatusLine, shapePlacement } from "../../ui/status/status-line";
 import { paintActivityFooter } from "../../ui/styles/dock/status";
 import { composerShape, type StatusAttachment } from "../../ui/styles/composer/shapes";
+import { isTrailcamEntry } from "../../trailcam/environment";
+import { TRAILCAM_VERSION } from "../../trailcam/version";
 import { welcomeTip } from "../../ui/welcome/tips";
 import { Welcome, WelcomeModel, WorkshopWelcome } from "../../ui/welcome/welcome";
 import type { DockModels, StatusLineView } from "../types";
@@ -594,7 +596,7 @@ export class AppFrame {
 					<col role="omp.welcome.block">
 						<spacer size="sm" />
 						<Welcome
-							version={this.welcome.version}
+							version={isTrailcamEntry ? () => TRAILCAM_VERSION : this.welcome.version}
 							update={this.welcome.update}
 							tip={() => this.#tip}
 							keys={() => ({

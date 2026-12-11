@@ -33,6 +33,7 @@ import {
 	profileOwningPath,
 	resolveProfileEnv,
 	setProfile,
+	VERSION,
 } from "@oh-my-pi/pi-utils/dirs";
 
 import { materializeDatalessFiles } from "@oh-my-pi/pi-utils/dataless-files";
@@ -128,7 +129,7 @@ async function beginPrepaint(argv: readonly string[]): Promise<boolean> {
 	// Loading it statically would erase the measured cold-start improvement.
 	const composer = await import("./modes/startup-composer");
 	if (mode === "on" && !(await composer.overlaysKeepPrepaint(overlays))) return false;
-	composer.beginStartupComposer({ version: TRAILCAM_VERSION });
+	composer.beginStartupComposer({ version: VERSION });
 	return true;
 }
 

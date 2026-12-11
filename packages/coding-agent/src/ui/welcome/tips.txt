@@ -4,6 +4,5 @@ Open /resume to return to an earlier session.
 Use /model to choose a model for this session.
 Use /btw to ask a side question without interrupting the main conversation.
 Use /copy code to copy the last code block.
-Press {action:app.history.search} to search your past prompts.
 Open /hotkeys to see your active keybindings.
 Open /settings to change your theme, motion, or startup preferences.

@@ -256,7 +256,7 @@ describe("the setup page in Tern", () => {
 		expect(events).toEqual(["setModel parity/alpha"]);
 		expect(screen(ui.page())).toEqual(["col:omp.setup.outro"]);
 		expect(byRole(region(ui.page(), "main"), "omp.setup.outro.status")?.p?.spans).toEqual([
-			{ t: "Starting Trailcam…", s: "muted" },
+			{ t: "Opening the prompt…", s: "muted" },
 		]);
 		expect(byRole(region(ui.page(), "main"), "omp.setup.outro.model")?.p?.spans).toEqual([
 			{ s: "muted", t: "Default model" },

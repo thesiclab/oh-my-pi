@@ -15,7 +15,7 @@ import { type Block, defineRolePainter, type Hit, type PaintContext } from "@oh-
 import { styledText } from "@oh-my-pi/pi-tui/term/painters/layout";
 import { defineRoleWidget } from "@oh-my-pi/pi-tui/term/widgets";
 import { truncate } from "@oh-my-pi/pi-tui/text/width";
-import { launchTitle, TRAILCAM_WORDMARK } from "../../welcome/logo";
+import { launchTitle } from "../../welcome/logo";
 import { centered, splashRows } from "./splash";
 
 /** Terminal facts of the wizard root. */
@@ -117,7 +117,7 @@ function paintOutro(node: UiNode, cx: PaintContext): Block {
 	content.push(centered(styledText(theme, launchTitle()), width));
 	content.push("");
 	content.push(centered(theme.fg("success", `${theme.symbols.symbol("status.success")} Setup saved`), width));
-	content.push(centered(theme.fg("muted", `Starting ${TRAILCAM_WORDMARK}…`), width));
+	content.push(centered(theme.fg("muted", "Opening the prompt…"), width));
 	content.push("");
 	const barWidth = Math.max(1, width - BODY_INDENT * 2);
 	const filled = Math.max(1, Math.min(barWidth, Math.round((elapsed / (term?.ms ?? 1)) * barWidth)));

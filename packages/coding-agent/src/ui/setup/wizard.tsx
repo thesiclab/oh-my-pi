@@ -410,7 +410,7 @@ function Outro(props: { readonly model: SetupWizardModel; readonly host: SetupHo
 				key="status"
 				role="omp.setup.outro.status"
 				wrap="none"
-				spans={[{ s: "muted", t: `Starting ${TRAILCAM_WORDMARK}…` }]}
+				spans={[{ s: "muted", t: "Opening the prompt…" }]}
 			/>
 			<progress key="progress" role="omp.setup.outro.progress" value={null} />
 			<spacer key="bottom" grow={1} />

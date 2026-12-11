@@ -156,7 +156,7 @@ import { automaticThinkingLevel, concreteThinkingLevel, parseConfiguredThinkingL
 import { importedHooks } from "./trailcam/claude-import/hooks";
 import { activateEssence } from "./trailcam/essence/setup";
 import { checkTrailcamUpdate } from "./trailcam/update-notice";
-import { formatTrailcamVersion, TRAILCAM_VERSION } from "./trailcam/version";
+import { formatTrailcamVersion } from "./trailcam/version";
 import type { LspStartupServerInfo } from "./tools";
 import { writeFileAtomically } from "./utils/atomic-file";
 import { getChangelogPath, readLastChangelogVersion, resolveStartupChangelogForDisplay } from "./utils/changelog";
@@ -2673,7 +2673,7 @@ export async function runRootCommand(
 				logger.endTiming();
 				await runInteractiveMode(
 					session,
-					TRAILCAM_VERSION,
+					VERSION,
 					notifs,
 					finishUpdateCheck,
 					initialArgs.messages,
