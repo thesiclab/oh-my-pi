@@ -12,6 +12,8 @@ const reasons = {
     "No native companion beside this Trailcam installation. Use a build with a v1 companion.",
   runtime:
     "The system Python 3 runtime is unavailable. Use a supported Linux or macOS installation.",
+  unavailable:
+    "The companion cannot use this runtime or filesystem. Use a supported local store.",
   unsupported_protocol:
     "Incompatible companion protocol. Install a matching Trailcam and Essence pair.",
   capability:
@@ -165,7 +167,7 @@ function invoke(request: WireRequest): Promise<unknown> {
   const done = Promise.withResolvers<unknown>();
   const child = execFile(
     "/usr/bin/python3",
-    ["-I", "-B", entry],
+    ["-I", "-S", "-B", entry],
     {
       cwd: path.resolve(entry, "../.."),
       env: { LC_ALL: "C" },
