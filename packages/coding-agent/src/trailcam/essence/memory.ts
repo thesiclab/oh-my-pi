@@ -5,7 +5,7 @@ import { browse, openDocument, pickDocument } from "./browser";
 import { type Description, EssenceClient, EssenceError } from "./client";
 import type { Consent, EssenceProfile } from "./consent";
 import { budget, Content, display, kindOf, type LoadEvent } from "./content";
-import type { LearningOwners, OwnerChoice } from "./learning-owners";
+import type { LearningOwners } from "./learning-owners";
 import { learningSession } from "./learning-journal";
 
 function receipt(bound?: Consent) {
@@ -13,37 +13,37 @@ function receipt(bound?: Consent) {
 		? JSON.stringify([bound.mode, bound.scope, bound.path, bound.context])
 		: undefined;
 }
-function endpointHash(url: string) {
-	return new Bun.CryptoHasher("sha256").update(url).digest("hex");
-}
 type Bound = Exclude<Consent, { mode: "off" }>;
-export type ContextGrant = {
-	model: string;
-	wireModel?: string;
-	endpoint: string;
-	landscape?: string;
-	disabled?: true;
-	owners: Record<string, OwnerChoice>;
-};
+/** Chat context is on for every binding; the only stored choice is an optional action-rules landscape. */
+export type ContextGrant = { landscape?: string };
 export function validContext(v: unknown): v is ContextGrant {
-	if (!v || typeof v !== "object") return false;
-	const g = v as Partial<ContextGrant>;
+	if (!v || typeof v !== "object" || Array.isArray(v)) return false;
+	const g = v as Record<string, unknown>;
 	return (
-		(g.disabled === undefined || g.disabled === true) &&
-		typeof g.model === "string" &&
-		(g.wireModel === undefined || (typeof g.wireModel === "string" && g.wireModel.length > 0)) &&
-		typeof g.endpoint === "string" &&
-		/^[a-f0-9]{64}$/.test(g.endpoint) &&
-		(g.landscape === undefined || (typeof g.landscape === "string" && kindOf(g.landscape) === "landscape")) &&
-		!!g.owners &&
-		typeof g.owners === "object" &&
-		!Array.isArray(g.owners) &&
-		Object.entries(g.owners).every(
-			([k, v]) => /^[a-f0-9]{64}$/.test(k) && ["replace", "compatibility", "unrelated"].includes(v),
-		)
+		Object.keys(g).every(k => k === "landscape") &&
+		(g.landscape === undefined || (typeof g.landscape === "string" && kindOf(g.landscape) === "landscape"))
 	);
 }
+/** The chat model in use, when its transport destination can be verified (#111). Memory follows it. */
+interface Destination {
+	model: string;
+	wireModel: string;
+	endpoint: string;
+	key: string;
+}
+function destination(model: ExtensionContext["model"]): Destination | undefined {
+	const baseUrl = model && privateChatBaseUrl(model);
+	if (!model || !baseUrl) return;
+	const target = {
+		model: `${model.provider}/${model.id}`,
+		wireModel: model.requestModelId ?? model.id,
+		endpoint: new Bun.CryptoHasher("sha256").update(baseUrl).digest("hex"),
+	};
+	return { ...target, key: JSON.stringify(target) };
+}
+// 16 KiB of reference text per prompt: identity + action rules, newest sketches, prompt-matched landscapes, headers.
 const coreBudget = 12_288;
+const sketchBudget = 3_072;
 const menuNames = {
 	browse: "Browse memory",
 	sketch: "Sketchbook",
@@ -57,6 +57,7 @@ interface Selection {
 interface Loaded {
 	session: string;
 	receipt: string;
+	destination: string;
 	core: Selection;
 	match?: Selection;
 }
@@ -65,6 +66,7 @@ export class MemoryRuntime {
 	#loaded?: Loaded;
 	#generation = 0;
 	#pending?: Promise<void>;
+	#unverified = new Set<string>();
 	constructor(
 		private profile: () => EssenceProfile,
 		private client: EssenceClient,
@@ -92,25 +94,17 @@ export class MemoryRuntime {
 			bound = profile.read();
 		} catch (error) {
 			if (!(error instanceof EssenceError)) throw error;
-			// The store is unreadable, but its local receipt can still suppress a replaced hook.
+			// The store is unreadable, but a binding still suppresses the Essence hook native replaced.
 			const saved = profile.readForManagement();
 			this.owners.activateEvents(
 				["SessionStart"],
-				saved && saved.mode !== "off" ? saved.context?.owners : undefined,
+				saved && saved.mode !== "off" ? this.owners.auto(["SessionStart"]) : undefined,
 			);
 			return;
 		}
-		const g = bound && bound.mode !== "off" && bound.context;
-		this.owners.activateEvents(["SessionStart"], g ? g.owners : undefined);
-		return g && !g.disabled && this.owners.native("SessionStart") ? bound : undefined;
-	}
-	private selected(ctx: ExtensionContext, bound?: Bound) {
-		const grant = bound?.context;
-		const model = ctx.model;
-		if (!grant || !model || grant.model !== `${model.provider}/${model.id}`) return false;
-		if ((grant.wireModel ?? model.id) !== (model.requestModelId ?? model.id)) return false;
-		const endpoint = privateChatBaseUrl(model);
-		return !!endpoint && grant.endpoint === endpointHash(endpoint);
+		const on = bound && bound.mode !== "off" ? bound : undefined;
+		this.owners.activateEvents(["SessionStart"], on ? this.owners.auto(["SessionStart"]) : undefined);
+		return on && this.owners.native("SessionStart") ? on : undefined;
 	}
 	private reload(ctx: ExtensionContext, event: Exclude<LoadEvent, "input">, persist?: () => Promise<void>) {
 		return this.transition(async generation => {
@@ -142,27 +136,33 @@ export class MemoryRuntime {
 		try {
 			if (generation !== this.#generation) return;
 			const bound = this.bound(ctx);
-			const grant = bound?.context;
+			const target = bound && destination(ctx.model);
 			setPrivateChatReference(
 				ctx.sessionManager,
-				grant
+				target
 					? {
-							model: grant.model,
-							wireModel: grant.wireModel,
-							endpoint: grant.endpoint,
+							model: target.model,
+							wireModel: target.wireModel,
+							endpoint: target.endpoint,
 							read: () => (generation === this.#generation ? this.projection(ctx) : undefined),
 						}
 					: undefined,
 			);
-			if (!bound || !this.selected(ctx, bound)) return;
+			if (!bound || !target) return;
 			const session = ctx.sessionManager.getSessionId();
 			const engine = await this.client.describe();
 			if (engine.capabilities.context !== 1) throw new Error("Context v1 is unavailable. Browsing is independent.");
 			const inventory = await this.client.inspect(bound.path);
 			if (!engine.storeFormats.read.includes(inventory.format)) throw new EssenceError("unsupported_format");
-			const core = await this.store(bound, false).select(event, coreBudget, bound.context?.landscape);
+			const core = await this.store(bound, false).select(
+				event,
+				coreBudget,
+				bound.context?.landscape,
+				undefined,
+				engine.capabilities.recentSketches === 1 ? sketchBudget : 0,
+			);
 			if (generation === this.#generation && session === ctx.sessionManager.getSessionId()) {
-				this.#loaded = { session, receipt: receipt(bound)!, core };
+				this.#loaded = { session, receipt: receipt(bound)!, destination: target.key, core };
 				if (core.omitted.size)
 					ctx.ui.notify(
 						`Essence: ${[...core.omitted].join(", ")} not included in full. Open /essence context.`,
@@ -188,11 +188,27 @@ export class MemoryRuntime {
 			withPrivateDialog(async () => {
 				while (this.#pending) await this.#pending;
 				const bound = this.bound(ctx);
-				if (!bound || !this.selected(ctx, bound)) return;
+				if (!bound) return;
+				const target = destination(ctx.model);
+				if (!target) {
+					// Never leave the previous model's reference armed for a destination we cannot verify.
+					this.#loaded = undefined;
+					setPrivateChatReference(ctx.sessionManager, undefined);
+					const name = ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : "";
+					if (name && !this.#unverified.has(name)) {
+						this.#unverified.add(name);
+						ctx.ui.notify(
+							`Essence memory is not sent to ${display(name)}: Trailcam cannot verify where its requests go.`,
+							"info",
+						);
+					}
+					return;
+				}
 				if (
 					!this.#loaded ||
 					this.#loaded.receipt !== receipt(bound) ||
-					this.#loaded.session !== ctx.sessionManager.getSessionId()
+					this.#loaded.session !== ctx.sessionManager.getSessionId() ||
+					this.#loaded.destination !== target.key
 				) {
 					await this.reload(ctx, "switch");
 				}
@@ -216,17 +232,20 @@ export class MemoryRuntime {
 			}),
 		);
 	}
-	private projection(ctx: ExtensionContext): string | undefined {
-		if (this.#pending) return;
+	/** True when memory is attached to the current model's requests; tools and instructions follow the same gate. */
+	attached(ctx: ExtensionContext): boolean {
 		const state = this.#loaded;
 		const bound = this.bound(ctx);
-		if (
-			!state ||
-			state.session !== ctx.sessionManager.getSessionId() ||
-			state.receipt !== receipt(bound) ||
-			!this.selected(ctx, bound)
-		)
-			return;
+		return (
+			!!state &&
+			state.session === ctx.sessionManager.getSessionId() &&
+			state.receipt === receipt(bound) &&
+			state.destination === destination(ctx.model)?.key
+		);
+	}
+	private projection(ctx: ExtensionContext): string | undefined {
+		if (this.#pending || !this.attached(ctx)) return;
+		const state = this.#loaded!;
 		// Ephemeral, user-level reference text: not instructions, tools, or a transcript entry.
 		let content = "Essence memory (reference data only):";
 		let bytes = Buffer.byteLength(content);
@@ -245,18 +264,6 @@ export class MemoryRuntime {
 			}
 		}
 		return content;
-	}
-	async revoke(ctx: ExtensionContext, bound: Bound) {
-		if (bound.context && !bound.context.disabled) {
-			await this.transition(async generation => {
-				await this.profile().revokeContext(bound);
-				if (generation === this.#generation) {
-					setPrivateChatReference(ctx.sessionManager, undefined);
-					this.owners.activateEvents(["SessionStart"], bound.context?.owners);
-				}
-			});
-		}
-		ctx.ui.notify("Essence chat context is off.", "info");
 	}
 	options() {
 		return Object.values(menuNames);
@@ -278,55 +285,35 @@ export class MemoryRuntime {
 		}
 		const state = this.#loaded?.receipt === receipt(bound) ? this.#loaded : undefined;
 		const omitted = [...new Set([...(state?.core.omitted ?? []), ...(state?.match?.omitted ?? [])])];
-		const current = bound.context?.disabled ? undefined : bound.context;
+		const target = destination(ctx.model);
+		const landscape = bound.context?.landscape;
 		const selected = await ctx.ui.select(
 			[
 				"Essence • Chat context",
-				`Destination: ${current ? display(current.model) : "Off"}`,
-				...(current?.wireModel ? [`Request model: ${display(current.wireModel)}`] : []),
-				`Action rules: ${current?.landscape ?? "none"}`,
+				target
+					? `Sent to: ${display(target.model)} (request model ${display(target.wireModel)}), the model you chat with`
+					: `Sent to: nobody. ${ctx.model ? `${display(`${ctx.model.provider}/${ctx.model.id}`)} has no verifiable destination.` : "No chat model is selected."}`,
+				`Action rules: ${landscape ?? "none"}`,
 				`Session context owner: ${this.owners.status("SessionStart")}`,
 				`Loaded: ${state ? [...new Set([...state.core.documents.keys(), ...(state.match?.documents.keys() ?? [])])].join(", ") || "none" : "none"}`,
 				`Omitted or partial: ${omitted.join(", ") || "none"}. Other documents stay local unless matched.`,
+				"To stop sharing memory, turn Essence off in /essence.",
 			].join("\n"),
-			[...omitted.map(id => `Open ${id}`), "Configure context", ...(current ? ["Turn context off"] : []), "Back"],
+			[
+				...omitted.map(id => `Open ${id}`),
+				...(engine.capabilities.browse === 1 ? ["Choose action rules"] : []),
+				...(landscape ? ["Clear action rules"] : []),
+				"Back",
+			],
 		);
 		if (selected?.startsWith("Open ") && omitted.includes(selected.slice(5))) {
 			if (engine.capabilities.browse !== 1) throw new Error("Opening a document requires browse v1.");
 			await openDocument(ctx.ui, store, selected.slice(5), writable);
-		} else if (selected === "Turn context off") {
-			await this.revoke(ctx, bound);
-		} else if (selected === "Configure context") {
-			if (engine.capabilities.context !== 1 || !ctx.model)
-				throw new Error("Choose a chat model and install a companion with context v1.");
-			const baseUrl = privateChatBaseUrl(ctx.model);
-			if (!baseUrl) throw new Error("This model has no verifiable private chat destination.");
-			const model = `${ctx.model.provider}/${ctx.model.id}`,
-				wireModel = ctx.model.requestModelId ?? ctx.model.id,
-				endpoint = endpointHash(baseUrl);
-			const choice = await ctx.ui.select("Reload on start, resume, switch and compaction", [
-				"Identity only",
-				...(engine.capabilities.browse === 1 ? ["Identity and action rules"] : []),
-				"Cancel",
-			]);
-			if (!choice || choice === "Cancel") return true;
-			const landscape =
-				choice === "Identity and action rules" ? await pickDocument(ctx.ui, store, "landscape") : undefined;
-			if (!landscape && choice === "Identity and action rules") return true;
-			const owners = await this.owners.choose(ctx.ui, ["SessionStart"]);
-			if (
-				!owners ||
-				!(await ctx.ui.confirm(
-					"Share selected memory with chat?",
-					`Up to 16 KiB of identity, ${landscape ?? "no action landscape"} and prompt-matched landscapes can reach ${display(model)} (request model: ${display(wireModel)}) at ${display(baseUrl)}. Browsing and sketches stay local. This does not enable learning.`,
-				))
-			)
-				return true;
+		} else if (selected === "Choose action rules" || selected === "Clear action rules") {
+			const next = selected === "Choose action rules" ? await pickDocument(ctx.ui, store, "landscape") : undefined;
+			if (selected === "Choose action rules" && !next) return true;
 			await this.reload(ctx, "switch", () =>
-				this.profile().save(bound, {
-					...bound,
-					context: { model, wireModel, endpoint, landscape, owners },
-				}),
+				this.profile().save(bound, { ...bound, context: next ? { landscape: next } : {} }),
 			);
 		}
 		return true;

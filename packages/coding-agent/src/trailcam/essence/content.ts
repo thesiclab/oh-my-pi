@@ -100,30 +100,40 @@ export class Content {
 		const id = identifier(res.id);
 		return kindOf(id) === "month" ? id : invalid();
 	}
-	async select(event: LoadEvent, bytes: number, actionLandscape?: string, query?: string) {
+	/** `sketchBytes` reserves part of `bytes` for the newest sketchbook lines (companion `recentSketches` v1). */
+	async select(event: LoadEvent, bytes: number, actionLandscape?: string, query?: string, sketchBytes = 0) {
 		const res = await this.call("context.select", {
 			event,
 			budgetBytes: bytes,
 			...(actionLandscape && { actionLandscape }),
 			...(query && { query }),
+			...(sketchBytes && { sketchBytes }),
 		});
 		if (!Array.isArray(res.items) || !Array.isArray(res.omittedIds)) invalid();
 		const omitted = new Set(res.omittedIds.map(identifier));
 		const documents = new Map<string, string>();
+		let sketch = false;
 		for (const v of res.items) {
 			const { id: key, text, omitted: partial } = obj(v);
 			const id = identifier(key);
+			const month = event !== "input" && kindOf(id) === "month";
 			if (
 				typeof text !== "string" ||
 				typeof partial !== "boolean" ||
 				documents.has(id) ||
-				(event === "input" ? kindOf(id) !== "landscape" : id !== "portrait" && id !== actionLandscape)
+				(month
+					? sketch || Buffer.byteLength(text) > sketchBytes
+					: event === "input"
+						? kindOf(id) !== "landscape"
+						: id !== "portrait" && id !== actionLandscape)
 			)
 				invalid();
+			sketch ||= month;
 			bytes -= Buffer.byteLength(text);
 			if (bytes < 0) invalid();
 			documents.set(id, text);
-			if (partial) omitted.add(id);
+			// Older sketch lines are left out by design, not a truncation to report.
+			if (partial && !month) omitted.add(id);
 		}
 		return { documents, omitted };
 	}

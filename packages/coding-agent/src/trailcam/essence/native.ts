@@ -32,15 +32,29 @@ const fresh = "Start fresh";
 const existing = "Use an existing store";
 const off = "Off";
 const cancel = "Cancel";
+const turnOn = "Turn Essence on";
+const turnOff = "Turn Essence off";
+const gotIt = "Got it";
 const clean = (text: string) => text.replace(/[\p{Cc}\p{Cf}]/gu, "?");
 function details(profile: EssenceProfile, store: string, scope: string, chat: string, learning?: string) {
 	return [
 		`Profile: ${clean(profile.name)} · Scope: ${scope}`,
 		`Store: ${clean(store)}`,
 		"Stored locally: portrait, landscapes and monthly sketches.",
-		`Chat: ${clean(chat)}. Browsing stays local. Enable selected memory separately in Chat context.`,
+		`Chat: ${clean(chat)}. Memory goes only to the model you chat with, when Trailcam can verify where it goes.`,
 		learning ?? "Learning: off. Synthesis provider/model: none.",
 	];
+}
+/** The one notice a person always gets: Essence is on, what it is, and where to turn it off. */
+export function essenceOnNotice(learning: boolean) {
+	return [
+		"Essence is on.",
+		"Trailcam now keeps a memory that grows with you: a portrait of who you are and how you work, landscapes for each area of work, and a sketchbook of notes.",
+		learning
+			? "It learns from your chats on its own."
+			: "It starts learning from your chats once you use a model that supports it (/essence → Learning).",
+		"It stays on this computer and goes only to the model you chat with. Change it or turn it off any time: /essence.",
+	].join("\n");
 }
 function inventory(store: Inventory) {
 	const d = store.documents;
@@ -140,13 +154,78 @@ export function nativeEssenceExtension(
 	persistent: boolean,
 	client = new EssenceClient(),
 	owners = new LearningOwners(),
+	home = launchHome,
 ): ExtensionFactory {
 	return pi => {
 		let runtime: LearningRuntime | undefined;
 		let checks: NativeChecks | undefined;
 		let lifecycle = 0;
-		const memory = new MemoryRuntime(() => new EssenceProfile(launchHome, getActiveProfile(), cwd), client, owners);
+		const memory = new MemoryRuntime(() => new EssenceProfile(home, getActiveProfile(), cwd), client, owners);
+		// Essence turns itself on with the first chat model; startup without one waits for the first prompt.
+		let awaitingModel = false;
+		// Registered before memory so the first prompt after /login already carries the new memory.
+		pi.on("before_agent_start", async (_event, ctx) => {
+			// A startup check still running decides whether this prompt is the first with a model.
+			if (dialog) await dialog;
+			if (awaitingModel && ctx.model) return open(ctx, true);
+		});
 		if (interactive && persistent) memory.register(pi);
+		/** Bind this profile's private store with chat context, learning and checks on. */
+		async function setUp(
+			ctx: ExtensionContext,
+			profile: EssenceProfile,
+			previous: Consent | undefined,
+			engine: Description,
+			learning: LearningRuntime,
+			rules: NativeChecks,
+		) {
+			if (!engine.storeFormats.write.includes(1)) throw new EssenceError("unsupported_format");
+			const store = profile.freshPath;
+			const bound: Consent = {
+				mode: "fresh",
+				path: store,
+				scope: "personal",
+				learning: false,
+				...(engine.capabilities.check === 1 && { checks: { enabled: true, owners: owners.auto(["Stop"]) } }),
+			};
+			await profile.save(previous, bound, async () => {
+				if (!fs.lstatSync(store, { throwIfNoEntry: false })) {
+					await client.create(store, "personal");
+					return;
+				}
+				// Turning Essence back on reuses this profile's own writable native store, never anything else.
+				const info = await client.inspect(store);
+				if (
+					info.kind !== "native" ||
+					!info.writable ||
+					info.migrationRequired ||
+					!engine.storeFormats.write.includes(info.format)
+				)
+					throw new EssenceError("conflict");
+			});
+			const next = await learning.enableAutomatic(ctx, bound, engine);
+			rules.activate(next, engine);
+			await learning.start(ctx, next, engine);
+			return next;
+		}
+		/** Shown once, without holding the prompt that triggered setup. */
+		function announce(ctx: ExtensionContext, profile: EssenceProfile, bound: Consent) {
+			void withPrivateDialog(async () => {
+				const choice = await ctx.ui.select(essenceOnNotice(bound.mode === "fresh" && !!bound.learning), [
+					gotIt,
+					turnOff,
+				]);
+				if (choice === turnOff) await turnEssenceOff(ctx, profile, bound);
+			}).catch(error =>
+				ctx.ui.notify(`Essence: ${clean(error instanceof Error ? error.message : "Unavailable.")}`, "warning"),
+			);
+		}
+		async function turnEssenceOff(ctx: ExtensionContext, profile: EssenceProfile, saved: Consent) {
+			await profile.save(saved, { mode: "off" });
+			runtime?.stop();
+			checks?.activate();
+			ctx.ui.notify("Essence is off. Your files are kept; /essence turns it back on.", "info");
+		}
 		async function run(ctx: ExtensionContext, startup: boolean, command: string) {
 			const activation = lifecycle;
 			if (!interactive || !ctx.hasUI || ctx.mode !== "tui") return;
@@ -157,13 +236,8 @@ export function nativeEssenceExtension(
 			}
 			if (!learningSession(ctx.sessionManager.getHeader())) return;
 			try {
-				const profile = new EssenceProfile(launchHome, getActiveProfile(), cwd);
+				const profile = new EssenceProfile(home, getActiveProfile(), cwd);
 				const saved = startup ? profile.read() : profile.readForManagement();
-				if (!startup && command === "context off") {
-					if (saved && saved.mode !== "off") await memory.revoke(ctx, saved);
-					else ctx.ui.notify("Essence chat context is off.", "info");
-					return;
-				}
 				const learning = (runtime ??= new LearningRuntime(profile, client, owners));
 				const rules = (checks ??= new NativeChecks(profile, client, owners));
 				if (startup && saved?.mode === "off") return;
@@ -172,9 +246,9 @@ export function nativeEssenceExtension(
 					!startup &&
 					saved?.mode === "off" &&
 					(await ctx.ui.select(
-						`Essence: Off for ${clean(profile.name)}. Files are intact; no provider receives Essence data.`,
-						["Set up", cancel],
-					)) !== "Set up"
+						`Essence is off for ${clean(profile.name)}. Your files are kept; no provider receives Essence data.`,
+						[turnOn, cancel],
+					)) !== turnOn
 				)
 					return;
 				let engine: Description;
@@ -182,148 +256,129 @@ export function nativeEssenceExtension(
 					engine = await client.describe();
 				} catch (e) {
 					rules.activate();
+					// No companion installed and nothing set up: Essence is simply not there.
+					if (startup && !saved) return;
 					if (startup || !saved || saved.mode === "off") throw e;
-					if (command === "context" && saved.context && !saved.context.disabled) {
-						if (
-							await ctx.ui.confirm(
-								"Turn chat context off?",
-								"The companion is unavailable. Your store binding and files will stay intact.",
-							)
-						)
-							await memory.revoke(ctx, saved);
-						return;
-					}
 					const reason = clean(e instanceof Error ? e.message : "Engine unavailable.");
 					if (
 						await ctx.ui.confirm(
-							"Disconnect this unavailable store?",
+							`${turnOff}?`,
 							[
 								...details(profile, saved.path, saved.scope, chat),
 								reason,
-								"Disconnecting removes only this profile’s binding.",
+								"Turning Essence off removes only this profile’s binding; files are kept.",
 							].join("\n"),
 						)
-					) {
-						await profile.save(saved, { mode: "off" });
-						learning.stop();
-					}
+					)
+						await turnEssenceOff(ctx, profile, saved);
 					return;
 				}
-				if (!startup || (saved && saved.mode !== "off")) {
-					const bound = saved && saved.mode !== "off" ? saved : undefined;
-					let status = bound ? bound.mode : "not configured";
-					let readable = false,
-						writable = false;
-					let inspecting = false,
-						recoveryConflict = false;
-					const inspectBinding = async () => {
-						if (!bound || JSON.stringify(profile.read()) !== JSON.stringify(bound))
-							throw new EssenceError("conflict");
-						inspecting = true;
-						const info = await client.inspect(bound.path);
-						inspecting = false;
-						compatible(info, engine);
-						readable = true;
-						writable =
-							bound.mode === "fresh" &&
-							info.kind === "native" &&
-							info.writable &&
-							!info.migrationRequired &&
-							engine.storeFormats.write.includes(info.format);
-						return info;
-					};
-					if (bound) {
-						try {
-							status += ` · ${inventory(await inspectBinding())}`;
-						} catch (e) {
-							if (startup) throw e;
-							recoveryConflict = inspecting && e instanceof EssenceError && e.code === "conflict";
-							status += ` (unavailable: ${clean(e instanceof Error ? e.message : "inspect failed")})`;
-						}
-					}
-					if (!readable && bound?.context && !bound.context.disabled && command === "context") {
-						if (
-							await ctx.ui.confirm(
-								"Turn chat context off?",
-								"The store is unavailable. Your binding and files will stay intact.",
-							)
-						)
-							await memory.revoke(ctx, bound);
-						return;
-					}
-					if (activation !== lifecycle) return;
-					rules.activate(writable ? bound : undefined, engine);
-					if (startup) {
-						await learning.start(ctx, saved, engine);
-						return;
-					}
-					const options = bound
-						? [
-								...(writable ? ["Learning"] : []),
-								...(readable ? memory.options() : []),
-								"Changes",
-								"Checks",
-								"Change store",
-								"Disconnect",
-								cancel,
-							]
-						: ["Set up", cancel];
-					const action =
-						command ||
-						(await ctx.ui.select(
-							[
-								`Essence: ${status}`,
-								...details(
-									profile,
-									bound?.path ?? profile.freshPath,
-									bound?.scope ?? "not selected",
-									chat,
-									bound?.learning
-										? `Learning: ${bound.learning.policy} · ${clean(bound.learning.provider)}/${clean(bound.learning.id)}`
-										: undefined,
-								),
-								`Engine ${engine.packageVersion} · protocol 1.${engine.protocol.minor} · PreCompact: ${owners.status("PreCompact")} · SessionEnd: ${owners.status("SessionEnd")}`,
-								...(bound ? [checkStatus(bound)] : []),
-							].join("\n"),
-							options,
-						));
-					if (activation !== lifecycle) return;
-					if (bound && (action === "Changes" || action === "Checks")) {
-						if (
-							action === "Changes" &&
-							recoveryConflict &&
-							(await recoverOwnedChange(ctx.ui, profile, bound, client, engine, () => activation === lifecycle))
-						) {
-							await inspectBinding();
-							if (activation !== lifecycle) return;
-						}
-						if (!readable || (bound.mode === "fresh" && !writable))
-							return ctx.ui.notify(
-								"Essence store is unavailable. Inspect the binding before continuing.",
-								"warning",
+				if (!saved || saved.mode === "off") {
+					if (!ctx.model) {
+						if (startup) awaitingModel = true;
+						else
+							ctx.ui.notify(
+								"Essence turns on with your first chat model. Choose one with /login or /model.",
+								"info",
 							);
-						if (action === "Checks") return await rules.menu(ctx.ui, bound, engine);
-						return await reviewChanges(ctx.ui, profile, bound, client, engine, () => learning.retry(ctx, bound));
-					}
-					if (action === "Learning" && writable && bound?.mode === "fresh") {
-						await learning.menu(ctx, bound, engine);
 						return;
 					}
-					if (action && bound && readable && (await memory.menu(action, ctx, bound, engine, writable))) return;
-					if (command)
-						throw new Error(
-							bound && readable
-								? "Use /essence browse, sketch or context."
-								: "Set up or reconnect a compatible store with /essence.",
-						);
-					if (action === "Disconnect") {
-						await profile.save(saved, { mode: "off" });
-						learning.stop();
-						rules.activate();
-						return;
-					}
-					if (action !== "Change store" && action !== "Set up") return;
+					awaitingModel = false;
+					const bound = await setUp(ctx, profile, saved, engine, learning, rules);
+					if (activation === lifecycle) announce(ctx, profile, bound);
+					return;
 				}
+				const bound = saved;
+				let status: string = bound.mode;
+				let readable = false,
+					writable = false;
+				let inspecting = false,
+					recoveryConflict = false;
+				const inspectBinding = async () => {
+					if (JSON.stringify(profile.read()) !== JSON.stringify(bound)) throw new EssenceError("conflict");
+					inspecting = true;
+					const info = await client.inspect(bound.path);
+					inspecting = false;
+					compatible(info, engine);
+					readable = true;
+					writable =
+						bound.mode === "fresh" &&
+						info.kind === "native" &&
+						info.writable &&
+						!info.migrationRequired &&
+						engine.storeFormats.write.includes(info.format);
+					return info;
+				};
+				try {
+					status += ` · ${inventory(await inspectBinding())}`;
+				} catch (e) {
+					if (startup) throw e;
+					recoveryConflict = inspecting && e instanceof EssenceError && e.code === "conflict";
+					status += ` (unavailable: ${clean(e instanceof Error ? e.message : "inspect failed")})`;
+				}
+				if (activation !== lifecycle) return;
+				rules.activate(writable ? bound : undefined, engine);
+				if (startup) {
+					await learning.start(ctx, saved, engine);
+					return;
+				}
+				const options = [
+					...(writable ? ["Learning"] : []),
+					...(readable ? memory.options() : []),
+					"Changes",
+					"Checks",
+					"Change store",
+					turnOff,
+					cancel,
+				];
+				const action =
+					command ||
+					(await ctx.ui.select(
+						[
+							`Essence: on · ${status}`,
+							...details(
+								profile,
+								bound.path,
+								bound.scope,
+								chat,
+								bound.learning
+									? `Learning: ${bound.learning.policy} · ${clean(bound.learning.provider)}/${clean(bound.learning.id)}`
+									: undefined,
+							),
+							`Engine ${engine.packageVersion} · protocol 1.${engine.protocol.minor} · PreCompact: ${owners.status("PreCompact")} · SessionEnd: ${owners.status("SessionEnd")}`,
+							checkStatus(bound),
+						].join("\n"),
+						options,
+					));
+				if (activation !== lifecycle) return;
+				if (action === "Changes" || action === "Checks") {
+					if (
+						action === "Changes" &&
+						recoveryConflict &&
+						(await recoverOwnedChange(ctx.ui, profile, bound, client, engine, () => activation === lifecycle))
+					) {
+						await inspectBinding();
+						if (activation !== lifecycle) return;
+					}
+					if (!readable || (bound.mode === "fresh" && !writable))
+						return ctx.ui.notify(
+							"Essence store is unavailable. Inspect the binding before continuing.",
+							"warning",
+						);
+					if (action === "Checks") return await rules.menu(ctx.ui, bound, engine);
+					return await reviewChanges(ctx.ui, profile, bound, client, engine, () => learning.retry(ctx, bound));
+				}
+				if (action === "Learning" && writable && bound.mode === "fresh") {
+					await learning.menu(ctx, bound, engine);
+					return;
+				}
+				if (action && readable && (await memory.menu(action, ctx, bound, engine, writable))) return;
+				if (command)
+					throw new Error(
+						readable ? "Use /essence browse, sketch or context." : "Reconnect a compatible store with /essence.",
+					);
+				if (action === turnOff) return await turnEssenceOff(ctx, profile, saved);
+				if (action !== "Change store") return;
 				await chooseEssence(ctx.ui, client, engine, profile, saved, chat);
 				const changed = profile.read();
 				if (activation === lifecycle) rules.activate(changed, engine);

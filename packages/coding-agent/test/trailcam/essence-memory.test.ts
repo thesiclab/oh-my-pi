@@ -1,4 +1,4 @@
-import { getPrivateChatReference, privateChatBaseUrl } from "../../src/session/private-chat-reference";
+import { getPrivateChatReference } from "../../src/session/private-chat-reference";
 import { expect, test } from "bun:test";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
@@ -16,25 +16,19 @@ const model = {
 	id: "chat",
 	baseUrl: "http://127.0.0.1:1/v1",
 };
-test("context reload replaces the previous projection, never the transcript; revocation takes effect on the next provider request", async () => {
+test("context follows the chat model, replaces the previous projection, never the transcript", async () => {
 	const home = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "trailcam-memory-")));
 	try {
 		const profile = new EssenceProfile(home, "notes", join(home, "project"));
 		const owners = new LearningOwners();
-		const token = owners.declare("SessionStart", "trusted receipt", "trusted hook")!;
+		const token = owners.declare("SessionStart", "trusted receipt", "~/.claude/essence/hooks/session-start.sh")!;
+		const unrelated = owners.declare("SessionStart", "other receipt", "git status")!;
 		const bound = {
 			mode: "fresh",
 			scope: "personal",
 			learning: false,
 			path: profile.freshPath,
-			context: {
-				model: "openai-codex/chat",
-				endpoint: new Bun.CryptoHasher("sha256")
-					.update(privateChatBaseUrl(model as NonNullable<ExtensionContext["model"]>)!)
-					.digest("hex"),
-				landscape: "landscape:rules",
-				owners: { [token]: "replace" },
-			},
+			context: { landscape: "landscape:rules" },
 		} as const;
 		fs.mkdirSync(profile.freshPath, { recursive: true, mode: 0o700 });
 		await profile.save(undefined, bound);
@@ -49,7 +43,7 @@ test("context reload replaces the previous projection, never the transcript; rev
 					packageVersion: "3.8.0",
 					protocol: { major: 1, minor: 0 },
 					storeFormats: { read: [1], write: [1] },
-					capabilities: { store: 1, context: 1 },
+					capabilities: { store: 1, context: 1, recentSketches: 1 },
 				};
 			else if (req.op === "store.inspect")
 				result = {
@@ -76,6 +70,9 @@ test("context reload replaces the previous projection, never the transcript; rev
 									...(req.args.actionLandscape
 										? [{ id: req.args.actionLandscape, text: "selected rule", omitted: false }]
 										: []),
+									...(req.args.sketchBytes === 3072
+										? [{ id: "month:2026-12", text: "- newest sketch", omitted: true }]
+										: []),
 								],
 					omittedIds: [],
 				};
@@ -86,11 +83,12 @@ test("context reload replaces the previous projection, never the transcript; rev
 		const pi = {
 			on: (name: string, f: Function) => listeners.set(name, f),
 		} as unknown as ExtensionAPI;
+		const notices: string[] = [];
 		const ctx = {
 			hasUI: true,
 			mode: "tui",
 			model,
-			ui: { notify() {} },
+			ui: { notify: (message: string) => notices.push(message) },
 			sessionManager: {
 				getSessionFile: () => "persisted.jsonl",
 				getSessionId: () => id,
@@ -111,6 +109,7 @@ test("context reload replaces the previous projection, never the transcript; rev
 		await start;
 		expect(await projection()).toContain("initial identity");
 		expect(await projection()).toContain("matched orchard");
+		expect(await projection()).toContain("[month:2026-12]\n- newest sketch");
 		const previousTurn = getPrivateChatReference(ctx.sessionManager)!;
 		marker = "compacted identity";
 		await fire("session_compact");
@@ -129,42 +128,34 @@ test("context reload replaces the previous projection, never the transcript; rev
 		expect(events).toEqual(["start", "input", "compact", "switch", "resume"]);
 		// Diagnostics, cache replay and compaction conversion do not opt into private chat.
 		expect(listeners.get("context")?.({ messages: [] }, ctx)).toBeUndefined();
-		ctx.model = { ...model, id: "other" } as typeof ctx.model;
-		await fire("session_start");
+		// The Essence hook native replaced stays suppressed; an unrelated hook keeps running.
 		expect(owners.compatibility(token)).toBe(false);
-		expect(await projection()).toBeUndefined();
-		ctx.model = model as typeof ctx.model;
-		marker = "returned to approved destination";
+		expect(owners.compatibility(unrelated)).toBe(true);
+		// A new chat model gets the memory on its next prompt, under its own destination.
+		ctx.model = { ...model, id: "other", requestModelId: "aliased-target" } as typeof ctx.model;
+		expect(projection()).toBeUndefined();
+		marker = "followed the chat model";
 		await fire("before_agent_start", { reason: "prompt", prompt: "apple" });
 		expect(projection()).toContain(marker);
-		// A legacy receipt only approved the catalog ID, not a new alias hidden behind it.
-		ctx.model = { ...model, requestModelId: "aliased-target" } as typeof ctx.model;
-		expect(projection()).toBeUndefined();
-		const answers = ["Configure context", "Identity only", "Essence hook: replace with native"];
-		let confirmation = "";
-		Object.assign(ctx.ui, {
-			select: async () => answers.shift(),
-			confirm: async (_title: string, detail: string) => {
-				confirmation = detail;
-				return true;
-			},
+		expect(getPrivateChatReference(ctx.sessionManager)).toMatchObject({
+			model: "openai-codex/other",
+			wireModel: "aliased-target",
 		});
+		// A destination Trailcam cannot verify gets nothing, and the person is told once.
+		ctx.model = { ...model, provider: "openrouter", api: "openai-completions" } as typeof ctx.model;
+		await fire("before_agent_start", { reason: "prompt", prompt: "apple" });
+		await fire("before_agent_start", { reason: "prompt", prompt: "apple" });
+		expect(getPrivateChatReference(ctx.sessionManager)).toBeUndefined();
+		expect(notices.filter(n => n.includes("not sent to openrouter/chat"))).toHaveLength(1);
+		ctx.model = model as typeof ctx.model;
+		Object.assign(ctx.ui, { select: async () => "Clear action rules" });
 		await memory.menu("context", ctx, bound, await client.describe(), false);
-		expect(confirmation).toContain("request model: aliased-target");
-		expect(projection()).toContain(marker);
-		const receipt = profile.read();
-		if (!receipt || receipt.mode === "off") throw Error("missing approval");
-		expect(receipt.context?.wireModel).toBe("aliased-target");
-		expect(getPrivateChatReference(ctx.sessionManager)?.wireModel).toBe("aliased-target");
-		ctx.model = { ...model, requestModelId: "another-target" } as typeof ctx.model;
+		expect(profile.read()).toMatchObject({ mode: "fresh", context: {} });
+		expect(events.at(-1)).toBe("switch");
+		expect(projection()).not.toContain("selected rule");
+		// Turning Essence off stops the projection on the next provider request.
+		await profile.save(profile.read(), { mode: "off" });
 		expect(projection()).toBeUndefined();
-		await memory.revoke(ctx, receipt);
-		expect(projection()).toBeUndefined();
-		expect(owners.compatibility(token)).toBe(false);
-		expect(profile.read()).toMatchObject({
-			mode: "fresh",
-			context: { disabled: true },
-		});
 	} finally {
 		fs.rmSync(home, { recursive: true, force: true });
 	}
@@ -188,4 +179,23 @@ test("rejects a companion that exceeds the host budget in multibyte text or proj
 		);
 		await expect(local.select("resume", budget)).rejects.toThrow(expect.objectContaining({ code: "transport" }));
 	}
+});
+
+test("newest sketches stay inside their share and arrive at most once", async () => {
+	const select = (items: unknown[]) =>
+		new Content(
+			new EssenceClient(async req => {
+				expect(req.args).toMatchObject({ sketchBytes: 16 });
+				return { v: 1, id: req.id, ok: true, result: { items, omittedIds: [] } };
+			}),
+			"/unused",
+			"/unused/consent",
+			() => {},
+		).select("start", budget, undefined, undefined, 16);
+	const sketch = { id: "month:2026-12", text: "- newest", omitted: true };
+	const { documents, omitted } = await select([{ id: "portrait", text: "me", omitted: false }, sketch]);
+	expect(documents.get("month:2026-12")).toBe("- newest");
+	expect([...omitted]).toEqual([]);
+	for (const items of [[{ ...sketch, text: "x".repeat(17) }], [sketch, { ...sketch, id: "month:2026-11" }]])
+		await expect(select(items)).rejects.toThrow(expect.objectContaining({ code: "transport" }));
 });

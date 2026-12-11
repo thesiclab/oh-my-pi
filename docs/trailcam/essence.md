@@ -2,13 +2,13 @@
 
 Trailcam never runs an Essence installer at startup. The packaged CLI pins the separate [Essence 3.8.0 companion](https://github.com/thesiclab/essence/tree/v3.8.0), which speaks protocol v1. The historical 3.7.0 hook installer cannot serve native requests. When the companion is missing or incompatible, `/essence` explains why and ordinary chat remains available.
 
-On its first interactive, persistent run with a compatible companion, a profile can start fresh, bind an existing store read-only, or turn Essence off. Setup discloses the path, scope and chat model before creating a store or saving consent. Setup sends nothing to a provider. Learning is off.
+Essence is on by default. With a compatible companion installed, the first interactive, persistent session that has a chat model creates this profile's private store, turns on chat context, learning and native checks, and tells you once that Essence is on. Before you log in or choose a model, nothing happens. Without a companion, nothing happens and nothing is shown.
 
-`/essence` shows the current binding, store format and engine version. Disconnecting leaves all files intact. Canceling does not change your choice. A fresh store is separate for each profile; an explicitly selected existing path can be shared and is never migrated by Trailcam.
+`/essence` shows the current binding, store format and engine version. **Turn Essence off** is the off switch: it keeps all files, and `/essence` turns Essence back on with the same store. **Change store** starts another fresh store or binds an existing store read-only; an explicitly selected existing path can be shared and is never migrated by Trailcam.
 
-## Optional session learning
+## Session learning
 
-Open **/essence → Learning** on a fresh writable store to consent to a synthesis provider, wire model, endpoint and credential or routing configuration, and to choose review or automatic application. This consent is separate from normal chat. An older consent or a changed route needs renewed consent. If trusted imported hooks also handle a learning event, identify which should own it; changes to those hooks also require renewed consent.
+Learning starts on its own with your chat model, applying validated proposals automatically, when that model can do tool-free synthesis. Nothing is sent to set it up. Open **/essence → Learning** to pause it, switch it to review first, choose another synthesis model, or turn it off. A changed route needs renewed consent. Trusted imported hooks that name Essence are replaced by the native owner; other hooks keep running.
 
 At compaction or session end, Trailcam saves range identifiers and integrity proofs, not conversation text, in a private local queue. New visible user and final assistant text from an admitted range can be sent with selected store excerpts on idle or the next eligible launch. Tool results, attachments, hidden instructions, workers, and pre-consent history are excluded. The synthesis model has no tools. Changing the binding, scope, or synthesis consent invalidates old work.
 
@@ -20,7 +20,7 @@ Use `/essence browse` to open the portrait, a landscape, a stroke, a brush or a 
 
 In a writable landscape, press `t` to edit its triggers, one per line. If the landscape changes while the editor is open, reopen it and edit the new version. `/essence sketch` opens the monthly archive or appends a timestamped note to the current month. Press `/` inside a month to search that month. Neither browsing nor appending sends text to a provider.
 
-`/essence context` controls what reaches chat. It starts off, including for profiles bound by older clients. Choose identity alone or identity plus an action-rules landscape, and confirm the chat model and endpoint. Trailcam reloads them on start, resume, session switch and compaction. It matches additional landscape triggers against the current prompt locally. At most 16 KiB of memory accompanies a main chat request to the approved destination. Use the same menu to inspect omitted material locally. `/essence context off` revokes sharing even when the companion or store is unavailable, without disconnecting the store. Turning sharing off cannot recall text already sent.
+Memory reaches chat by default. Trailcam loads the portrait's identity, an optional action-rules landscape and, with a companion that supports it, the newest sketchbook notes on start, resume, session switch and compaction. It matches additional landscape triggers against the current prompt locally. At most 16 KiB of memory accompanies a main chat request, and only to the model you are chatting with when Trailcam can verify where its requests go; other models get none and you are told once. Memory follows a model switch on the next prompt. Collab guests never receive it. `/essence context` shows what was loaded, opens omitted material locally and chooses or clears the action-rules landscape. To stop sharing, turn Essence off; that cannot recall text already sent.
 
 ## Setup and opt-out
 
@@ -48,7 +48,7 @@ For a persisted session, `<session-file>.essence-hooks` holds the private Claude
 
 Open **Changes → Learned changes** to see each proposal’s source range, model, reason and exact edits. Approve or reject from the diff; Escape leaves it pending. **Undo history** previews the reverse edit. Undo refuses to overwrite later edits and never resends the original range. To retry a failed or unconfirmed synthesis, use **Retry failed learning…**, choose the range and confirm the destination.
 
-In **Checks**, turn on the master switch and choose the individual rules. Each rule shows its reason and any examples. If a trusted imported Stop hook overlaps, choose the owner; keep unrelated hooks. A native rule can request one correction at main-session settlement. The original answer may already be on screen. Interrupting stops the correction; the last fired rule and its outcome appear in `/essence`.
+**Checks** start on with the companion's rules. Each rule shows its reason and any examples; turn individual rules or the master switch off in this menu. A trusted imported Stop hook that names Essence is replaced by the native owner. A native rule can request one correction at main-session settlement. The original answer may already be on screen. Interrupting stops the correction; the last fired rule and its outcome appear in `/essence`.
 
 ## Licenses
 

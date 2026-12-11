@@ -131,19 +131,6 @@ export class EssenceProfile {
 			throw new EssenceError("conflict");
 		return settings?.consent;
 	}
-	/** Narrow chat consent without inspecting, adopting or rebinding an unavailable store. */
-	async revokeContext(previous: Exclude<Consent, { mode: "off" }>) {
-		this.#parents(false);
-		await withFileLock(this.file, async () => {
-			const saved = this.#settings();
-			if (!saved || JSON.stringify(saved.consent) !== JSON.stringify(previous)) throw new EssenceError("conflict");
-			const grant = previous.context;
-			if (!grant || grant.disabled) return;
-			const consent = { ...previous, context: { ...grant, disabled: true } };
-			await writeFileAtomically(this.file, JSON.stringify({ version: 1, consent, identity: saved.identity }) + "\n");
-		});
-	}
-
 	/** Called under the profile lock. This key is kept outside the untrusted work queue. */
 	learningKey(): string {
 		if (!this.#parents(false)) throw new Error("unsafe_queue");

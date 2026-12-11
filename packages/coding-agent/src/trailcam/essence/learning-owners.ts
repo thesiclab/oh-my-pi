@@ -128,6 +128,13 @@ export class LearningOwners {
 		}
 		return choices;
 	}
+	/** Automatic setup: a trusted hook that names Essence yields to native; every other hook keeps running. */
+	auto(events: readonly OwnerEvent[] = captureEvents): Record<string, OwnerChoice> {
+		const choices: Record<string, OwnerChoice> = {};
+		for (const c of this.#candidates.values())
+			if (events.includes(c.event)) choices[c.token] = /essence/i.test(c.label) ? "replace" : "unrelated";
+		return choices;
+	}
 }
 const byLaunch = new WeakMap<NodeJS.ProcessEnv, LearningOwners>();
 export function ownersForLaunch(launch: NodeJS.ProcessEnv): LearningOwners {

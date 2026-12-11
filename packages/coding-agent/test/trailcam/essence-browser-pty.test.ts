@@ -2,14 +2,13 @@ import { expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { withFileLock } from "@oh-my-pi/pi-utils/file-lock";
 import { KittyTerminal, loadModuleSync } from "kitty-vt-wasm";
 
 // A source checkout deliberately cannot resolve a companion. Run against the installed pair.
 const cli = process.env.TRAILCAM_TEST_NATIVE_CLI;
 const wasm = loadModuleSync(Bun.resolveSync("kitty-vt-wasm/kitty-vt.wasm", import.meta.dir));
 test.skipIf(!cli || process.platform === "win32")(
-	"/essence browses and searches locally, edits against the preview, and appends a real sketch",
+	"Essence turns itself on, browses and searches locally, edits against the preview, and appends a real sketch",
 	async () => {
 		const scratch = await fs.realpath(await fs.mkdtemp(join(tmpdir(), "trailcam-memory-")));
 		const home = join(scratch, "home"),
@@ -146,16 +145,13 @@ test.skipIf(!cli || process.platform === "win32")(
 			enter = "\r",
 			esc = "\x1b";
 		try {
-			await step("Start fresh", enter);
-			await step("Which scope", enter);
+			// No setup questions: the first session with a model turns Essence on and says so once.
+			await see("Essence is on.");
+			await capture("essence-on");
+			terminal.write(enter);
+			await see("Essence is on.", false);
 			const profile = join(home, ".trailcam-essence/default");
-			await fs.mkdir(profile, { recursive: true, mode: 0o700 });
-			await withFileLock(join(profile, "essence-consent.json"), async () => {
-				await step("Create a new profile store?", enter);
-				await see("Create a new profile store?", false);
-				await command("/essence browse");
-				await see("/essence browse", false);
-			});
+			await command("/essence browse");
 			const store = join(profile, "essence-store");
 			await see("Memory browser");
 			await capture("browser");
@@ -195,14 +191,10 @@ test.skipIf(!cli || process.platform === "win32")(
 			expect(await fs.readFile(join(store, "landscapes/orchard.md"), "utf8")).toContain("Concurrent user edit.");
 			expect(requests).toEqual([]);
 			await command("/essence context");
-			await step("Configure context", enter);
-			await step("Identity and action rules", down + enter);
+			await step("Choose action rules", enter);
 			await step("Orchard · landscape:orchard", enter);
-			await withFileLock(join(profile, "essence-consent.json"), async () => {
-				await step("Share selected memory with chat?", enter);
-				await see("Share selected memory with chat?", false);
-				await command("Observe the weather.");
-			});
+			await see("Orchard · landscape:orchard", false);
+			await command("Observe the weather.");
 			await see("Local observation complete.");
 			const firstChat = requests.find(body => body.includes("Observe the weather."));
 			expect(firstChat).toContain("Essence memory (reference data only):");
@@ -242,19 +234,14 @@ test.skipIf(!cli || process.platform === "win32")(
 			terminal.write("q");
 			await step("Append a sketch", esc);
 			await see("Append a sketch", false);
-			// Revoke without an inspectable store, keeping the binding and data intact.
+			// The off switch works even without an inspectable store, and keeps the files.
 			const receiptFile = join(profile, "essence-consent.json");
-			const before = JSON.parse(await fs.readFile(receiptFile, "utf8"));
 			await fs.rename(store, `${store}.offline`);
-			await command("/essence context off");
-			await see("Essence chat context is off.");
-			const revoked = JSON.parse(await fs.readFile(receiptFile, "utf8"));
-			expect(revoked.identity).toBe(before.identity);
-			expect(revoked.consent).toMatchObject({
-				mode: "fresh",
-				path: store,
-				context: { disabled: true },
-			});
+			await command("/essence");
+			await step("Turn Essence off", down.repeat(3) + enter);
+			await see("Essence is off.");
+			expect(JSON.parse(await fs.readFile(receiptFile, "utf8")).consent).toEqual({ mode: "off" });
+			expect((await fs.stat(`${store}.offline`)).isDirectory()).toBe(true);
 			expect(await fs.stat(join(cwd, "should-not-exist")).catch(() => undefined)).toBeUndefined();
 		} finally {
 			proc.kill();
