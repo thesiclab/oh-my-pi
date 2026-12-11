@@ -58,12 +58,12 @@ export function decodeCredentialObservation(wire: string, elapsedMs: number): Ob
 }
 
 /** A bounded, receive-only exchange. A partial response, timeout or disconnect isn't evidence of a lock. */
-function sampleSocket(io: BadgeIO, trusted: () => Promise<boolean>): Promise<string> {
-	const { promise, resolve } = Promise.withResolvers<string>();
+function sampleSocket(io: BadgeIO, trusted: () => Promise<boolean>): Promise<string | null> {
+	const { promise, resolve } = Promise.withResolvers<string | null>();
 	let socket: Socket | undefined;
 	let done = false;
 	let text = "";
-	const finish = (result: string) => {
+	const finish = (result: string | null) => {
 		if (done) return;
 		done = true;
 		clearTimeout(timer);
@@ -74,7 +74,7 @@ function sampleSocket(io: BadgeIO, trusted: () => Promise<boolean>): Promise<str
 	void trusted()
 		.then(ok => {
 			if (done) return;
-			if (!ok) return finish("");
+			if (!ok) return finish(null); // Explicitly unsafe metadata, not a missed reply.
 			socket = io.connect();
 			socket.on("data", (chunk: Buffer) => {
 				if (text.length + chunk.length > 256) finish("");
@@ -91,8 +91,8 @@ function sampleSocket(io: BadgeIO, trusted: () => Promise<boolean>): Promise<str
 export function watchCredentialBadge(onChange: (badge: CredentialBadge) => void, io: BadgeIO = SYSTEM): () => void {
 	let current: CredentialBadge | undefined;
 	let stopped = false;
-	let misses = 0;
-	let expired = true;
+	let cadence = INTERVAL;
+	let expiresAt = 0;
 	let refresh: NodeJS.Timeout | undefined;
 	let expiry: NodeJS.Timeout | undefined;
 	function publish(next: CredentialBadge) {
@@ -131,28 +131,21 @@ export function watchCredentialBadge(onChange: (badge: CredentialBadge) => void,
 		if (stopped) return;
 		const elapsed = Date.now() - start;
 		const { badge, validMs } = decodeCredentialObservation(
-			wire,
+			wire ?? "",
 			elapsed < 0 ? elapsed : Math.max(elapsed, performance.now() - monotonic),
 		);
-		let nextPoll = INTERVAL;
 		if (badge.kind !== "unknown") {
 			clearTimeout(expiry);
-			expired = false;
-			misses = 0;
+			expiresAt = Date.now() + validMs;
+			// Leave time to recover from a missed refresh before this report expires.
+			cadence = Math.min(INTERVAL, Math.max(TIMEOUT, validMs / 4));
+			expiry = setTimeout(() => publish(UNKNOWN), validMs);
 			publish(badge);
-			if (stopped) return;
-			// Refresh early for older readers with TTLs near the poll interval.
-			nextPoll = Math.min(INTERVAL, Math.max(TIMEOUT, validMs / 2));
-			expiry = setTimeout(() => {
-				expired = true;
-				// Never display an expired active lease. A locked snapshot is
-				// replaced by unknown only when refreshes have also failed.
-				if (badge.kind === "active" || misses >= 2) publish(UNKNOWN);
-			}, validMs);
-		} else if (++misses >= 2 && expired) {
+		} else if (wire === null || Date.now() >= expiresAt) {
+			clearTimeout(expiry);
 			publish(UNKNOWN);
 		}
-		if (!stopped) refresh = setTimeout(poll, nextPoll);
+		if (!stopped) refresh = setTimeout(poll, current?.kind === "unknown" ? INTERVAL : cadence);
 	}
 	void poll();
 	return () => {

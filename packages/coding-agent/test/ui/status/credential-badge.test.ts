@@ -93,7 +93,7 @@ it.skipIf(process.platform !== "linux")(
 );
 
 it.skipIf(process.platform !== "linux")(
-	"does not flash unknown between 999 ms reports or on one missed refresh",
+	"keeps 999 ms reports across one miss but expires a report if refreshes keep failing",
 	async () => {
 		const dir = await mkdtemp(join(tmpdir(), "badge-"));
 		const path = join(dir, "status.sock");
@@ -101,7 +101,7 @@ it.skipIf(process.platform !== "linux")(
 			'{"mode":"locked","valid_for_ms":999}',
 			'{"mode":"locked","valid_for_ms":999}',
 			"",
-			'{"mode":"active","seconds_left":60,"valid_for_ms":5000}',
+			'{"mode":"active","seconds_left":60,"valid_for_ms":999}',
 		];
 		const server = createServer(socket => socket.end(replies.shift() ?? ""));
 		const listening = Promise.withResolvers<void>();
@@ -111,13 +111,13 @@ it.skipIf(process.platform !== "linux")(
 			await listening.promise;
 			await chmod(path, 0o660);
 			const modes: CredentialBadge["kind"][] = [];
-			const active = Promise.withResolvers<void>();
+			const expired = Promise.withResolvers<void>();
 			stop = watchCredentialBadge(badge => {
 				modes.push(badge.kind);
-				if (badge.kind === "active") active.resolve();
+				if (badge.kind === "unknown" && modes.includes("active")) expired.resolve();
 			}, fixtureBadgeIO(path));
-			await active.promise;
-			expect(modes).toEqual(["unknown", "locked", "active"]);
+			await expired.promise;
+			expect(modes).toEqual(["unknown", "locked", "active", "unknown"]);
 		} finally {
 			stop?.();
 			server.close();
