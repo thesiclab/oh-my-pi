@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { canonicalPath, isProjectPath } from "../trust-store";
+import { trustedPackage } from "./trusted-path";
 
 export const ESSENCE_PACKAGE = "@thesiclab/essence";
 export const ESSENCE_VERSION = "3.7.0"; // Historical npm pin, not a native-protocol version.
@@ -10,8 +11,12 @@ const LIMIT = 1024 * 1024;
 const reasons = {
   missing:
     "No native companion beside this Trailcam installation. Use a build with a v1 companion.",
+  unsafe_companion:
+    "Unsafe companion installation. Use a root- or user-owned package not writable by other users.",
   runtime:
     "The system Python 3 runtime is unavailable. Use a supported Linux or macOS installation.",
+  unavailable:
+    "The companion cannot use this runtime or filesystem. Use a supported local store.",
   unsupported_protocol:
     "Incompatible companion protocol. Install a matching Trailcam and Essence pair.",
   capability:
@@ -50,7 +55,10 @@ export interface WireRequest {
   op: Operation;
   args: Record<string, unknown>;
 }
-type Transport = (request: WireRequest) => Promise<unknown>;
+type Transport = (
+  request: WireRequest,
+  signal?: AbortSignal,
+) => Promise<unknown>;
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -152,18 +160,23 @@ export function companionEntry(entry: string, cwd: string): string {
     ]) {
       const candidate = path.join(modules, ESSENCE_PACKAGE, ENTRY);
       if (!fs.existsSync(candidate)) continue;
-      if (
-        canonicalPath(candidate) !== candidate ||
-        isProjectPath(candidate, candidate, cwd) ||
-        !fs.statSync(candidate).isFile()
-      )
-        break;
-      return candidate;
+      if (isProjectPath(candidate, candidate, cwd)) break;
+      try {
+        if (
+          canonicalPath(candidate) === candidate &&
+          fs.statSync(candidate).isFile() &&
+          trustedPackage(path.join(modules, ESSENCE_PACKAGE))
+        )
+          return candidate;
+      } catch {
+        // Missing/unreadable package members cannot be trusted.
+      }
+      throw new EssenceError("unsafe_companion");
     }
   }
   throw new EssenceError("missing");
 }
-function invoke(request: WireRequest): Promise<unknown> {
+function invoke(request: WireRequest, signal?: AbortSignal): Promise<unknown> {
   const entry = companionEntry(Bun.main, process.cwd());
   if (process.platform !== "darwin" && process.platform !== "linux")
     throw new EssenceError("runtime");
@@ -173,10 +186,11 @@ function invoke(request: WireRequest): Promise<unknown> {
   const done = Promise.withResolvers<unknown>();
   const child = execFile(
     "/usr/bin/python3",
-    ["-I", "-B", entry],
+    ["-I", "-S", "-B", entry],
     {
       cwd: path.resolve(entry, "../.."),
       env: { LC_ALL: "C" },
+      signal,
       timeout: 5000,
       killSignal: "SIGKILL",
       maxBuffer: LIMIT,
@@ -204,15 +218,22 @@ function invoke(request: WireRequest): Promise<unknown> {
 }
 export class EssenceClient {
   constructor(readonly transport: Transport = invoke) {}
-  async request(op: Operation, args: Record<string, unknown>) {
+  async request(
+    op: Operation,
+    args: Record<string, unknown>,
+    signal?: AbortSignal,
+  ) {
     const id = crypto.randomUUID();
-    return decodeReply(await this.transport({ v: 1, id, op, args }), id);
+    return decodeReply(
+      await this.transport({ v: 1, id, op, args }, signal),
+      id,
+    );
   }
   async describe() {
     return decodeDescription(await this.request("describe", {}));
   }
-  async inspect(path: string) {
-    return decodeStore(await this.request("store.inspect", { path }));
+  async inspect(path: string, signal?: AbortSignal) {
+    return decodeStore(await this.request("store.inspect", { path }, signal));
   }
   async create(path: string, scope: Scope) {
     const result = decodeStore(

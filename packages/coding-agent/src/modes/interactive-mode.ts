@@ -1441,6 +1441,7 @@ export class InteractiveMode implements InteractiveModeContext {
 	#jobsSheetTimer: NodeJS.Timeout | undefined;
 	/** The last frame presented (seeds a new recorder or stream viewer). */
 	#lastFrame: PresentedFrame | undefined;
+	readonly #frameListeners = new Set<(frame: PresentedFrame) => void>();
 	#editorAreaDialog: OverlayHandle | undefined;
 	/** Until when a theme change replays history again (Ctrl+L's appearance query); 0 when none waits. */
 	#appearanceRefreshDeadline = 0;
@@ -2136,7 +2137,10 @@ export class InteractiveMode implements InteractiveModeContext {
 	#frameSource(): StreamFrameSource {
 		return {
 			size: () => untrack(this.shell.size),
-			onFrame: listener => this.shell.host?.onFrame(listener) ?? (() => {}),
+			onFrame: listener => {
+				this.#frameListeners.add(listener);
+				return () => this.#frameListeners.delete(listener);
+			},
 			current: () => this.#lastFrame,
 		};
 	}
@@ -2192,11 +2196,20 @@ export class InteractiveMode implements InteractiveModeContext {
 			void setSymbolPreset("nerd");
 		};
 		upgradeGlyphs();
+		let previousPrivate = false;
 		this.#eventBusUnsubscribers.push(
 			host.driver.onCapabilities(upgradeGlyphs),
 			host.driver.onCapabilities(updateFigureCell),
 			followTerminal(host.driver),
-			host.onFrame(frame => (this.#lastFrame = frame)),
+			host.onFrame(frame => {
+				const privateDialog = this.#extensionUiController.privateDialogActive;
+				// Keep private rows out of snapshots, recording seeds and the first public frame's outgoing history.
+				this.#lastFrame = privateDialog
+					? { ...frame, history: [], viewport: ["[Private host dialog]"] }
+					: previousPrivate ? { ...frame, history: [] } : frame;
+				previousPrivate = privateDialog;
+				for (const listener of this.#frameListeners) listener(this.#lastFrame);
+			}),
 		);
 		// A palette change Ctrl+L's appearance query reveals recolors the replayed history too.
 		this.#effect(() => {

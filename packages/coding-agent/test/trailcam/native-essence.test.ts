@@ -73,8 +73,8 @@ beforeEach(() => {
   );
   const home = path.join(temp, "home");
   cwd = path.join(temp, "workspace");
-  fs.mkdirSync(home);
-  fs.mkdirSync(cwd);
+  fs.mkdirSync(home, { mode: 0o700 });
+  fs.mkdirSync(cwd, { mode: 0o700 });
   profile = new EssenceProfile(home, "work", cwd);
 });
 afterEach(() => {
@@ -83,8 +83,8 @@ afterEach(() => {
 test("a missing package never resolves from project dependencies or external symlinks", () => {
   const installed = path.join(temp, "prefix/node_modules/trailcam/dist/cli.js");
   const file = (p: string) => {
-    fs.mkdirSync(path.dirname(p), { recursive: true });
-    fs.writeFileSync(p, "");
+    fs.mkdirSync(path.dirname(p), { recursive: true, mode: 0o755 });
+    fs.writeFileSync(p, "", { mode: 0o644 });
   };
   file(installed);
   const relative = `${ESSENCE_PACKAGE}/scripts/essence-protocol.py`;
@@ -92,12 +92,25 @@ test("a missing package never resolves from project dependencies or external sym
   file(hostile);
   expect(() => companionEntry(installed, cwd)).toThrow(fail("missing"));
   const local = path.join(temp, "prefix/node_modules", relative);
-  fs.mkdirSync(path.dirname(local), { recursive: true });
+  fs.mkdirSync(path.dirname(local), { recursive: true, mode: 0o755 });
   fs.symlinkSync(hostile, local);
-  expect(() => companionEntry(installed, cwd)).toThrow(fail("missing"));
+  expect(() => companionEntry(installed, cwd)).toThrow(
+    fail("unsafe_companion"),
+  );
   fs.unlinkSync(local);
   file(local);
   expect(companionEntry(installed, cwd)).toBe(local);
+  const sibling = path.join(path.dirname(local), "companion-module.py");
+  file(sibling);
+  fs.chmodSync(sibling, 0o664);
+  expect(() => companionEntry(installed, cwd)).toThrow(
+    fail("unsafe_companion"),
+  );
+  fs.chmodSync(sibling, 0o644);
+  fs.chmodSync(path.dirname(local), 0o775);
+  expect(() => companionEntry(installed, cwd)).toThrow(
+    fail("unsafe_companion"),
+  );
   expect(() =>
     companionEntry(path.join(cwd, "src/trailcam-entry.ts"), cwd),
   ).toThrow(fail("missing"));
@@ -129,7 +142,7 @@ test("canceling fresh setup even at final confirmation writes neither consent no
 test("existing-store consent is read-only, scope-specific, and revocable without deleting files", async () => {
   const other = new EssenceProfile(path.join(temp, "home"), "personal", cwd);
   const store = path.join(temp, "shared");
-  fs.mkdirSync(store);
+  fs.mkdirSync(store, { mode: 0o700 });
   const text = path.join(store, "portable-note");
   fs.writeFileSync(text, "keep");
   const client = new EssenceClient(async (r) => {
@@ -149,23 +162,45 @@ test("existing-store consent is read-only, scope-specific, and revocable without
     };
   });
   const choices = ["Use an existing store", "work"];
-  await chooseEssence(
-    {
-      select: async () => choices.shift(),
-      input: async () => store,
-      confirm: async (_, msg) => {
-        expect(msg).toContain("3 landscapes");
-        expect(msg).toContain("No migration will run");
-        expect(msg).toContain("Shared contents");
-        return true;
+  let replace = true;
+  const bind = () =>
+    chooseEssence(
+      {
+        select: async (_title, _choices, opts) => {
+          if (!opts?.signal) return choices.shift();
+          const pending = Promise.withResolvers<undefined>();
+          opts.signal.addEventListener(
+            "abort",
+            () => pending.resolve(undefined),
+            { once: true },
+          );
+          return pending.promise;
+        },
+        input: async () => store,
+        confirm: async (_, msg) => {
+          expect(msg).toContain("3 landscapes");
+          expect(msg).toContain("No migration will run");
+          expect(msg).toContain("Shared contents");
+          if (replace) {
+            fs.renameSync(store, store + "-approved");
+            fs.mkdirSync(store, { mode: 0o700 });
+          }
+          return true;
+        },
       },
-    },
-    client,
-    engine,
-    profile,
-    undefined,
-    "chat/model",
-  );
+      client,
+      engine,
+      profile,
+      undefined,
+      "chat/model",
+    );
+  await expect(bind()).rejects.toThrow(fail("conflict"));
+  expect(profile.read()).toBeUndefined();
+  fs.rmdirSync(store);
+  fs.renameSync(store + "-approved", store);
+  replace = false;
+  choices.push("Use an existing store", "work");
+  await bind();
   expect(profile.read()).toEqual({
     mode: "read-only",
     path: store,
@@ -176,7 +211,57 @@ test("existing-store consent is read-only, scope-specific, and revocable without
   await expect(profile.save(undefined, { mode: "off" })).rejects.toThrow(
     "changed",
   );
-  await profile.save(profile.read(), { mode: "off" });
+  fs.renameSync(store, store + "-original");
+  fs.mkdirSync(store, { mode: 0o700 });
+  expect(() => profile.read()).toThrow(fail("conflict"));
+  expect(profile.readForManagement()).toMatchObject({
+    mode: "read-only",
+    path: store,
+  });
+  await profile.save(profile.readForManagement(), { mode: "off" });
   expect(profile.read()).toEqual({ mode: "off" });
-  expect(fs.readFileSync(text, "utf8")).toBe("keep");
+  expect(
+    fs.readFileSync(path.join(store + "-original", "portable-note"), "utf8"),
+  ).toBe("keep");
+});
+test("a writable home cannot receive consent", async () => {
+  fs.chmodSync(path.join(temp, "home"), 0o770);
+  await expect(profile.save(undefined, { mode: "off" })).rejects.toThrow(
+    "Unsafe Essence home",
+  );
+  expect(fs.existsSync(profile.file)).toBe(false);
+});
+test("canceling an in-flight read-only inspection aborts it without binding", async () => {
+  const store = path.join(temp, "shared");
+  fs.mkdirSync(store, { mode: 0o700 });
+  const selections = ["Use an existing store", "personal", "Cancel"];
+  let stopped = false;
+  const client = new EssenceClient((_request, signal) => {
+    const pending = Promise.withResolvers<unknown>();
+    signal?.addEventListener(
+      "abort",
+      () => {
+        stopped = true;
+        pending.reject(new Error("aborted"));
+      },
+      { once: true },
+    );
+    return pending.promise;
+  });
+  await chooseEssence(
+    {
+      select: async () => selections.shift(),
+      input: async () => store,
+      confirm: async () => {
+        throw new Error("Unexpected confirmation");
+      },
+    },
+    client,
+    engine,
+    profile,
+    undefined,
+    "chat/model",
+  );
+  expect(stopped).toBe(true);
+  expect(fs.existsSync(profile.file)).toBe(false);
 });

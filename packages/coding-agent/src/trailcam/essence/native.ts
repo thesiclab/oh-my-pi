@@ -13,11 +13,32 @@ import {
   EssenceError,
   type Inventory,
 } from "./client";
-import { type Consent, EssenceProfile } from "./consent";
+import { type Consent, EssenceProfile, storeIdentity } from "./consent";
 import { LearningRuntime } from "./learning";
 import { LearningOwners } from "./learning-owners";
 
 type SetupUI = Pick<ExtensionUIContext, "select" | "input" | "confirm">;
+
+/** Keep live getters and handler signals; never mirror profile consent or store contents to guests. */
+function hostEssenceContext(ctx: ExtensionContext): ExtensionContext {
+  const ui = ctx.ui;
+  const dialogs = {
+    select: (title, choices, opts) =>
+      ui.select(title, choices, { ...opts, hostOnly: true }),
+    confirm: (title, message, opts) =>
+      ui.confirm(title, message, { ...opts, hostOnly: true }),
+    input: (title, placeholder, opts) =>
+      ui.input(title, placeholder, { ...opts, hostOnly: true }),
+    editor: (title, text, opts, editor) =>
+      ui.editor(title, text, { ...opts, hostOnly: true }, editor),
+  } satisfies Pick<
+    ExtensionUIContext,
+    "select" | "confirm" | "input" | "editor"
+  >;
+  return Object.create(ctx, {
+    ui: { value: Object.setPrototypeOf(dialogs, ui) },
+  });
+}
 const fresh = "Start fresh";
 const existing = "Use an existing store";
 const off = "Off";
@@ -109,9 +130,19 @@ export async function chooseEssence(
   if (!path.isAbsolute(selected))
     throw new Error("Enter an absolute store path.");
   const store = path.resolve(selected);
-  if (fs.realpathSync.native(store) !== store)
-    throw new EssenceError("unsafe_store");
-  const snapshot = await client.inspect(store);
+  const approvedIdentity = storeIdentity(store);
+  const stop = new AbortController();
+  const snapshot = await Promise.race([
+    client.inspect(store, stop.signal),
+    ui
+      .select("Inspecting existing store (read-only)…", [cancel], {
+        signal: stop.signal,
+      })
+      .then(() => undefined),
+  ]).finally(() => stop.abort());
+  if (!snapshot) return;
+  if (storeIdentity(store) !== approvedIdentity)
+    throw new EssenceError("conflict");
   compatible(snapshot, engine);
   const summary = [
     ...details(profile, store, scope, chat),
@@ -129,9 +160,19 @@ export async function chooseEssence(
     async () => {
       const current = await client.inspect(store);
       compatible(current, engine);
-      if (current.kind !== snapshot.kind || current.format !== snapshot.format)
+      if (
+        storeIdentity(store) !== approvedIdentity ||
+        current.kind !== snapshot.kind ||
+        current.format !== snapshot.format ||
+        current.writable !== snapshot.writable ||
+        current.migrationRequired !== snapshot.migrationRequired ||
+        current.documents.portrait !== snapshot.documents.portrait ||
+        current.documents.landscapes !== snapshot.documents.landscapes ||
+        current.documents.months !== snapshot.documents.months
+      )
         throw new EssenceError("conflict");
     },
+    approvedIdentity,
   );
 }
 
@@ -148,6 +189,7 @@ export function nativeEssenceExtension(
     async function run(ctx: ExtensionContext, startup: boolean) {
       const activation = lifecycle;
       if (!interactive || !ctx.hasUI || ctx.mode !== "tui") return;
+      ctx = hostEssenceContext(ctx);
       if (!persistent || !ctx.sessionManager.getSessionFile()) {
         if (!startup)
           ctx.ui.notify(
@@ -158,7 +200,7 @@ export function nativeEssenceExtension(
       }
       try {
         const profile = new EssenceProfile(launchHome, getActiveProfile(), cwd);
-        const saved = profile.read();
+        const saved = startup ? profile.read() : profile.readForManagement();
         const learning = (runtime ??= new LearningRuntime(
           profile,
           client,
@@ -203,10 +245,13 @@ export function nativeEssenceExtension(
         if (!startup || (saved && saved.mode !== "off")) {
           const bound = saved && saved.mode !== "off" ? saved : undefined;
           let status = bound ? bound.mode : "not configured";
+          let storeAvailable = false;
           if (bound) {
             try {
+              profile.read();
               const info = await client.inspect(bound.path);
               compatible(info, engine);
+              storeAvailable = true;
               status += ` · ${inventory(info)}`;
             } catch (e) {
               if (startup) throw e;
@@ -220,7 +265,9 @@ export function nativeEssenceExtension(
           }
           const options = bound
             ? [
-                ...(bound.mode === "fresh" ? ["Learning"] : []),
+                ...(bound.mode === "fresh" && storeAvailable
+                  ? ["Learning"]
+                  : []),
                 "Change store",
                 "Disconnect",
                 cancel,
@@ -310,7 +357,10 @@ export function nativeEssenceExtension(
     });
     pi.registerCommand("essence", {
       description: "Show or change this profile's Essence binding",
-      handler: (_args, ctx) => open(ctx, false),
+      handler: async (_args, ctx) => {
+        await dialog;
+        return open(ctx, false);
+      },
     });
   };
 }
