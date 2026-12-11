@@ -36,6 +36,12 @@ jobs:
         run: |
           bun test scripts/trailcam/license-scan.test.ts
           bun scripts/trailcam/license-scan.ts --fetch --check
+      - name: Restore Rust build cache
+        id: rust-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target
+          key: trailcam-ci-rust-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
       - name: Build native addon
         run: OMP_NATIVE_CARGO_PROFILE=ci bun run build:native
       - name: Check licenses in the built Trailcam payload
@@ -44,3 +50,9 @@ jobs:
         run: bun run ci:test:smoke
       - name: Test updater
         run: bun test packages/coding-agent/test/update-cli.test.ts
+      - name: Save Rust build cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.rust-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target
+          key: ${{ steps.rust-cache.outputs.cache-primary-key }}
