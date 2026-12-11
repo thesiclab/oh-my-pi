@@ -82,6 +82,9 @@ test("context follows the chat model, replaces the previous projection, never th
 		const listeners = new Map<string, Function>();
 		const pi = {
 			on: (name: string, f: Function) => listeners.set(name, f),
+			registerTool() {},
+			getActiveTools: () => [],
+			async setActiveTools() {},
 		} as unknown as ExtensionAPI;
 		const notices: string[] = [];
 		const ctx = {
@@ -104,6 +107,7 @@ test("context follows the chat model, replaces the previous projection, never th
 		const firstTurn = fire("before_agent_start", {
 			reason: "prompt",
 			prompt: "apple",
+			systemPrompt: [],
 		});
 		await firstTurn;
 		await start;
@@ -135,7 +139,7 @@ test("context follows the chat model, replaces the previous projection, never th
 		ctx.model = { ...model, id: "other", requestModelId: "aliased-target" } as typeof ctx.model;
 		expect(projection()).toBeUndefined();
 		marker = "followed the chat model";
-		await fire("before_agent_start", { reason: "prompt", prompt: "apple" });
+		await fire("before_agent_start", { reason: "prompt", prompt: "apple", systemPrompt: [] });
 		expect(projection()).toContain(marker);
 		expect(getPrivateChatReference(ctx.sessionManager)).toMatchObject({
 			model: "openai-codex/other",
@@ -143,8 +147,8 @@ test("context follows the chat model, replaces the previous projection, never th
 		});
 		// A destination Trailcam cannot verify gets nothing, and the person is told once.
 		ctx.model = { ...model, provider: "openrouter", api: "openai-completions" } as typeof ctx.model;
-		await fire("before_agent_start", { reason: "prompt", prompt: "apple" });
-		await fire("before_agent_start", { reason: "prompt", prompt: "apple" });
+		await fire("before_agent_start", { reason: "prompt", prompt: "apple", systemPrompt: [] });
+		await fire("before_agent_start", { reason: "prompt", prompt: "apple", systemPrompt: [] });
 		expect(getPrivateChatReference(ctx.sessionManager)).toBeUndefined();
 		expect(notices.filter(n => n.includes("not sent to openrouter/chat"))).toHaveLength(1);
 		ctx.model = model as typeof ctx.model;

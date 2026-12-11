@@ -55,6 +55,9 @@ function harness(options: { companion?: boolean; answer?: string; hooks?: [strin
 	const pi = {
 		on: (name: string, f: Function) => listeners.set(name, [...(listeners.get(name) ?? []), f]),
 		registerCommand() {},
+		registerTool() {},
+		getActiveTools: () => [],
+		async setActiveTools() {},
 	} as unknown as ExtensionAPI;
 	nativeEssenceExtension(cwd, true, true, client, owners, home)(pi);
 	const notices: string[] = [];
@@ -92,7 +95,7 @@ function harness(options: { companion?: boolean; answer?: string; hooks?: [strin
 	// session_start does not await its flow; the next prompt waits for it, so firing one settles startup.
 	const start = async () => {
 		await fire("session_start");
-		await fire("before_agent_start", { reason: "prompt", prompt: "hello" });
+		await fire("before_agent_start", { reason: "prompt", prompt: "hello", systemPrompt: [] });
 	};
 	return { ctx, fire, start, ops, notices, dialogs, profile, shown: shown.promise, off: off.promise };
 }
@@ -104,7 +107,7 @@ test("the first chat model turns everything on and says so once", async () => {
 	expect(fs.existsSync(path.dirname(h.profile.file))).toBe(false);
 	expect(h.dialogs).toEqual([]);
 	h.ctx.model = model;
-	await h.fire("before_agent_start", { reason: "prompt", prompt: "hello" });
+	await h.fire("before_agent_start", { reason: "prompt", prompt: "hello", systemPrompt: [] });
 	await h.shown;
 	expect(h.profile.read()).toEqual({
 		mode: "fresh",
