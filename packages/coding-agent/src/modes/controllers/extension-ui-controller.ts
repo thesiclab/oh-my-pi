@@ -1680,7 +1680,7 @@ export class ExtensionUiController {
 						prefill,
 						options: {
 							promptStyle: extra?.promptStyle,
-							externalEditor: this.#editDialogExternally,
+							externalEditor: dialogOptions?.hostOnly ? undefined : this.#editDialogExternally,
 							maxHeight: this.#dialogEditorRows(),
 						},
 						vim: this.ctx.dialogVim(),
