@@ -116,17 +116,26 @@ export default async function item17(pi: ExtensionAPI) {
   const shortcut = config?.windowShortcut ?? "ctrl+alt+w";
   let operator: OperatorMonitor | undefined;
   let tierDialog: AbortController | undefined;
+  let operatorUi: ExtensionContext["ui"] | undefined;
+  let switching = false;
+  let receiptNotice: Parameters<ExtensionContext["ui"]["notify"]> | undefined;
   const isOperator = (ctx: ExtensionContext) =>
     ctx.agent.kind === "main" && ctx.mode === "tui" && ctx.hasUI;
   function stop() {
     tierDialog?.abort();
-    tierDialog = undefined;
+    operatorUi = undefined;
     operator?.stop();
     operator = undefined;
   }
   function start(ctx: ExtensionContext) {
     stop();
     if (!isOperator(ctx)) return;
+    operatorUi = ctx.ui;
+    switching = false;
+    if (receiptNotice) {
+      operatorUi.notify(...receiptNotice);
+      receiptNotice = undefined;
+    }
     if (!config) {
       ctx.ui.notify(badConfig, "error");
       return;
@@ -178,7 +187,10 @@ export default async function item17(pi: ExtensionAPI) {
         try {
           await showTiers(
             ctx.ui.selectLocal,
-            ctx.ui.notify,
+            (...notice) => {
+              operatorUi?.notify(...notice);
+              if (switching || !operatorUi) receiptNotice = notice;
+            },
             config.approvalOrigin,
             dialog.signal,
             config.approvalAddress,
@@ -213,7 +225,10 @@ export default async function item17(pi: ExtensionAPI) {
   });
   pi.on("session_start", (_event, ctx) => start(ctx));
   pi.on("session_switch", (_event, ctx) => start(ctx));
-  pi.on("session_before_switch", () => tierDialog?.abort());
+  pi.on("session_before_switch", () => {
+    switching = true;
+    tierDialog?.abort();
+  });
   pi.on("session_shutdown", stop);
   pi.on("tool_call", async (event, ctx) => {
     if (!config) return { block: true, reason: badConfig };

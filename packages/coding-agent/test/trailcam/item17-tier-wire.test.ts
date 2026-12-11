@@ -47,6 +47,7 @@ test.skipIf(process.platform !== "linux")(
         body: string;
       }[] = [];
       const stalled = Promise.withResolvers<void>();
+      const switched = Promise.withResolvers<void>();
       using server = Bun.serve({
         hostname: "127.0.0.1",
         port: 0,
@@ -95,6 +96,15 @@ test.skipIf(process.platform !== "linux")(
                   },
                 }),
               );
+            case 9:
+            case 10:
+              return Response.json({ v: 1, tier_edit: 1, rows: [
+                { id: "publish", action: "Publish release", tier: "window", fixed: false },
+              ] });
+            case 11:
+              probe.send("switch");
+              await switched.promise;
+              return Response.json({ v: 1, ok: true, request: "q20261210150200-01234569", link: "ignored" });
             default:
               return new Response(null, { status: 500 });
           }
@@ -108,6 +118,7 @@ test.skipIf(process.platform !== "linux")(
           `
 			import assert from "node:assert/strict";
 			import { operatorApi } from ${JSON.stringify(api)};
+			import { showTiers } from ${JSON.stringify(path.join(path.dirname(api), "tiers.ts"))};
 			const origin = ${JSON.stringify(origin)};
 			const send = (op, signal = new AbortController().signal) => operatorApi(origin, op, signal, "127.0.0.1");
 			await assert.rejects(operatorApi(origin.replace(${JSON.stringify(host)}, "wrong.fixture.invalid"),
@@ -123,9 +134,19 @@ test.skipIf(process.platform !== "linux")(
 			await assert.rejects(send("tiers"), SyntaxError);
 			await assert.rejects(send("tiers"), { name: "TimeoutError" });
 			await assert.rejects(send("tiers", AbortSignal.abort()));
+			const dialog = new AbortController();
+			process.once("message", () => { dialog.abort(); process.send("closed"); });
+			const choices = ["window — publish", "Request loosening", "free", "Submit loosening request"];
+			const notices = [];
+			await showTiers(async () => choices.shift(), (message) => notices.push(message),
+				origin, dialog.signal, "127.0.0.1");
+			assert.equal(notices.length, 1);
+			assert.ok(notices[0].includes(origin + "/r/q20261210150200-01234569"));
+			process.disconnect();
 		`,
         ],
         {
+          ipc(message) { if (message === "closed") switched.resolve(); },
           env: { ...process.env, NODE_EXTRA_CA_CERTS: cert },
           stdout: "pipe",
           stderr: "pipe",
@@ -142,6 +163,7 @@ test.skipIf(process.platform !== "linux")(
           throw new Error(stderr || `TLS probe exited with status ${code}`);
       } finally {
         stalled.resolve();
+        switched.resolve();
       }
       const get = {
         path: "/api/tiers",
@@ -157,7 +179,8 @@ test.skipIf(process.platform !== "linux")(
         origin,
         body: '{"v":2,"row":"publish","from":"free","to":"touch"}',
       };
-      expect(traffic).toEqual([get, post, post, get, get, get, get, get]);
+      expect(traffic).toEqual([get, post, post, get, get, get, get, get, get, get,
+        { ...post, body: '{"v":2,"row":"publish","from":"window","to":"free"}' }]);
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }

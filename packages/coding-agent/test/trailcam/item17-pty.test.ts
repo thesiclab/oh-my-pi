@@ -68,7 +68,12 @@ for (const shortcut of ["ctrl+alt+w", "ctrl+o"] as const)
 			const probePaths: string[] = [];
 			const tierPosts: TierChange[] = [];
 			const tierGets: number[] = [];
-			const mutable = { id: "publish", action: "Publish\u2028release", tier: "window" as Tier, fixed: false };
+			const mutable = {
+				id: "publish",
+				action: "Publish\u2028release &#65; **draft**",
+				tier: "window" as Tier,
+				fixed: false,
+			};
 			const fixed = { id: "secrets", action: "Read protected records", tier: "touch", fixed: true };
 			const policyId = "q20261210150200-01234569";
 			let editable = false;
@@ -333,7 +338,7 @@ for (const shortcut of ["ctrl+alt+w", "ctrl+o"] as const)
 					}
 					async function inspect() {
 						tty.write("publish");
-						await until(() => !has("Read protected records") && has("Publish release"));
+						await until(() => !has("Read protected records") && has("Publish release &#65; **draft**"));
 						tty.write(enter);
 						await waitFor("Current tier: window");
 					}

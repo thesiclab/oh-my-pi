@@ -59,8 +59,8 @@ export async function showTiers(
   signal: AbortSignal,
   address?: string,
 ): Promise<void> {
-  const read = async () =>
-    table(await operatorApi(origin, "tiers", signal, address));
+  const read = async (lifetime = signal) =>
+    table(await operatorApi(origin, "tiers", lifetime, address));
   let submitting = false;
   try {
     let snapshot = await read();
@@ -143,13 +143,15 @@ export async function showTiers(
         return;
       }
       submitting = true;
+      // After dispatch the adapter can commit even if the operator switches sessions.
+      // Keep receipt handling bounded, but independent of the dismissed selector.
+      const receipt = AbortSignal.timeout(10000);
       const reply = await operatorApi(
         origin,
         { v: 2, row: row.id, from: row.tier, to },
-        signal,
+        receipt,
         address,
       );
-      if (signal.aborted) return;
       if (!isRecord(reply) || reply.v !== 1 || reply.ok !== true)
         throw new Error("Invalid tier response");
       if (tightening) {
@@ -161,10 +163,9 @@ export async function showTiers(
         ) {
           throw new Error("Invalid immediate tier response");
         }
-        snapshot = await read();
+        snapshot = await read(receipt);
         const updated = snapshot.rows.find((r) => r.id === row.id);
         if (!updated || updated.tier !== to || updated.action !== row.action) {
-          if (!signal.aborted)
             notify(
               "Item 17: the table did not confirm the requested tier. Check the trusted approval page before trying again.",
               "warning",
@@ -172,6 +173,7 @@ export async function showTiers(
           return;
         }
         result = `\nVerified current tier: ${row.id} — ${updated.tier}.`;
+        if (signal.aborted) notify(`Item 17: ${result.trim()}`, "info");
         submitting = false;
       } else {
         if (
@@ -182,17 +184,15 @@ export async function showTiers(
         )
           throw new Error("Invalid pending tier response");
         const url = `${origin}/r/${reply.request}`;
-        await select(
-          `Item 17 · Loosening requested\n${row.id} remains ${row.tier} pending approval.\nRequest ${reply.request}\n` +
-            `Complete on the trusted page with your phone, YubiKey, or existing master recovery:\n${url}`,
-          ["Close"],
-          { signal },
-        );
+        const message = `Item 17 · Loosening requested\n${row.id} remains ${row.tier} pending approval.\nRequest ${reply.request}\n` +
+          `Complete on the trusted page with your phone, YubiKey, or existing master recovery:\n${url}`;
+        if (!signal.aborted) await select(message, ["Close"], { signal });
+        if (signal.aborted) notify(message, "info");
         return;
       }
     }
   } catch {
-    if (!signal.aborted) {
+    if (submitting || !signal.aborted) {
       notify(
         submitting
           ? "Item 17: tier submission not verified. Check the trusted approval page before trying again."

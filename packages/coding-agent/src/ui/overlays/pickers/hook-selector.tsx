@@ -54,6 +54,7 @@ export interface HookSelectorProps {
 	/** First line: the heading; further lines: details under it. */
 	readonly title: Reactive<string>;
 	readonly options: readonly HookSelectorOptionInput[];
+	readonly literalDescriptions?: boolean;
 	onSelect(label: string): void;
 	onCancel(): void;
 	readonly initialIndex?: number;
@@ -110,6 +111,7 @@ function hint(keys: readonly string[][], label: string): JSXNode {
 
 export function HookSelector(props: HookSelectorProps): JSXNode {
 	const options = props.options.map(normalize);
+	const detailText = props.literalDescriptions ? (value: string) => value : plainInlineMarkdown;
 	const initialTitle = read(props.title);
 	const [heading = "", ...details] = unstyledText(initialTitle).split(/\r?\n/);
 	const detailPage = signal(0);
@@ -296,7 +298,8 @@ export function HookSelector(props: HookSelectorProps): JSXNode {
 				props.selectionMarker && index < markable
 					? { kind: props.selectionMarker, checked: checked.has(index) }
 					: undefined;
-			return { label: option.label, description: option.description, disabled: disabled.has(index), marker };
+			return { label: option.label, description: option.description, literalDescription: props.literalDescriptions,
+				disabled: disabled.has(index), marker };
 		});
 		return {
 			look: "omp.hook",
@@ -320,7 +323,7 @@ export function HookSelector(props: HookSelectorProps): JSXNode {
 		const items: TspPickerItem[] = options.map((option, index) => ({
 			id: String(index),
 			label: plainInlineMarkdown(option.label),
-			...(option.description ? { detail: plainInlineMarkdown(option.description) } : {}),
+			...(option.description ? { detail: detailText(option.description) } : {}),
 			...(disabled.has(index) ? { disabled: true as const } : {}),
 		}));
 		const showSearch = (): boolean => searchable || search().text.length > 0;
@@ -457,7 +460,7 @@ export function HookSelector(props: HookSelectorProps): JSXNode {
 			<item
 				key={String(index)}
 				label={label}
-				detail={option.description ? [{ t: plainInlineMarkdown(option.description), s: "muted" }] : undefined}
+				detail={option.description ? [{ t: detailText(option.description), s: "muted" }] : undefined}
 				disabled={isDisabled || undefined}
 			/>
 		);

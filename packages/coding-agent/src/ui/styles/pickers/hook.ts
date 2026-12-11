@@ -19,6 +19,7 @@ import { caretField, inlineMarkdown } from "./common";
 export interface HookLookOption {
 	readonly label: string;
 	readonly description?: string;
+	readonly literalDescription?: boolean;
 	readonly disabled: boolean;
 	readonly marker?: { readonly kind: "radio" | "checkbox"; readonly checked: boolean };
 }
@@ -112,7 +113,9 @@ function optionLines(
 	const lines = hangingWrap(prefix, "  ", replaceTabs(label), inner);
 	if (option.description && descRows !== 0) {
 		const color = option.disabled ? "dim" : "muted";
-		const description = inlineMarkdown(theme, option.description, color);
+		const description = option.literalDescription
+			? theme.style(color, option.description)
+			: inlineMarkdown(theme, option.description, color);
 		if (descRows === "full") lines.push(...hangingWrap("    ", "    ", replaceTabs(description), inner));
 		else {
 			const body = Math.max(1, width - 2 - 4);
