@@ -27,7 +27,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           TRAILCAM_FETCH_LICENSES: "1"
-        run: bash scripts/trailcam/build-check.sh bun scripts/trailcam/pack.ts
+        run: bash scripts/trailcam/build-check.sh bash -eu -o pipefail -c 'bun scripts/trailcam/pack.ts && bash scripts/trailcam/essence-release-gate.sh'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: trailcam-package
