@@ -1,5 +1,5 @@
 {
-	"indicator": "/srv/pub/mabus-approve/indicator.json",
+	"windowShortcut": "ctrl+alt+w",
 	"approvalOrigin": "https://approval.example.org",
 	"openPage": ["/usr/bin/xdg-open"],
 	"guard": ["/usr/bin/python3", "-ISB", "/usr/local/lib/mabus-fw/hooks/session_gate.py"]

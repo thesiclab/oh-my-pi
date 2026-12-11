@@ -617,6 +617,22 @@ describe("ExtensionUiController tool approval", () => {
 		return { h, pending };
 	}
 
+	it("runs a tool permission ahead of an unanswered operator review and then restores the review", async () => {
+		const h = makeHarness();
+		const ui = await h.init();
+		const review = ui.reviewRequest!("Review background change\nWaiting for phone", "Open approval page", new AbortController().signal);
+		expect(h.screen()).toContain("Waiting for phone");
+		const tool = h.controller.showCollabAwareApproval(prompt);
+		expect(h.screen()).toContain("Allow tool: bash");
+		h.press("escape");
+		expect(await tool).toBe("deny");
+		expect(h.screen()).toContain("Waiting for phone");
+		now += 1000; // A resumed dialog has its own native arming delay.
+		h.press("down", "enter");
+		expect(await review).toBe("deny");
+		expect(h.composerFocused()).toBe(true);
+	});
+
 	it("lists the choices over the live composer: the arrows and Enter take the session approval", async () => {
 		const { h, pending } = approving({ session: "Approve bash for this session" });
 		expect(h.approvalSlot()).toBe(true);

@@ -54,6 +54,8 @@ export type ApprovalChoice =
 	| { readonly kind: "grant"; readonly index: number; readonly remember: boolean };
 
 export interface ApprovalDialogOptions {
+	readonly actionLabel?: string;
+	onDismiss?(): void;
 	/** The whole call, shown by Details. */
 	readonly fullPrompt?: string;
 	readonly grants?: readonly ApprovalGrant[];
@@ -150,7 +152,7 @@ export function ApprovalDialog(props: ApprovalDialogProps): JSXNode {
 		if (drafting()) navigated.set(false);
 	});
 	const current = () => (drafting() && !navigated() && !strict ? "deny" : selected());
-	const onceLabel = grants.length > 0 ? "Approve Once" : "Approve";
+	const onceLabel = options.actionLabel ?? (grants.length > 0 ? "Approve Once" : "Approve");
 	const expandKey = actionKeyId("app.tools.expand", "ctrl+o");
 	const labelOf = (id: string): string => {
 		if (id === "remember") {
@@ -222,6 +224,8 @@ export function ApprovalDialog(props: ApprovalDialogProps): JSXNode {
 			gap="md"
 			term={() => ({
 				title: `${title}${options.timeout !== undefined ? ` (${Math.round(options.timeout / 1000)}s)` : ""}`,
+				actionLabel: options.actionLabel,
+				dismissible: !!options.onDismiss,
 				drafting: drafting(),
 				draftHost: options.draft !== undefined,
 				strict,
@@ -245,7 +249,7 @@ export function ApprovalDialog(props: ApprovalDialogProps): JSXNode {
 				const editing = draft?.hasDraft();
 				const bindings = getKeybindings();
 				if (matchesSelectCancel(key) && !(editing && bindings.matches(key, "app.clear"))) {
-					props.onDeny();
+					(options.onDismiss ?? props.onDeny)();
 					return true;
 				}
 				if (draft && editing) {
@@ -360,14 +364,14 @@ export function ApprovalDialog(props: ApprovalDialogProps): JSXNode {
 				<ActionButton
 					id="deny"
 					label="Deny"
-					title={`Deny this call  ${keyTitle(actionKeyId("tui.select.cancel", "escape"))}`}
+					title={options.onDismiss ? "Review denial" : `Deny this call  ${keyTitle(actionKeyId("tui.select.cancel", "escape"))}`}
 					tone="error"
-					keys={cancelKbd()}
+					keys={options.onDismiss ? undefined : cancelKbd()}
 				/>
 				<ActionButton
 					id="approve"
 					label={onceLabel}
-					title={`Approve this call  ${keyTitle(appApproveKeys()[0] ?? "ctrl+enter")}`}
+					title={`${options.actionLabel ?? "Approve this call"}  ${keyTitle(appApproveKeys()[0] ?? "ctrl+enter")}`}
 					tone="accent"
 					keys={kbdOf(appApproveKeys()[0] ?? "ctrl+enter")}
 				/>

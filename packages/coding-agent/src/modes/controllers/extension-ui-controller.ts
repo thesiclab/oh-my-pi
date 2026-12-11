@@ -201,6 +201,8 @@ export class ExtensionUiController {
 	// One dialog at a time in the composer's place; see `#presentDialog`.
 	#dialogActive = false;
 	#dialogQueue: Array<() => void> = [];
+	#reviewQueue: Array<() => void> = [];
+	#pauseReview?: () => void;
 	readonly #ask = signal<MountedAsk | undefined>(undefined);
 	/**
 	 * The steering messages that last denied an approval. Steering waits for the tool batch to
@@ -266,6 +268,7 @@ export class ExtensionUiController {
 			formDialog: (html, dialogOptions) => this.showFormDialog(html, dialogOptions),
 			declinableFormDialog: (html, dialogOptions) => this.showDeclinableFormDialog(html, dialogOptions),
 			approve: (prompt, dialogOptions) => this.showCollabAwareApproval(prompt, dialogOptions),
+			reviewRequest: (message, action, signal) => this.#reviewRequest(message, action, signal),
 			notify: (message, type) => this.showHookNotify(message, type),
 			onTerminalInput: handler => this.addExtensionTerminalInputListener(handler),
 			rerenderMessage: timestamp => this.#rerenderAssistantMessage(timestamp),
@@ -602,6 +605,30 @@ export class ExtensionUiController {
 		return this.#raceCollabDialog(request, dialogOptions?.signal, signal =>
 			this.showHookSelector(title, options, { ...dialogOptions, signal }, extra),
 		);
+	}
+
+	async #reviewRequest(message: string, action: string, signal: AbortSignal): Promise<"action" | "deny" | undefined> {
+		// Never hold a tool permission, forward to collab, or interpret steering as an operator decision.
+		while (!signal.aborted) {
+			const answer = await this.#presentDialog<"action" | "deny" | "resume">({ kind: "user" }, signal, settle => {
+				const slot = this.ctx.shell.dock.slot("approval");
+				let node: UiNode | undefined;
+				slot.set(() => (node = singleNode(ApprovalDialog({
+					prompt: message,
+					options: { actionLabel: action, fullPrompt: message, onDismiss: () => settle(undefined) },
+					onApprove: () => settle("action"),
+					onDeny: () => settle("deny"),
+				}))));
+				if (node) this.ctx.shell.focus(node);
+				this.#pauseReview = () => settle("resume");
+				return () => {
+					this.#pauseReview = undefined;
+					slot.clear();
+					this.#focusComposer();
+				};
+			}, true);
+			if (answer !== "resume") return answer;
+		}
 	}
 
 	/**
@@ -1904,6 +1931,7 @@ export class ExtensionUiController {
 		prompt: { readonly kind: DialogKind; readonly msg?: string },
 		signal: AbortSignal | undefined,
 		present: (settle: (value: T | undefined) => void) => () => void,
+		background = false,
 	): Promise<T | undefined> {
 		const { promise, resolve, reject } = Promise.withResolvers<T | undefined>();
 		let settled = false;
@@ -1952,12 +1980,14 @@ export class ExtensionUiController {
 			return promise;
 		}
 		signal?.addEventListener("abort", onAbort, { once: true });
-		if (this.#dialogActive) this.#dialogQueue.push(startPresentation);
-		else startPresentation();
+		if (this.#dialogActive) {
+			(background ? this.#reviewQueue : this.#dialogQueue).push(startPresentation);
+			if (!background) this.#pauseReview?.();
+		} else startPresentation();
 		return promise;
 	}
 
 	#advanceDialogQueue(): void {
-		this.#dialogQueue.shift()?.();
+		(this.#dialogQueue.shift() ?? this.#reviewQueue.shift())?.();
 	}
 }
