@@ -18,12 +18,12 @@ export function releaseChannel(version: string): "latest" | "nightly" {
 }
 
 if (import.meta.main) {
-	const tag = process.env.GITHUB_REF_NAME;
-	if (!tag?.startsWith("v")) throw new Error("Release tag must start with v");
-	const version = tag.slice(1);
-	const channel = releaseChannel(version);
-	if (process.env.PRERELEASE !== String(channel === "nightly")) {
-		throw new Error("Only nightly tags must be marked as GitHub prereleases");
-	}
-	console.log(`TRAILCAM_PACK_VERSION=${version}\nNPM_DIST_TAG=${channel}\nTRAILCAM_TARBALL=dist/trailcam-${version}.tgz`);
+  const tag = process.env.GITHUB_REF_NAME;
+  if (!tag?.startsWith("v")) throw new Error("Release tag must start with v");
+  const version = tag.slice(1);
+  const channel = releaseChannel(version);
+  if (process.env.PRERELEASE !== String(channel === "nightly")) {
+    throw new Error("Only nightly tags must be marked as GitHub prereleases");
+  }
+  console.log(`TRAILCAM_PACK_VERSION=${version}`);
 }
