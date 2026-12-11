@@ -39,6 +39,9 @@ export type Failure =
 	| "conflict"
 	| "unavailable";
 type State = "ready" | "attempted" | "failed" | "done" | "cancelled" | "quarantined";
+/** A ready row with a reason keeps the bounds it was given: it never absorbs later captures. */
+type Hold = "bounded" | "explicit_retry";
+const holds: Record<Hold, true> = { bounded: true, explicit_retry: true };
 const states: Record<State, true> = {
 	ready: true,
 	attempted: true,
@@ -313,7 +316,7 @@ export class LearningQueue {
 	}
 	#rows(db: Database, where: string, args: string[], limit = MAX_WORK): Work[] {
 		const rows = db
-			.query<Work & { state: State; reason: Failure | null }, string[]>(
+			.query<Work & { state: State; reason: Failure | Hold | null }, string[]>(
 				`SELECT ${cols},state,reason FROM work WHERE ${where} ORDER BY id LIMIT ${limit}`,
 			)
 			.all(...args);
@@ -324,7 +327,11 @@ export class LearningQueue {
 				integer(w.version, 1) &&
 				(w.sent === 0 || w.sent === 1) &&
 				Object.hasOwn(states, w.state) &&
-				(w.state === "failed" ? w.reason !== null && Object.hasOwn(failures, w.reason) : w.reason === null) &&
+				(w.state === "failed"
+					? w.reason !== null && Object.hasOwn(failures, w.reason)
+					: w.state === "ready"
+						? w.reason === null || Object.hasOwn(holds, w.reason)
+						: w.reason === null) &&
 				(w.state !== "ready" || w.sent === 0) &&
 				(w.state !== "attempted" || w.sent === 1);
 			if (!valid && integer(w.id, 1)) db.run("UPDATE work SET state='quarantined',reason=NULL WHERE id=?", [w.id]);
@@ -359,7 +366,7 @@ export class LearningQueue {
 				ref.sourceId === previous.sourceId
 			) {
 				const changed = db.run(
-					"UPDATE work SET end=?,lastId=?,proof=?,version=version+1 WHERE id=? AND state='ready'",
+					"UPDATE work SET end=?,lastId=?,proof=?,version=version+1 WHERE id=? AND state='ready' AND reason IS NULL",
 					[ref.end, ref.lastId, previous.proof + proof, previous.id],
 				);
 				if (changed.changes) return;
@@ -367,14 +374,14 @@ export class LearningQueue {
 			this.#insert(db, { ...ref, start, firstId: idAt(start), proof });
 		});
 	}
-	#insert(db: Database, ref: RangeRef): void {
+	#insert(db: Database, ref: RangeRef, reason: Hold | null = null): void {
 		if (
 			!validRef(ref) ||
 			(db.query<{ n: number }, []>("SELECT count(*) AS n FROM work").get()?.n ?? MAX_WORK) >= MAX_WORK
 		)
 			throw new Error("queue_limit");
 		db.run(
-			"INSERT INTO work(storeId,profileId,sessionId,branchId,locator,sourceId,revision,start,end,firstId,lastId,proof,state) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'ready')",
+			"INSERT INTO work(storeId,profileId,sessionId,branchId,locator,sourceId,revision,start,end,firstId,lastId,proof,state,reason) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'ready',?)",
 			[
 				ref.storeId,
 				ref.profileId,
@@ -388,6 +395,7 @@ export class LearningQueue {
 				ref.firstId,
 				ref.lastId,
 				ref.proof,
+				reason,
 			],
 		);
 	}
@@ -410,15 +418,19 @@ export class LearningQueue {
 			for (const i of intervals) {
 				if (i.start <= end || i.end > work.end || i.end < i.start) throw new Error("invalid_source");
 				end = i.end;
-				this.#insert(db, {
-					...work,
-					...i,
-					proof: work.proof.slice((i.start - work.start) * HASH_SIZE, (i.end - work.start + 1) * HASH_SIZE),
-				});
+				this.#insert(
+					db,
+					{
+						...work,
+						...i,
+						proof: work.proof.slice((i.start - work.start) * HASH_SIZE, (i.end - work.start + 1) * HASH_SIZE),
+					},
+					"bounded",
+				);
 			}
 		});
 	}
-	#transition(db: Database, w: Work, from: State, to: State, reason: Failure | null = null): boolean {
+	#transition(db: Database, w: Work, from: State, to: State, reason: Failure | Hold | null = null): boolean {
 		return (
 			db.run(
 				"UPDATE work SET state=?,reason=?,version=version+1,sent=CASE WHEN ?='attempted' THEN 1 ELSE sent END WHERE id=? AND version=? AND revision=? AND state=? AND sent=? AND storeId=? AND profileId=? AND sessionId=? AND branchId=? AND locator=? AND sourceId=? AND start=? AND end=? AND firstId=? AND lastId=? AND proof=? AND EXISTS(SELECT 1 FROM control WHERE revision=? AND paused=0)",
@@ -507,7 +519,7 @@ export class LearningQueue {
 		);
 	}
 	retry(w: Work): boolean {
-		return w.sent === 0 && this.#access(db => this.#transition(db, w, "failed", "ready"));
+		return w.sent === 0 && this.#access(db => this.#transition(db, w, "failed", "ready", "explicit_retry"));
 	}
 	counts(revision: string): { state: string; reason: string | null; count: number }[] {
 		return this.#access(db =>
@@ -517,7 +529,8 @@ export class LearningQueue {
 				)
 				.all(revision)
 				.map(r =>
-					Object.hasOwn(states, r.state) && (r.reason === null || Object.hasOwn(failures, r.reason))
+					Object.hasOwn(states, r.state) &&
+					(r.reason === null || Object.hasOwn(failures, r.reason) || Object.hasOwn(holds, r.reason))
 						? r
 						: { state: "invalid_queue", reason: null, count: r.count },
 				),

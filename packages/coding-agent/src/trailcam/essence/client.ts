@@ -39,6 +39,16 @@ export type Operation =
 	| "proposal.prepare"
 	| "proposal.record"
 	| "proposal.approve"
+	| "proposal.reject"
+	| "proposal.list"
+	| "proposal.review"
+	| "proposal.recover"
+	| "history.list"
+	| "history.previewUndo"
+	| "history.undo"
+	| "check.list"
+	| "check.set"
+	| "check.evaluate"
 	| "proposal.status"
 	| "proposal.cursors";
 export interface WireRequest {

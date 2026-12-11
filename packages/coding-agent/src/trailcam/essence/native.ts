@@ -8,6 +8,9 @@ import { type Description, EssenceClient, EssenceError, type Inventory } from ".
 import { LearningRuntime } from "./learning";
 import { MemoryRuntime } from "./memory";
 import { LearningOwners } from "./learning-owners";
+import { checkStatus, NativeChecks, onNewCheckInput } from "./checks";
+import { recoverOwnedChange, reviewChanges } from "./review";
+import { learningSession } from "./learning-journal";
 import { type Consent, EssenceProfile, storeIdentity } from "./consent";
 
 type SetupUI = Pick<ExtensionUIContext, "select" | "input" | "confirm">;
@@ -140,6 +143,7 @@ export function nativeEssenceExtension(
 ): ExtensionFactory {
 	return pi => {
 		let runtime: LearningRuntime | undefined;
+		let checks: NativeChecks | undefined;
 		let lifecycle = 0;
 		const memory = new MemoryRuntime(() => new EssenceProfile(launchHome, getActiveProfile(), cwd), client, owners);
 		if (interactive && persistent) memory.register(pi);
@@ -151,6 +155,7 @@ export function nativeEssenceExtension(
 				if (!startup) ctx.ui.notify("Essence: no session persistence. No store is read or bound.", "info");
 				return;
 			}
+			if (!learningSession(ctx.sessionManager.getHeader())) return;
 			try {
 				const profile = new EssenceProfile(launchHome, getActiveProfile(), cwd);
 				const saved = startup ? profile.read() : profile.readForManagement();
@@ -160,6 +165,7 @@ export function nativeEssenceExtension(
 					return;
 				}
 				const learning = (runtime ??= new LearningRuntime(profile, client, owners));
+				const rules = (checks ??= new NativeChecks(profile, client, owners));
 				if (startup && saved?.mode === "off") return;
 				const chat = ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : "no model selected";
 				if (
@@ -175,6 +181,7 @@ export function nativeEssenceExtension(
 				try {
 					engine = await client.describe();
 				} catch (e) {
+					rules.activate();
 					if (startup || !saved || saved.mode === "off") throw e;
 					if (command === "context" && saved.context && !saved.context.disabled) {
 						if (
@@ -207,20 +214,30 @@ export function nativeEssenceExtension(
 					let status = bound ? bound.mode : "not configured";
 					let readable = false,
 						writable = false;
+					let inspecting = false,
+						recoveryConflict = false;
+					const inspectBinding = async () => {
+						if (!bound || JSON.stringify(profile.read()) !== JSON.stringify(bound))
+							throw new EssenceError("conflict");
+						inspecting = true;
+						const info = await client.inspect(bound.path);
+						inspecting = false;
+						compatible(info, engine);
+						readable = true;
+						writable =
+							bound.mode === "fresh" &&
+							info.kind === "native" &&
+							info.writable &&
+							!info.migrationRequired &&
+							engine.storeFormats.write.includes(info.format);
+						return info;
+					};
 					if (bound) {
 						try {
-							if (JSON.stringify(profile.read()) !== JSON.stringify(bound)) throw new EssenceError("conflict");
-							const info = await client.inspect(bound.path);
-							compatible(info, engine);
-							readable = true;
-							writable =
-								bound.mode === "fresh" &&
-								info.writable &&
-								!info.migrationRequired &&
-								engine.storeFormats.write.includes(info.format);
-							status += ` · ${inventory(info)}`;
+							status += ` · ${inventory(await inspectBinding())}`;
 						} catch (e) {
 							if (startup) throw e;
+							recoveryConflict = inspecting && e instanceof EssenceError && e.code === "conflict";
 							status += ` (unavailable: ${clean(e instanceof Error ? e.message : "inspect failed")})`;
 						}
 					}
@@ -235,14 +252,17 @@ export function nativeEssenceExtension(
 						return;
 					}
 					if (activation !== lifecycle) return;
+					rules.activate(writable ? bound : undefined, engine);
 					if (startup) {
 						await learning.start(ctx, saved, engine);
 						return;
 					}
 					const options = bound
 						? [
-								...(readable && bound.mode === "fresh" ? ["Learning"] : []),
+								...(writable ? ["Learning"] : []),
 								...(readable ? memory.options() : []),
+								"Changes",
+								"Checks",
 								"Change store",
 								"Disconnect",
 								cancel,
@@ -263,11 +283,29 @@ export function nativeEssenceExtension(
 										: undefined,
 								),
 								`Engine ${engine.packageVersion} · protocol 1.${engine.protocol.minor} · PreCompact: ${owners.status("PreCompact")} · SessionEnd: ${owners.status("SessionEnd")}`,
+								...(bound ? [checkStatus(bound)] : []),
 							].join("\n"),
 							options,
 						));
 					if (activation !== lifecycle) return;
-					if (action === "Learning" && readable && bound?.mode === "fresh") {
+					if (bound && (action === "Changes" || action === "Checks")) {
+						if (
+							action === "Changes" &&
+							recoveryConflict &&
+							(await recoverOwnedChange(ctx.ui, profile, bound, client, engine, () => activation === lifecycle))
+						) {
+							await inspectBinding();
+							if (activation !== lifecycle) return;
+						}
+						if (!readable || (bound.mode === "fresh" && !writable))
+							return ctx.ui.notify(
+								"Essence store is unavailable. Inspect the binding before continuing.",
+								"warning",
+							);
+						if (action === "Checks") return await rules.menu(ctx.ui, bound, engine);
+						return await reviewChanges(ctx.ui, profile, bound, client, engine, () => learning.retry(ctx, bound));
+					}
+					if (action === "Learning" && writable && bound?.mode === "fresh") {
 						await learning.menu(ctx, bound, engine);
 						return;
 					}
@@ -281,12 +319,14 @@ export function nativeEssenceExtension(
 					if (action === "Disconnect") {
 						await profile.save(saved, { mode: "off" });
 						learning.stop();
+						rules.activate();
 						return;
 					}
 					if (action !== "Change store" && action !== "Set up") return;
 				}
 				await chooseEssence(ctx.ui, client, engine, profile, saved, chat);
 				const changed = profile.read();
+				if (activation === lifecycle) rules.activate(changed, engine);
 				if (changed?.mode !== "fresh" || !changed.learning) learning.stop();
 				if (changed && changed.mode !== "off" && JSON.stringify(changed) !== JSON.stringify(saved))
 					ctx.ui.notify("Essence connected. Open /essence browse to read memory locally.", "info");
@@ -321,16 +361,30 @@ export function nativeEssenceExtension(
 		pi.on("session_compact", (_event, ctx) => {
 			runtime?.compacted(ctx);
 		});
-		pi.on("agent_end", () => {
+		pi.on("agent_end", event => {
 			runtime?.schedule();
+			if (!event.willContinue) return checks?.finish("failed");
 		});
-		pi.on("session_stop", () => {
+		onNewCheckInput(pi, () => checks);
+		pi.on("session_stop", async (event, ctx) => {
 			runtime?.schedule();
+			if (!interactive || !persistent || !ctx.hasUI || ctx.mode !== "tui" || !ctx.sessionManager.getSessionFile())
+				return;
+			try {
+				return await checks?.settle(event, ctx.ui);
+			} catch (error) {
+				ctx.ui.notify(
+					`Essence check skipped: ${clean(error instanceof Error ? error.message : "Unavailable.")}`,
+					"warning",
+				);
+			}
 		});
-		pi.on("session_shutdown", (_event, ctx) => {
+		pi.on("session_shutdown", async (_event, ctx) => {
 			lifecycle++;
 			runtime?.capture(ctx, "SessionEnd");
 			runtime?.stop(true);
+			checks?.activate();
+			await checks?.interrupt();
 		});
 		pi.on("session_tree", (_event, ctx) => {
 			runtime?.branchChanged(ctx);
@@ -338,10 +392,12 @@ export function nativeEssenceExtension(
 		pi.on("session_before_switch", (_event, ctx) => {
 			runtime?.capture(ctx, "SessionEnd");
 		});
-		pi.on("session_switch", (_event, ctx) => {
+		pi.on("session_switch", async (_event, ctx) => {
 			lifecycle++;
 			dialog = undefined;
 			runtime?.stop();
+			checks?.activate();
+			await checks?.interrupt();
 			void open(ctx, true);
 		});
 		pi.registerCommand("essence", {

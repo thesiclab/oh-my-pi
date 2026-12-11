@@ -10,6 +10,7 @@
 - `/essence` shows a profile’s local store and lets you connect or disconnect it. First-run setup requires a compatible companion and an interactive choice; learning starts off ([#96](https://github.com/thesiclab/trailcam/issues/96)).
 - `/essence` can learn from new session ranges with separate model consent, local payload preview, pause, and cancellation ([#97](https://github.com/thesiclab/trailcam/issues/97)).
 - `trailcam --workshop` selects fullscreen chat, concise activity, routine yolo approvals, background task workers, and a reply footer for outstanding operator actions ([#30](https://github.com/thesiclab/trailcam/issues/30)).
+- Review and undo learned changes in `/essence`, and control which native checks may request a correction ([#99](https://github.com/thesiclab/trailcam/issues/99)).
 - Trailcam tarballs include a dependency license inventory with notices, and packing stops for unresolved licenses ([#9](https://github.com/thesiclab/trailcam/issues/9)).
 
 ### Changed
@@ -26,6 +27,7 @@
 - External editor drafts use private files, and host-only prompts are not shared with collaboration guests ([#110](https://github.com/thesiclab/trailcam/issues/110)).
 - The upstream OMP updater looks for OMP launchers and release assets, not Trailcam’s.
 - Longstep keeps its input border the same color when the mode, reasoning level, session name or focus changes ([#57](https://github.com/thesiclab/trailcam/issues/57)).
+
 ## [19.4.11] - 2026-12-10
 
 ### Breaking Changes
