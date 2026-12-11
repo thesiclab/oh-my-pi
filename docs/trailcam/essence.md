@@ -1,21 +1,22 @@
 # Essence in Trailcam
 
-The Trailcam npm package installs [`@thesiclab/essence`](https://github.com/thesiclab/essence) as a separate optional dependency by default. On the first session, Trailcam runs that package's local installer. It creates a starter portrait, a sketchbook and hook settings under `~/.trailcam`. No extension flag, `trailcam trust` approval, existing profile or model request is needed for setup. No personal portrait or private hooks ship with either package.
+Trailcam never runs an Essence installer at startup. The native client needs a separately installed [Essence](https://github.com/thesiclab/essence) companion that speaks protocol v1. The historical 3.7.0 npm pin is not a v1 engine. When the companion is missing or incompatible, `/essence` explains why and ordinary chat remains available.
 
-The portrait describes the agent; landscapes describe its working context. The built-in adapter runs the configured hooks on session, prompt, tool and compaction events. Essence owns its hooks and synthesis. Synthesis through Trailcam also requires a runner with the local-files-only capability; the adapter does not replace that check.
+On its first interactive, persistent run with a compatible companion, a profile can start fresh, bind an existing store read-only, or turn Essence off. Setup discloses the path, scope and chat model before creating a store or saving consent. Setup sends nothing to a provider. Learning is off.
 
-Session-start and prompt hooks deliver additional context to the model as hidden messages. Successful prompt hooks leave your typed or queued text unchanged and do not trigger another turn. A denied prompt still shows the hook's reason and is not submitted.
+`/essence` shows the current binding, store format and engine version. Disconnecting leaves all files intact. Canceling does not change your choice. A fresh store is separate for each profile; an explicitly selected existing path can be shared and is never migrated by Trailcam.
 
 ## Setup and opt-out
 
 - `TRAILCAM_NO_ESSENCE=1 trailcam` skips both first-run setup and the built-in adapter. Export the variable to keep it off across launches. This never removes existing data. To leave the optional package out of an npm installation, use `npm install --global --omit=optional trailcam` (this omits all optional dependencies).
-- Setup uses the companion package installed alongside Trailcam. It never downloads missing files during startup. Its installer requires Bash, Python 3.8+, jq, shasum, sha256sum and GNU stat. If setup fails, Trailcam reports why and starts without the adapter. When the companion version changes, its installer refreshes package-owned files and preserves user edits.
+- The native client invokes only the package-local companion with the system Python 3. It does not search the workspace or `PATH`, install packages, or download anything. There is no automatic fallback to legacy hooks.
+- The companion package and the directories leading to it must be owned by your account or root and protected against other users replacing them. Keep your home and store directories non-writable by other users. If a bound store directory is replaced, use `/essence` to inspect and bind it again or disconnect.
 - `--no-extensions`, `--no-tools`, and an explicit `--trusted-extension` allowlist suppress automatic setup and loading. `disableAllHooks: true` in the hook settings disables hook execution.
-- On a source checkout or an installation without the optional package, the adapter still works with an existing Essence installation. Without a usable local installation it stays silent.
+- Unattended runs do not ask for consent. Private (`--no-session`) runs do not activate the built-in store or legacy adapter. Source checkouts cannot activate the native companion.
 
 ## Existing installations and trust
 
-Data defaults to `~/.trailcam/essence`. The trusted settings file is `~/.trailcam/essence-hooks.json`. To select an existing installation instead of setting up the starter, use the launch environment:
+For the legacy hook adapter, data defaults to `~/.trailcam/essence` and the trusted settings file is `~/.trailcam/essence-hooks.json`. To select a legacy installation explicitly, use the launch environment:
 
 ```sh
 ESSENCE_DIR="$HOME/essence" ESSENCE_HOOKS_FILE="$HOME/essence-hooks.json" trailcam
