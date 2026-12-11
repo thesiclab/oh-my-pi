@@ -264,7 +264,13 @@ export class AppFrame {
 		this.hud = {
 			status,
 			jobs: new JobLinesModel(() =>
-				this.#fixedActivity() ? "none" : status.current()?.kind === "working" ? "working" : status.occupied() ? "other" : "none",
+				this.#fixedActivity()
+					? "none"
+					: status.current()?.kind === "working"
+						? "working"
+						: status.occupied()
+							? "other"
+							: "none",
 			),
 			todo,
 			subagents: new SubagentHudModel(),
@@ -366,7 +372,8 @@ export class AppFrame {
 				const facts = shown().facts();
 				// The shelf lists agents; unrelated jobs keep their badge and live widget.
 				return facts.subagents && this.splitDetails() && this.hud.subagents.entries().length
-					? { ...facts, subagents: 0 } : facts;
+					? { ...facts, subagents: 0 }
+					: facts;
 			},
 		};
 		const placement = computed(() => shapePlacement(composerShape(this.#shape()), this.composer.completing()));
@@ -377,11 +384,20 @@ export class AppFrame {
 			const details = todo ? `TODO ${todo.closed}/${todo.total}` : "";
 			const error = this.pinnedError();
 			return paintActivityFooter(
-				cx, status, error ? cx.theme.fg("error", `Error: ${error}`) : this.hud.status.idleTrailer(),
-				compacting ? `Compacting… ${details}`.trimEnd() : details, this.#credentialBadge() ?? "", bar,
+				cx,
+				status,
+				error ? cx.theme.fg("error", `Error: ${error}`) : this.hud.status.idleTrailer(),
+				compacting ? `Compacting… ${details}`.trimEnd() : details,
+				this.#credentialBadge() ?? "",
+				bar,
 			);
 		};
-		const line = createStatusLine({ settings: view.settings, facts: view.facts, placement, footer: () => this.#fixedActivity() ? footer : undefined });
+		const line = createStatusLine({
+			settings: view.settings,
+			facts: view.facts,
+			placement,
+			footer: () => (this.#fixedActivity() ? footer : undefined),
+		});
 		this.composer.setStatus(line.chrome.composerStatus);
 		this.#statusPreview = line.preview;
 		this.#statusPanel.set(line.panel);
@@ -590,7 +606,12 @@ export class AppFrame {
 					return (
 						<col>
 							<spacer size="sm" />
-							<text spans={[{ t: mark ? `  ${mark}  Trailcam` : "  Trailcam", s: "accent strong" }, { t: "  The SiC Lab", s: "muted" }]} />
+							<text
+								spans={[
+									{ t: mark ? `  ${mark}  Trailcam` : "  Trailcam", s: "accent strong" },
+									{ t: "  The SiC Lab", s: "muted" },
+								]}
+							/>
 						</col>
 					);
 				}
@@ -651,27 +672,46 @@ export class AppFrame {
 		const hud = this.hud;
 		dock.slot("pendingShell").set(() => <PendingShellRuns runs={this.pendingShellRuns} />);
 		dock.slot("pendingMessages").set(() => <QueuedMessages model={hud.queue} />);
-		dock.slot("todo").set(() => () => this.splitDetails() && !this.shell.native()
-			? this.workShelf.view(this.shell.size()) : <TodoHud model={hud.todo} />);
-		dock.slot("subagents").set(() => () => this.splitDetails() && !this.shell.native()
-			? undefined : <SubagentHud model={hud.subagents} />);
+		dock
+			.slot("todo")
+			.set(
+				() => () =>
+					this.splitDetails() && !this.shell.native() ? (
+						this.workShelf.view(this.shell.size())
+					) : (
+						<TodoHud model={hud.todo} />
+					),
+			);
+		dock
+			.slot("subagents")
+			.set(
+				() => () =>
+					this.splitDetails() && !this.shell.native() ? undefined : <SubagentHud model={hud.subagents} />,
+			);
 		dock.slot("modelCycle").set(() => <ModelCycleTrack model={hud.modelCycle} />);
 		dock.slot("deferredCommand").set(() => <DeferredCommand model={hud.deferred} />);
 		dock.slot("progress").set(() => <ProgressHud model={hud.progress} />);
-		dock.slot("status").set(() => () => this.#fixedActivity() ? undefined : <StatusHud model={hud.status} />);
+		dock.slot("status").set(() => () => (this.#fixedActivity() ? undefined : <StatusHud model={hud.status} />));
 		dock.slot("jobs").set(() => <JobLines model={hud.jobs} />);
 		dock
 			.slot("attachments")
 			.set(() => (this.shell.native() ? undefined : <ComposerChips composer={this.composer} />));
 		dock
 			.slot("editorGap")
-			.set(() => () => this.splitDetails() && !hud.widgets.above().length && (this.workShelf.active() || this.workShelf.summary()) ? undefined : (
-				<EditorGap
-					widgets={hud.widgets}
-					statusOccupied={() => (!this.#fixedActivity() && hud.status.occupied()) || hud.jobs.visible().length > 0}
-					band={() => composerShape(this.#shape()).id === "band"}
-				/>
-			));
+			.set(
+				() => () =>
+					this.splitDetails() &&
+					!hud.widgets.above().length &&
+					(this.workShelf.active() || this.workShelf.summary()) ? undefined : (
+						<EditorGap
+							widgets={hud.widgets}
+							statusOccupied={() =>
+								(!this.#fixedActivity() && hud.status.occupied()) || hud.jobs.visible().length > 0
+							}
+							band={() => composerShape(this.#shape()).id === "band"}
+						/>
+					),
+			);
 		dock.slot("widgetsAbove").set(() => <HookWidgets model={hud.widgets} placement="aboveEditor" />);
 		dock.slot("widgetsBelow").set(() => <HookWidgets model={hud.widgets} placement="belowEditor" />);
 		dock.slot("composer").set(() => (

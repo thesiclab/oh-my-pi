@@ -7,7 +7,7 @@ import workspace from "../../package.json" with { type: "json" };
 import upstream from "../../packages/coding-agent/package.json" with { type: "json" };
 import { BUNDLE_RUNTIME_DEPENDENCIES } from "../../packages/coding-agent/scripts/bundle-externals";
 import { ESSENCE_PACKAGE, ESSENCE_VERSION } from "../../packages/coding-agent/src/trailcam/essence/client";
-import { TRAILCAM_VERSION } from "../../packages/coding-agent/src/trailcam/version";
+import { TRAILCAM_PACKAGE, TRAILCAM_VERSION } from "../../packages/coding-agent/src/trailcam/version";
 import { APP_NAME, APP_URL } from "../../packages/utils/src/dirs";
 import { bundleFiles, recordOrCheckBundle } from "./release-inputs";
 import { releaseChannel } from "./release-version";
@@ -42,7 +42,7 @@ async function pack(args: readonly string[]): Promise<void> {
 	}
 	await recordOrCheckBundle(dist, "check");
 
-	const { description, keywords, license, author, contributors, engines, type } = upstream;
+	const { keywords, license, author, contributors, engines, type } = upstream;
 	const dependencies = Object.fromEntries(
 		BUNDLE_RUNTIME_DEPENDENCIES.map(name => {
 			const spec: string = upstream.dependencies[name];
@@ -52,9 +52,9 @@ async function pack(args: readonly string[]): Promise<void> {
 		}),
 	);
 	const manifest = {
-		name: APP_NAME,
+		name: TRAILCAM_PACKAGE,
 		version,
-		description,
+		description: "The SiC Lab’s terminal coding agent for working with code and local tools",
 		keywords,
 		license,
 		author,
@@ -105,6 +105,8 @@ async function pack(args: readonly string[]): Promise<void> {
 		for (const file of [
 			"package.json",
 			"index.ts",
+			"api.ts",
+			"tiers.ts",
 			"indicator.ts",
 			"guard.ts",
 			"mcp.json",
@@ -115,7 +117,7 @@ async function pack(args: readonly string[]): Promise<void> {
 		}
 		await fs.copyFile(path.join(root, "docs/trailcam/packaging.md"), path.join(stage, "README.md"));
 		await Bun.write(path.join(stage, "package.json"), `${JSON.stringify(manifest, null, 2)}\n`);
-		await $`bun pm pack --ignore-scripts --destination ${destination}`.cwd(stage);
+		await $`bun pm pack --ignore-scripts --filename ${path.join(destination, `trailcam-${version}.tgz`)}`.cwd(stage);
 	} finally {
 		await fs.rm(stage, { recursive: true, force: true });
 	}

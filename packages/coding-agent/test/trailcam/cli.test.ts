@@ -57,30 +57,41 @@ test("a dry run without an OMP home reports the error without creating a Trailca
 	await expect(fs.lstat(path.join(home, ".trailcam"))).rejects.toMatchObject({ code: "ENOENT" });
 });
 
-test.skipIf(process.platform === "win32")("self-update installs only Trailcam and propagates npm's failure", async () => {
-	const npm = path.join(home, "npm");
-	await Bun.write(npm, "#!/bin/sh\nprintf '%s\\n' \"$@\"\nexit 42\n");
-	await fs.chmod(npm, 0o755);
-	const result = await run(["update", "--force"], { PATH: home, npm_config_registry: "https://wrong.example" });
-	expect(result).toEqual({
-		status: 42,
-		stdout: "install\n--global\ntrailcam@latest\n--registry\nhttps://registry.npmjs.org\n--force\n",
-		stderr: "",
-	});
-});
+test.skipIf(process.platform === "win32")(
+	"self-update installs only Trailcam and propagates npm's failure",
+	async () => {
+		const npm = path.join(home, "npm");
+		await Bun.write(npm, "#!/bin/sh\nprintf '%s\\n' \"$@\"\nexit 42\n");
+		await fs.chmod(npm, 0o755);
+		const result = await run(["update", "--force"], {
+			PATH: home,
+			npm_config_registry: "https://wrong.example",
+			"npm_config_@thesiclab:registry": "https://wrong.example",
+		});
+		expect(result).toEqual({
+			status: 42,
+			stdout:
+				"install\n--global\n@thesiclab/trailcam@latest\n--registry=https://registry.npmjs.org\n--@thesiclab:registry=https://registry.npmjs.org\n--force\n",
+			stderr: "",
+		});
+	},
+);
 
 async function registryPreload(version?: string): Promise<string> {
 	const preload = path.join(home, "registry.ts");
-	await Bun.write(preload, `
+	await Bun.write(
+		preload,
+		`
 globalThis.fetch = async url => {
 	const version = ${JSON.stringify(version)};
-	if (!version || url !== "https://registry.npmjs.org/trailcam/latest") {
+	if (!version || url !== "https://registry.npmjs.org/@thesiclab%2Ftrailcam/latest") {
 		console.error("Unexpected registry request");
 		throw new Error("Unexpected registry request");
 	}
 	return Response.json({ version });
 };
-`);
+`,
+	);
 	return preload;
 }
 

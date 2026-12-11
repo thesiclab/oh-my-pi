@@ -58,7 +58,7 @@ test.each([
 
 test("requests only the public latest endpoint and disallows credentials and redirects", async () => {
 	await fetchTrailcamVersion(async (url, init) => {
-		expect(url).toBe("https://registry.npmjs.org/trailcam/latest");
+		expect(url).toBe("https://registry.npmjs.org/@thesiclab%2Ftrailcam/latest");
 		expect(init).toMatchObject({ credentials: "omit", redirect: "error" });
 		expect(init.method ?? "GET").toBe("GET");
 		expect(init.headers).toBeUndefined();

@@ -111,8 +111,8 @@ function startFrame(options: PrepaintComposerOptions) {
 		imeSafeCursor: preferences.imeSafeCursor,
 	});
 	frame.screen.set(preferences.screen);
-	// Nothing would submit yet: the interactive mode lifts this once its pipeline exists.
-	frame.composer.setDisableSubmit(true);
+	// The session dispatches submissions after hooks and draft restoration.
+	frame.composer.holdStartupSubmissions();
 	// The bar and border a fresh session here will show; the interactive mode swaps in the live ones.
 	const status = options.status ?? cached.status;
 	if (status) frame.setStatusLine(predictedStatusLine(status, cwd), null);

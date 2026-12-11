@@ -22,7 +22,11 @@ export async function runHookCommand(
 	if (signal?.aborted) return failed;
 	let child: ChildProcessWithoutNullStreams;
 	try {
-		child = spawn("bash", ["--noprofile", "--norc", "-c", command], { cwd, env, detached: process.platform !== "win32" });
+		child = spawn("bash", ["--noprofile", "--norc", "-c", command], {
+			cwd,
+			env,
+			detached: process.platform !== "win32",
+		});
 	} catch {
 		return failed;
 	}

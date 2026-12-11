@@ -178,7 +178,12 @@ import {
 import { replaceTabs, truncateToWidth } from "../utils/text-width";
 import { type AutoQaGrievance, setAutoQaConsentHandler } from "../tools/report-tool-issue";
 import { type CfgApproval, type CfgChangeRequest, setCfgApprovalHost } from "../internal-urls/cfg-protocol";
-import { createTodoHudStateData, getTodoHudVisibility, phasesToMarkdown, TODO_HUD_STATE_CUSTOM_TYPE } from "../tools/todo";
+import {
+	createTodoHudStateData,
+	getTodoHudVisibility,
+	phasesToMarkdown,
+	TODO_HUD_STATE_CUSTOM_TYPE,
+} from "../tools/todo";
 import { isClosedTodo, type TodoItem, type TodoPhase } from "../tools/details/todo";
 import type { SpotlightDetails } from "../tools/details/spotlight";
 import { readArtifactText } from "../spotlight/sink";
@@ -1921,8 +1926,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.#applyAutoGraphSetting();
 
 		const composer = this.composer;
-		// Enter waits for init: a submission before the pipeline exists would clear the draft into nowhere.
-		if (!this.isInitialized) composer.setDisableSubmit(true);
+		if (!this.isInitialized) composer.holdStartupSubmissions();
 		this.#wordCompletion.setMethod(cfgSpellingAutocomplete.get(this.settings));
 		composer.setWordCompletion(this.#wordCompletion);
 		this.#syncEditorMaxHeight();
@@ -2206,7 +2210,9 @@ export class InteractiveMode implements InteractiveModeContext {
 				// Keep private rows out of snapshots, recording seeds and the first public frame's outgoing history.
 				this.#lastFrame = privateDialog
 					? { ...frame, history: [], viewport: ["[Private host dialog]"] }
-					: previousPrivate ? { ...frame, history: [] } : frame;
+					: previousPrivate
+						? { ...frame, history: [] }
+						: frame;
 				previousPrivate = privateDialog;
 				for (const listener of this.#frameListeners) listener(this.#lastFrame);
 			}),
@@ -2700,12 +2706,46 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.#syncHeaderExtras();
 		this.#refreshSlashCommandIcons();
 
-		// Everything is wired: lift the bootstrap submit gate set in the constructor.
-		this.composer.setDisableSubmit(false);
+		if (!options.deferStartupSubmissions) this.releaseStartupSubmissions(true);
 		this.#idleMaintenanceActivity.ready = true;
 		if (!options.suppressWelcomeIntro) this.playWelcomeIntro();
 		this.syncIdleMaintenanceView();
 		this.#scheduleStartupBackground(options.startupBackgroundWork);
+	}
+
+	/** Dispatch each early Enter only while its settled launch destination still owns input. */
+	releaseStartupSubmissions(destinationReady: boolean): void {
+		const composer = this.composer;
+		const guest = this.collabGuest;
+		const session = this.sessionManager.getSessionId();
+		const cwd = this.sessionManager.getCwd();
+		void composer.releaseStartupSubmissions(async () => {
+			await this.waitForSubmissionDispatches();
+			if (destinationReady && this.isInitialized && this.shell.focused() !== composer.field) {
+				const { promise, resolve } = Promise.withResolvers<void>();
+				const stop = createRoot(dispose => {
+					effect(() => {
+						if (this.shell.focused() !== composer.field) return;
+						dispose();
+						resolve();
+					});
+					return dispose;
+				});
+				this.#eventBusUnsubscribers.push(() => {
+					stop();
+					resolve();
+				});
+				await promise;
+			}
+			return (
+				destinationReady &&
+				this.isInitialized &&
+				this.collabGuest === guest &&
+				this.sessionManager.getSessionId() === session &&
+				this.sessionManager.getCwd() === cwd &&
+				this.shell.focused() === composer.field
+			);
+		});
 	}
 
 	#scheduleStartupBackground(work: (() => void) | undefined): void {
@@ -4081,7 +4121,8 @@ export class InteractiveMode implements InteractiveModeContext {
 			return keys === undefined ? ASK_COMPOSER_HINT : [{ t: keys, s: "dim" }];
 		}
 		return resolveComposerHint({
-			runningAgents: this.#frame.splitDetails() && this.hud.subagents.entries().length ? 0 : this.#runningSubagentCount,
+			runningAgents:
+				this.#frame.splitDetails() && this.hud.subagents.entries().length ? 0 : this.#runningSubagentCount,
 			focusedOnAgent: this.focusedAgentId !== undefined,
 			conversationStarted: this.viewSession.messages.length > 0,
 			keybindings: this.keybindings,
@@ -4340,7 +4381,8 @@ export class InteractiveMode implements InteractiveModeContext {
 		batch(() => {
 			if (shelf) {
 				const root = this.collabGuest ? undefined : this.sessionManager.getSessionFile();
-				const refs = getRunningSubagentBadgeRegistry(this.collabGuest, AgentRegistry.global()).list()
+				const refs = getRunningSubagentBadgeRegistry(this.collabGuest, AgentRegistry.global())
+					.list()
 					.filter(ref => ref.kind === "sub" && !this.#trayReviving.has(ref.id) && isSessionTreeRef(ref, root));
 				this.#frame.workShelf.updateRoster(sessions, entries, refs);
 			}
@@ -7497,23 +7539,28 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	/** Apply `worktree.onStart` to a fresh launch (no-op outside git; failures only warn). */
-	async maybeAutoCreateWorktree(): Promise<void> {
+	async maybeAutoCreateWorktree(): Promise<boolean> {
 		try {
 			if (
 				cfgWorktreeOnStart.get(this.settings) === "off" ||
 				!(await canAutoCreateWorktree(this.sessionManager.getCwd(), this.settings))
 			)
-				return;
+				return true;
 			if (
 				!this.mayAskForStartupWorktree() ||
 				(await this.showHookConfirm(
 					"Create a worktree for this session?",
 					"Work happens on a new wt/* branch; this checkout stays untouched.",
 				))
-			)
+			) {
+				const before = this.sessionManager.getCwd();
 				await this.handleWorktreeCommand(undefined, { keepChanges: false });
+				return this.sessionManager.getCwd() !== before;
+			}
+			return true;
 		} catch (err) {
 			this.showWarning(`Worktree not created: ${errorMessage(err)}`);
+			return false;
 		}
 	}
 
@@ -7678,7 +7725,9 @@ export class InteractiveMode implements InteractiveModeContext {
 			const shelf = this.#frame.workShelf;
 			if (shelf.active() || shelf.summary()) {
 				this.#commandController.showCommandReport({
-					title: "Work review", body: () => () => reportTextView(shelf.report()), toggle: "app.agents.hub",
+					title: "Work review",
+					body: () => () => reportTextView(shelf.report()),
+					toggle: "app.agents.hub",
 				});
 				return;
 			}
@@ -8038,7 +8087,8 @@ export class InteractiveMode implements InteractiveModeContext {
 			const owner = this.#todoPhasesOwner ?? this.viewSession;
 			this.#cancelTodoAutoClearTimer();
 			this.#todoHudHidden = false;
-			if (this.splitToolDetails && this.todoPhases.length) this.showStatus(phasesToMarkdown(this.todoPhases).trimEnd());
+			if (this.splitToolDetails && this.todoPhases.length)
+				this.showStatus(phasesToMarkdown(this.todoPhases).trimEnd());
 			const appendReveal = (): boolean => {
 				const data = createTodoHudStateData(owner.sessionManager.getBranch(), this.todoPhases, "revealed");
 				if (data) owner.sessionManager.appendCustomEntry(TODO_HUD_STATE_CUSTOM_TYPE, data);

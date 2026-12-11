@@ -1507,7 +1507,8 @@ export const cfgDevAutoqa = register({
 		tab: "tools",
 		group: "Developer",
 		label: "Auto QA",
-		description: "Opt in to automated tool issue reporting (`report_issue`); posting also requires a configured endpoint",
+		description:
+			"Opt in to automated tool issue reporting (`report_issue`); posting also requires a configured endpoint",
 	},
 });
 

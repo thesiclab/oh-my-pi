@@ -42,7 +42,8 @@ export async function runTrustCommand(args: string[]): Promise<number> {
 			throw new Error(usage.trimEnd());
 		}
 		const input = positionals[0];
-		const expanded = input === "~" ? launchHome : input.startsWith("~/") ? path.join(launchHome, input.slice(2)) : input;
+		const expanded =
+			input === "~" ? launchHome : input.startsWith("~/") ? path.join(launchHome, input.slice(2)) : input;
 		const absolute = path.resolve(cwd, expanded);
 		const canonical = canonicalPath(absolute);
 		if (values.remove) {

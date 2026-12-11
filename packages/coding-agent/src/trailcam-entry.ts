@@ -13,11 +13,11 @@ if (process.env.PI_BUNDLED === "true" && Bun.isMainThread) {
 }
 
 if (Bun.isMainThread && process.argv[2] === "trust") {
-  void runTrustCommand(process.argv.slice(3)).then((code) => {
-    process.exitCode = code;
-  });
+	void runTrustCommand(process.argv.slice(3)).then(code => {
+		process.exitCode = code;
+	});
 } else if (Bun.isMainThread && process.argv[2] === "item17") {
-  process.exitCode = runItem17Command(process.argv.slice(3));
+	process.exitCode = runItem17Command(process.argv.slice(3));
 } else {
 	enableTrailcam();
 	// Keep the host entry synchronous for worker inbox setup, and do not load

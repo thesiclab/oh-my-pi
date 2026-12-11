@@ -428,6 +428,13 @@ export interface ExtensionUIContext {
 		dialogOptions?: ExtensionUIDialogOptions,
 	): Promise<string | undefined>;
 
+	/** Show a selector in the local terminal only, without forwarding it to collaboration guests. */
+	selectLocal?(
+		title: string,
+		options: ExtensionUISelectItem[],
+		dialogOptions?: ExtensionUIDialogOptions & { searchable?: boolean },
+	): Promise<string | undefined>;
+
 	/** Show a confirmation dialog. */
 	confirm(title: string, message: string, dialogOptions?: ExtensionUIDialogOptions): Promise<boolean>;
 	/** Create a pane or multiplexer group and run an argv command when the TUI host supports it. */

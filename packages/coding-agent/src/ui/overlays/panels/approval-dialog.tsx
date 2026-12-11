@@ -366,7 +366,11 @@ export function ApprovalDialog(props: ApprovalDialogProps): JSXNode {
 				<ActionButton
 					id="deny"
 					label="Deny"
-					title={options.onDismiss ? "Review denial" : `Deny this call  ${keyTitle(actionKeyId("tui.select.cancel", "escape"))}`}
+					title={
+						options.onDismiss
+							? "Review denial"
+							: `Deny this call  ${keyTitle(actionKeyId("tui.select.cancel", "escape"))}`
+					}
 					tone="error"
 					keys={options.onDismiss ? undefined : cancelKbd()}
 				/>

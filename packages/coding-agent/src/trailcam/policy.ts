@@ -1,7 +1,14 @@
 import * as path from "node:path";
 import type { LoadContext } from "../capability/types";
 import { enterProductCli, type DiscoveryAdmission } from "../extensibility/executable-policy";
-import { canonicalPath, displayPath, isProjectPath, matchesApproval, readApprovals, trustDisabled } from "./trust-store";
+import {
+	canonicalPath,
+	displayPath,
+	isProjectPath,
+	matchesApproval,
+	readApprovals,
+	trustDisabled,
+} from "./trust-store";
 
 const warned = new Set<string>();
 
@@ -47,11 +54,7 @@ function record(value: unknown): value is Record<string, unknown> {
 	return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-function stripSetting(
-	data: Record<string, unknown>,
-	id: string,
-	commandOnly: boolean,
-): Record<string, unknown> {
+function stripSetting(data: Record<string, unknown>, id: string, commandOnly: boolean): Record<string, unknown> {
 	let result = data;
 	if (Object.hasOwn(data, id)) {
 		const value = data[id];
