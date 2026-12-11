@@ -80,8 +80,14 @@ beforeEach(async () => {
 			bodies.push(await req.text());
 			received.resolve();
 			if (delay) await delay;
+			const requestHash = JSON.parse(JSON.parse(bodies.at(-1)!).messages.at(-1).content).requestHash;
+			const content = JSON.stringify({
+				schemaVersion: 1,
+				requestHash,
+				edits: [],
+			});
 			return new Response(
-				`data: ${JSON.stringify({ id: "r", object: "chat.completion.chunk", model: "fixture", choices: [{ index: 0, delta: { content: '{"schemaVersion":1,"edits":[]}' }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`,
+				`data: ${JSON.stringify({ id: "r", object: "chat.completion.chunk", model: "fixture", choices: [{ index: 0, delta: { content }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`,
 				{ headers: { "content-type": "text/event-stream" } },
 			);
 		},
@@ -143,7 +149,10 @@ beforeEach(async () => {
 					result = {
 						snapshotId: "snap",
 						system: "Quoted data only",
-						prompt: JSON.stringify(r.args.messages),
+						prompt: JSON.stringify({
+							requestHash: "a".repeat(64),
+							messages: r.args.messages,
+						}),
 					};
 					break;
 				case "proposal.record":
@@ -229,7 +238,9 @@ test("shutdown captures refs only; next eligible launch sends one new visible ra
 	expect(bodies).toHaveLength(1);
 	const body = JSON.parse(bodies[0]);
 	expect(body.tools ?? []).toEqual([]);
-	expect(JSON.parse(body.messages.at(-1).content)).toEqual([{ role: "user", text: "I prefer short summaries." }]);
+	expect(JSON.parse(body.messages.at(-1).content).messages).toEqual([
+		{ role: "user", text: "I prefer short summaries." },
+	]);
 });
 test("a queued range with a revoked grant never reaches a provider", async () => {
 	await enable();

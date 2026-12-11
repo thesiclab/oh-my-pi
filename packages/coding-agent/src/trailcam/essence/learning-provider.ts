@@ -65,6 +65,14 @@ export async function runSynthesis(model: Model<Api>, apiKey: string, call: Lear
 		throw new SynthesisError("unavailable");
 	if (Buffer.byteLength(call.system) + Buffer.byteLength(call.prompt) > 65_536)
 		throw new SynthesisError("unavailable");
+	let prepared: unknown;
+	try {
+		prepared = JSON.parse(call.prompt);
+	} catch {
+		throw new SynthesisError("unavailable");
+	}
+	if (!isRecord(prepared) || typeof prepared.requestHash !== "string" || !/^[0-9a-f]{64}$/.test(prepared.requestHash))
+		throw new SynthesisError("unavailable");
 	const cancel = new AbortController();
 	const signal = AbortSignal.any([call.signal, cancel.signal]);
 	let payload: LearningPayload | undefined;
@@ -176,8 +184,9 @@ export async function runSynthesis(model: Model<Api>, apiKey: string, call: Lear
 			if (
 				!isRecord(parsed) ||
 				parsed.schemaVersion !== 1 ||
+				parsed.requestHash !== prepared.requestHash ||
 				!Array.isArray(parsed.edits) ||
-				Object.keys(parsed).length !== 2
+				Object.keys(parsed).length !== 3
 			)
 				refuse("invalid_output");
 			return { kind: "output", output };
