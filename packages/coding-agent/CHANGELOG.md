@@ -29,6 +29,7 @@
 - External editor drafts use private files, and host-only prompts are not shared with collaboration guests ([#110](https://github.com/thesiclab/trailcam/issues/110)).
 - The upstream OMP updater looks for OMP launchers and release assets, not Trailcam’s.
 - Longstep keeps its input border the same color when the mode, reasoning level, session name or focus changes ([#57](https://github.com/thesiclab/trailcam/issues/57)).
+- With Item 17 on, the agent can message its subagents again: the guard allows `write` to `agent://` URLs and still refuses other URL-addressed writes ([#159](https://github.com/thesiclab/trailcam/issues/159)).
 
 ## [19.4.11] - 2026-12-10
 
