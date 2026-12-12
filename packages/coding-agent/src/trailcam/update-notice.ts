@@ -1,3 +1,4 @@
+import * as fsSync from "node:fs";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -26,6 +27,60 @@ export async function fetchTrailcamVersion(request: RegistryRequest = fetch): Pr
 
 export function trailcamUpdateMessage(version: string): string | undefined {
 	if (Bun.semver.order(version, TRAILCAM_VERSION) > 0) return `Trailcam ${version} is out: run trailcam update`;
+}
+
+function realpath(p: string): string {
+	try {
+		return fsSync.realpathSync(p);
+	} catch {
+		return path.resolve(p);
+	}
+}
+
+interface InstallOptions {
+	/** The running Trailcam entry file (`Bun.main`). */
+	entry: string;
+	/** The Bun running Trailcam. */
+	bun: string;
+	npm: string | undefined;
+	force: boolean;
+	env?: NodeJS.ProcessEnv;
+	home?: string;
+}
+
+/**
+ * The command that installs Trailcam's `latest` with the manager that owns the running copy.
+ * Installing a Bun copy with npm leaves the Bun copy first on PATH, on the old version.
+ */
+export function trailcamInstallArgs({
+	entry,
+	bun,
+	npm,
+	force,
+	env = process.env,
+	home = os.homedir(),
+}: InstallOptions): string[] {
+	const latest = `${TRAILCAM_PACKAGE}@latest`;
+	const registry = `--registry=${TRAILCAM_REGISTRY}`;
+	const bunGlobal =
+		env.BUN_INSTALL_GLOBAL_DIR || path.join(env.BUN_INSTALL || path.join(home, ".bun"), "install", "global");
+	const relative = path.relative(realpath(path.join(bunGlobal, "node_modules")), realpath(entry));
+	if (relative && !relative.startsWith("..") && !path.isAbsolute(relative)) {
+		// `--registry` overrides bunfig and .npmrc; `--no-cache` skips a stale `latest` manifest.
+		return [bun, "add", "--global", "--no-cache", registry, latest, ...(force ? ["--force"] : [])];
+	}
+	if (!npm) throw new Error("npm not found in PATH; install npm to update Trailcam.");
+	// npm prefers a configured `@scope:registry` over `--registry`, so pin both to the registry `--check` reads.
+	const scope = TRAILCAM_PACKAGE.slice(0, TRAILCAM_PACKAGE.indexOf("/"));
+	return [
+		npm,
+		"install",
+		"--global",
+		latest,
+		registry,
+		`--${scope}:registry=${TRAILCAM_REGISTRY}`,
+		...(force ? ["--force"] : []),
+	];
 }
 
 interface CheckOptions {
