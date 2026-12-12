@@ -55,6 +55,7 @@ import type { CompactionResult } from "@oh-my-pi/pi-agent-core/compaction";
 import type { ContextUsage } from "../../modes/view-model/status-line/types";
 import type { LoopConditionConfig } from "../../modes/view-model/status-line/loop";
 import type { LivePhase } from "../../modes/view-model/apps/live-visualizer";
+import type { SlashCommandIconName } from "../../modes/view-model/theme/symbols";
 import type { ConfiguredThinkingLevel } from "../../utils/render-utils";
 import type { ContextBreakdown } from "../../session/context-usage";
 import type {
@@ -2108,6 +2109,8 @@ export interface RegisteredCommand {
 	extensionPath: string;
 	description?: string;
 	getArgumentCompletions?: (argumentPrefix: string) => AutocompleteItem[] | null;
+	/** Autocomplete icon; defaults to "extension". */
+	icon?: SlashCommandIconName;
 	handler: (args: string, ctx: ExtensionCommandContext) => Promise<void>;
 }
 
@@ -2376,6 +2379,7 @@ export interface ExtensionAPI {
 		options: {
 			description?: string;
 			getArgumentCompletions?: RegisteredCommand["getArgumentCompletions"];
+			icon?: RegisteredCommand["icon"];
 			handler: RegisteredCommand["handler"];
 		},
 	): void;

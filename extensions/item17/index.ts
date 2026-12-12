@@ -236,12 +236,14 @@ export default async function item17(pi: ExtensionAPI) {
     });
   pi.registerCommand("window", {
     description: "Request an Item 17 approval window (same as /approvals window)",
+    icon: "trailcam",
     handler: async (_args, ctx) => {
       if (isOperator(ctx)) return operator?.requestWindow();
     },
   });
   pi.registerCommand("sas", {
     description: "Sas Mode: /sas on (touch the YubiKey) or /sas off (no touch)",
+    icon: "trailcam",
     handler: async (args, ctx) => {
       if (!isOperator(ctx)) return;
       const arg = args.trim();
@@ -252,6 +254,7 @@ export default async function item17(pi: ExtensionAPI) {
   pi.registerCommand("approvals", {
     description:
       "List Item 17 requests, cancel one, request a window, or browse tiers",
+    icon: "trailcam",
     handler: async (args, ctx) => {
       const q = operator?.queue.current;
       const id = args.trim();

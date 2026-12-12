@@ -19,8 +19,8 @@ it("keeps status readable without color and applies green or rainbow only to ver
 	const rainbow = formatCredentialBadge(active, true);
 	expect(Bun.stripANSI(rainbow)).toBe(formatCredentialBadge(active, false));
 	expect(new Set(rainbow.match(/\x1b\[[0-9;]+m/g)).size).toBeGreaterThan(3);
-	expect(formatCredentialBadge({ kind: "locked" }, true)).toBe("\x1b[32m🔒 Credentials locked\x1b[39m");
-	expect(formatCredentialBadge({ kind: "locked" }, false)).toBe("🔒 Credentials locked");
+	expect(formatCredentialBadge({ kind: "locked" }, true)).toBe("\x1b[32m🫈 Credentials locked\x1b[39m");
+	expect(formatCredentialBadge({ kind: "locked" }, false)).toBe("🫈 Credentials locked");
 	expect(formatCredentialBadge({ kind: "unknown" }, true)).toBe("Status unavailable");
 });
 

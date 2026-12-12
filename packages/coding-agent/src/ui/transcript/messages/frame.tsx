@@ -125,11 +125,13 @@ export function CustomMessageBlock(props: {
 }): JSXNode {
 	const delegation = props.message.customType === LIVE_DELEGATION_MESSAGE_TYPE;
 	const hook = props.message.role === "hookMessage";
+	// Item 17 and Essence messages carry Trailcam's own mark.
+	const trailcam = /^(?:item17|essence)/.test(props.message.customType ?? "");
 	return (
 		<MessageFrame
 			message={props.message}
 			role={hook ? "omp.hook" : delegation ? "omp.custom.delegation" : "omp.custom"}
-			icon={hook ? "icon.extensionHook" : "icon.package"}
+			icon={trailcam ? "icon.trailcam" : hook ? "icon.extensionHook" : "icon.package"}
 			hideHeader={delegation}
 			borderColor={delegation ? "borderAccent" : undefined}
 			renderer={props.renderer}

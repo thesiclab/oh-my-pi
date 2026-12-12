@@ -36,7 +36,7 @@ Completed replies end with **Still waiting on you** and only the decisions or ac
 
 ### Credential indicator
 
-The workshop terminal shows a read-only indicator on the right below the input. A fresh, verified report shows `🔒 Credentials locked` or `🫈 Sas Mode` with the time left. Without a trusted report it shows `Status unavailable`. This works with any theme. The indicator cannot grant access.
+The workshop terminal shows a read-only indicator on the right below the input. A fresh, verified report shows `🫈 Credentials locked` or `🫈 Sas Mode` with the time left. Without a trusted report it shows `Status unavailable`. This works with any theme. The indicator cannot grant access.
 
 On Linux, administrators can provide a status reader at `/run/trailcam-credential-status/status.sock`. Every parent directory must be root-owned, not a symlink and not group- or world-writable. The socket must be owned by root, have mode `0660`, and belong to the client's non-root primary group. Trailcam does not install a reader or accept a socket path or command from project settings.
 
