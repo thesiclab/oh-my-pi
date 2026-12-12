@@ -41,7 +41,22 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target
-          key: trailcam-ci-rust-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
+          key: trailcam-ci-rust-pinned-mtime-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('Cargo.toml', '.cargo/config.toml', 'crates/**') }}
+          restore-keys: trailcam-ci-rust-pinned-mtime-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
+      # Cargo judges freshness by file and directory mtimes (and pins a vendored crate's newest mtime),
+      # and a checkout makes every one new, so even an exact cache hit rebuilt the workspace crates.
+      # Give the Rust sources one fixed old mtime on every run so the cache always records the same
+      # (`pinned-mtime` in the key skips caches saved before). An exact hit means the sources match the
+      # cache; a partial hit may not, so it cleans the workspace crates and they are rebuilt.
+      - name: Pin Rust source mtimes
+        env:
+          CACHE_HIT: ${{ steps.rust-cache.outputs.cache-hit }}
+        run: |
+          find Cargo.toml Cargo.lock .cargo crates -exec touch -h -d 2000-01-01T00:00:00Z {} +
+          if [ "$CACHE_HIT" != true ] && [ -d target ]; then
+            cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | "-p", .name' |
+              xargs cargo clean --profile ci --target x86_64-unknown-linux-gnu
+          fi
       - name: Build native addon
         run: OMP_NATIVE_CARGO_PROFILE=ci bun run build:native
       - name: Check licenses in the built Trailcam payload
