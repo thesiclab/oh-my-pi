@@ -32,4 +32,4 @@ Offline options:
 
 Install the tarball with Bun (`bun add -g ./dist/trailcam-<version>.tgz`). Dependencies must be available to the installer. Then run `trailcam --help` or run `bun scripts/trailcam/smoke.ts` in the checkout (pass a bundled `dist/cli.js` path to check that entrypoint instead).
 
-The tarball does not publish an upstream package or include a standalone Bun executable. Upgrade an npm global installation with `trailcam update`, or install a newer local tarball. See [Releasing](releasing.md).
+The tarball does not publish an upstream package or include a standalone Bun executable. Upgrade a Bun or npm global installation with `trailcam update`, or install a newer local tarball. See [Releasing](releasing.md).
