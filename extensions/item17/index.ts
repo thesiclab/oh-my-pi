@@ -9,6 +9,7 @@ import { operatorApi } from "./api";
 import { agentDoor, cancelRequests } from "./cancel";
 import { runGuard } from "./guard";
 import { approvalsText, monitor, type OperatorMonitor } from "./indicator";
+import { sampleSas, watchSas } from "./sas";
 import { showTiers } from "./tiers";
 
 interface Site {
@@ -18,6 +19,7 @@ interface Site {
   approvalOrigin: string;
   agentDoor?: string;
   signers?: string;
+  sasStatus?: string;
   guard: string[];
 }
 
@@ -49,6 +51,8 @@ async function loadSite(): Promise<Site | undefined> {
         (typeof s.agentDoor !== "string" || !path.isAbsolute(s.agentDoor) || s.agentDoor.includes("\0"))) ||
       (s.signers !== undefined &&
         (typeof s.signers !== "string" || !path.isAbsolute(s.signers) || s.signers.includes("\0"))) ||
+      (s.sasStatus !== undefined &&
+        (typeof s.sasStatus !== "string" || !path.isAbsolute(s.sasStatus) || s.sasStatus.includes("\0"))) ||
       !argv(s.guard)
     )
       return;
@@ -134,12 +138,29 @@ export default async function item17(pi: ExtensionAPI) {
   const tierHistory: { last?: string } = {};
   const isOperator = (ctx: ExtensionContext) =>
     ctx.agent.kind === "main" && ctx.mode === "tui" && ctx.hasUI;
+  let stopSas: (() => void) | undefined;
   function stop() {
     tierDialog?.abort();
     cancelDialog?.abort();
     operatorUi = undefined;
     operator?.stop();
     operator = undefined;
+    stopSas?.();
+    stopSas = undefined;
+  }
+  /** Tell the main agent's model, in one line, when Sas Mode turns on or off (or is already on at start). */
+  function watchSasMode(ctx: ExtensionContext) {
+    const socket = config?.sasStatus;
+    if (!socket || ctx.agent.kind !== "main") return;
+    stopSas = watchSas(
+      (line) => {
+        const message = { customType: "item17-sas", content: line, display: true, attribution: "agent" as const };
+        // Idle: append without starting a turn. Mid-run: inject at the next step, never interrupting a tool.
+        if (ctx.isIdle()) pi.sendMessage(message);
+        else pi.sendMessage(message, { deliverAs: "aside" });
+      },
+      () => sampleSas(socket),
+    );
   }
   /** The review pop-up's request (else a named or the oldest one), or every request shown; never blocks the turn. */
   async function cancel(ctx: ExtensionContext, pick: { id?: string; named?: boolean; all?: boolean }) {
@@ -170,6 +191,7 @@ export default async function item17(pi: ExtensionAPI) {
   }
   function start(ctx: ExtensionContext) {
     stop();
+    watchSasMode(ctx);
     if (!isOperator(ctx)) return;
     operatorUi = ctx.ui;
     if (!config) {

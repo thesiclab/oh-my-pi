@@ -4,5 +4,6 @@
 	"approvalOrigin": "https://approval.example.org",
 	"agentDoor": "/run/mabus-upgrade/agent.sock",
 	"signers": "/srv/pub/mabus-approve/signers.json",
+	"sasStatus": "/run/trailcam-credential-status/status.sock",
 	"guard": ["/usr/bin/python3", "-ISB", "/usr/local/lib/mabus-fw/hooks/session_gate.py"]
 }
