@@ -181,6 +181,13 @@ test.skipIf(process.platform === "win32")(
 	},
 );
 
+test.skipIf(process.platform === "win32")("import keeps OMP settings but not its symbol preset", async () => {
+	await populate(omp, { "agent/config.yml": "theme: dark\nsymbolPreset: ascii\nmodel: example\n" });
+	await interact(initialize, "Import your OMP settings from ~/.omp? [Y/n]", "");
+	expect(await Bun.file(path.join(trailcam, "agent/config.yml")).text()).toBe("theme: dark\nmodel: example\n");
+	expect(await Bun.file(path.join(omp, "agent/config.yml")).text()).toContain("symbolPreset: ascii");
+});
+
 test.skipIf(process.platform === "win32")("declining first-run import creates a fresh home", async () => {
 	await populate(omp, { "config.yml": "example: old\n" });
 	await interact(initialize, "Import your OMP settings from ~/.omp? [Y/n]", "n");

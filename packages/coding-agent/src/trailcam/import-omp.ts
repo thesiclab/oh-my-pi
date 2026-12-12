@@ -154,11 +154,20 @@ async function planImport(source: string, destination: string, link: boolean): P
 	return entries;
 }
 
+// Trailcam's start screen and marks are its own look: an OMP `symbolPreset` (often `ascii`) is not carried over.
+const CONFIG_FILE = /^(?:profiles\/[^/]+\/)?agent\/config\.yml$/;
+const SYMBOL_PRESET_LINE = /^symbolPreset:.*(?:\r?\n|$)/gm;
+
 async function copyFile(entry: ImportEntry, target: string): Promise<void> {
 	const output = await fs.open(target, "wx", 0o600);
 	try {
 		await output.chmod(entry.mode);
-		await pipeline(Bun.file(entry.source).stream(), output.createWriteStream());
+		if (CONFIG_FILE.test(entry.relative)) {
+			await output.writeFile((await Bun.file(entry.source).text()).replace(SYMBOL_PRESET_LINE, ""));
+			await output.close();
+		} else {
+			await pipeline(Bun.file(entry.source).stream(), output.createWriteStream());
+		}
 	} catch (error) {
 		await output.close();
 		await fs.unlink(target);
