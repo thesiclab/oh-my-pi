@@ -496,6 +496,7 @@ export function nativeEssenceExtension(
 		});
 		pi.registerCommand("essence", {
 			description: "Essence settings, browse, sketch, context or interview",
+			icon: "trailcam",
 			handler: (args, ctx) => open(ctx, false, args.trim()),
 		});
 	};

@@ -82,7 +82,8 @@ export type SlashCommandIconName =
 	| "skill"
 	| "mcp"
 	| "pin"
-	| "lock";
+	| "lock"
+	| "trailcam";
 
 export type SpinnerType = "status" | "activity";
 

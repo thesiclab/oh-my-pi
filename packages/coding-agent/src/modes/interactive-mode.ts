@@ -2807,7 +2807,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		).map(cmd => ({
 			name: cmd.name,
 			description: cmd.description ?? "(hook command)",
-			...slashIconFields("extension"),
+			...slashIconFields(cmd.icon ?? "extension"),
 			getArgumentCompletions: cmd.getArgumentCompletions,
 		}));
 		const customCommands: SlashCommand[] = this.session.customCommands.map(loaded => {
