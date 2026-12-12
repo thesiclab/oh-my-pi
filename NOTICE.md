@@ -16,7 +16,7 @@ Oh My Pi is itself a fork of [Pi](https://github.com/badlogic/pi-mono) by Mario 
   - [python/robomp/THIRD-PARTY-NOTICES.txt](python/robomp/THIRD-PARTY-NOTICES.txt)
   - [crates/shell/NOTICE](crates/shell/NOTICE)
   - [packages/coding-agent/src/markit/NOTICE](packages/coding-agent/src/markit/NOTICE)
-- Trailcam bundles the [MIT Essence adapter](packages/coding-agent/ESSENCE-THIRD-PARTY-NOTICES.txt). The rest of [Essence](https://github.com/thesiclab/essence) is a separate AGPL-3.0-or-later package.
+- Trailcam bundles the [MIT Essence adapter](packages/coding-agent/ESSENCE-THIRD-PARTY-NOTICES.txt). The rest of [Essence](https://github.com/thesiclab/essence) is a separate package, also MIT licensed.
 - [Trailcam's native notices](packages/natives/TRAILCAM-THIRD-PARTY-NOTICES.txt) cover the native addon this fork ships. The tarball includes them as `NATIVES-THIRD-PARTY-NOTICES.txt`, alongside the upstream CLI notices and `ESSENCE-THIRD-PARTY-NOTICES.txt`.
 
 Trailcam does not ship Gemma or Gemini tokenizer data; Gemma/Gemini models are counted with o200k_base as an estimate.

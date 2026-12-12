@@ -1,6 +1,5 @@
 Essence OMP adapter — adapted from adapters/omp/essence-hooks.ts in
-https://github.com/thesiclab/essence, relicensed MIT by its author.
-The separate @thesiclab/essence package remains AGPL-3.0-or-later.
+https://github.com/thesiclab/essence, MIT licensed.
 
 Copyright (c) 2026 Essence contributors
 
