@@ -213,3 +213,13 @@ test("the guard sees every member of a Read list and refuses URL-addressed write
 		paths: [],
 	});
 });
+
+test("the guard lets a Write message an agent:// URL but still refuses other URL-addressed writes", () => {
+	expect(guardTargets("Write", { path: "agent://Worker", content: "hi" }, () => [])).toEqual({ paths: [] });
+	expect(guardTargets("Edit", { path: "agent://Worker" }, () => [])).toEqual({
+		block: "Item 17 cannot check which files a URL-addressed write changes; write the file by path.",
+	});
+	expect(guardTargets("Write", { path: "local://agent://x" }, () => ["/w/x"])).toEqual({
+		block: "Item 17 cannot check which files a URL-addressed write changes; write the file by path.",
+	});
+});

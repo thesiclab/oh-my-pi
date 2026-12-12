@@ -95,7 +95,7 @@ export function parkedNote(
 /**
  * The files the guard must see for one call. A Read list executes every member while its approval key names one, so
  * every member is checked; a URL-addressed write (conflict://, including the bulk form) can change files the guard
- * never sees, so it is refused.
+ * never sees, so it is refused. An agent:// write is a message to an agent, not a file, so it gets no file targets.
  */
 export function guardTargets(
   name: string,
@@ -105,6 +105,7 @@ export function guardTargets(
   const write = name === "Edit" || name === "Write";
   if (!write && name !== "Read") return { paths: [] };
   const raw = typeof input.path === "string" ? input.path : undefined;
+  if (name === "Write" && raw?.startsWith("agent://")) return { paths: [] };
   if (write && raw?.includes("://"))
     return {
       block:
