@@ -3,6 +3,6 @@
 	"cancelShortcut": "ctrl+alt+x",
 	"approvalOrigin": "https://approval.example.org",
 	"agentDoor": "/run/mabus-upgrade/agent.sock",
-	"openPage": ["/usr/bin/xdg-open"],
+	"signers": "/srv/pub/mabus-approve/signers.json",
 	"guard": ["/usr/bin/python3", "-ISB", "/usr/local/lib/mabus-fw/hooks/session_gate.py"]
 }

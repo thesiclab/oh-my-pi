@@ -330,9 +330,9 @@ function overlayWidth(node: UiNode, columns: number): number {
 }
 
 /**
- * The screen edge a layer node holds to (`top`, `bottom`, else centered): its
- * `anchor`, or the terminal-only `term.anchor` for sheets whose terminal look
- * sits elsewhere than Tern puts them.
+ * The screen edge a layer node holds to (`top`, `bottom`, `top-right`, else
+ * centered): its `anchor`, or the terminal-only `term.anchor` for sheets whose
+ * terminal look sits elsewhere than Tern puts them.
  */
 function layerAnchor(node: UiNode): string {
 	const props = node.props() as { anchor?: unknown; term?: { anchor?: unknown } };
@@ -1119,13 +1119,17 @@ export class TermBackend {
 			const block = this.#paint(node, overlayCols);
 			const anchor = layerAnchor(node);
 			while (rows.length < Math.min(height, block.rows.length)) rows.unshift("");
+			// The top of the screen: an inline viewport can run above it.
 			const top =
-				anchor === "top"
-					? 0
+				anchor === "top" || anchor === "top-right"
+					? Math.max(0, rows.length - height)
 					: anchor === "bottom"
 						? Math.max(0, rows.length - block.rows.length)
 						: Math.max(0, Math.floor((rows.length - block.rows.length) / 2));
-			const left = Math.max(0, Math.floor((width - overlayCols) / 2));
+			const left =
+				anchor === "top-right"
+					? Math.max(0, width - overlayCols)
+					: Math.max(0, Math.floor((width - overlayCols) / 2));
 			if (this.#window)
 				this.#pointerCovers.push({
 					top,

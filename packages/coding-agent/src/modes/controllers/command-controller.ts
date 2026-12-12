@@ -133,7 +133,7 @@ import {
 import { resolveCliEntryCmd } from "../../subprocess/worker-client";
 import { appInterruptKeys } from "../../config/keybindings/matchers";
 import type { Keybinding } from "../../config/keybindings/app-keybindings";
-import { buildHotkeysMarkdown } from "../../ui/keys/hotkeys";
+import { buildHotkeysMarkdown, type HotkeyRow } from "../../ui/keys/hotkeys";
 import { actionKey } from "../../ui/keys/hints";
 import { ContextViewerModel, contextHead } from "../../ui/overlays/panels/context-viewer";
 import type { OverlayHandle } from "../../ui/shell/overlays";
@@ -1047,9 +1047,21 @@ export class CommandController {
 		this.#showMarkdownPanel(title, changelogMarkdown + hint);
 	}
 
+	/** The loaded extensions' shortcuts as legend rows (their description, else the extension's name). */
+	#extensionHotkeys(): HotkeyRow[] {
+		const shortcuts = this.ctx.session.extensionRunner?.getShortcuts();
+		return [...(shortcuts?.values() ?? [])].map(s => ({
+			keys: [{ keys: [s.shortcut] }],
+			action: s.description ?? path.basename(path.dirname(s.extensionPath)),
+		}));
+	}
+
 	handleHotkeysCommand(): void {
 		if (!this.ctx.shell.native()) {
-			this.#showMarkdownPanel("Keyboard Shortcuts", buildHotkeysMarkdown(this.ctx.keybindings));
+			this.#showMarkdownPanel(
+				"Keyboard Shortcuts",
+				buildHotkeysMarkdown(this.ctx.keybindings, this.#extensionHotkeys()),
+			);
 			return;
 		}
 		// A native terminal gets a dismissable sheet with keycaps instead of a markdown table.
@@ -1059,6 +1071,7 @@ export class CommandController {
 			dispose,
 			node: hotkeysSheetView({
 				keybindings: this.ctx.keybindings,
+				extensions: this.#extensionHotkeys(),
 				onClose: () => this.#closeReportSheet(),
 			}) as UiNode,
 		}));

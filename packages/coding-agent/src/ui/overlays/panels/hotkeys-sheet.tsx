@@ -4,7 +4,7 @@ import type { JSXNode } from "@oh-my-pi/pi-tui";
 import type { TspSpan } from "@oh-my-pi/pi-wire";
 import type { KeybindingsManager } from "../../../config/keybindings/keybindings";
 import { matchesSelectCancel } from "../../../config/keybindings/matchers";
-import { type HotkeyPart, hotkeyGroups } from "../../keys/hotkeys";
+import { type HotkeyPart, type HotkeyRow, hotkeyGroups } from "../../keys/hotkeys";
 import { ActionButton } from "./common";
 
 /** A shortcut cell as spans: each key alternative a `key` span, typed tokens as code, prose dim. */
@@ -37,6 +37,8 @@ function actionSpans(action: string): TspSpan[] {
 export interface HotkeysSheetProps {
 	/** The effective bindings the reference lists. */
 	readonly keybindings: KeybindingsManager;
+	/** The loaded extensions' shortcuts, listed after the built-in groups. */
+	readonly extensions?: readonly HotkeyRow[];
 	onClose(): void;
 }
 
@@ -53,7 +55,7 @@ export function HotkeysSheet(props: HotkeysSheetProps): JSXNode {
 				if (act === "close") props.onClose();
 			}}
 		>
-			{hotkeyGroups(props.keybindings).map((group, index) => (
+			{hotkeyGroups(props.keybindings, props.extensions).map((group, index) => (
 				<section key={`g${index}`} head={group.title} role="omp.hotkeys.group">
 					<table
 						role="omp.hotkeys.table"

@@ -30,8 +30,11 @@ function cell(part: HotkeyPart): string {
 	return `\`${part.keys.length > 0 ? formatKeyHints(part.keys) : "Disabled"}\``;
 }
 
-/** The shortcut groups (Navigation, Editing, Other), built from the effective bindings. */
-export function hotkeyGroups(keybindings: KeybindingsManager): HotkeyGroup[] {
+/**
+ * The shortcut groups (Navigation, Editing, Other), built from the effective bindings, then the loaded
+ * extensions' own shortcuts (`extensions`, e.g. Item 17's approval window) when there are any.
+ */
+export function hotkeyGroups(keybindings: KeybindingsManager, extensions: readonly HotkeyRow[] = []): HotkeyGroup[] {
 	const isMac = keyHintPlatform() === "darwin";
 	const act = (action: Keybinding): HotkeyPart => ({ keys: keybindings.keysFor(action) });
 	const keys = (...ids: string[]): HotkeyPart => ({ keys: ids });
@@ -50,7 +53,7 @@ export function hotkeyGroups(keybindings: KeybindingsManager): HotkeyGroup[] {
 	if (quittingExitKeys.length > 0 || deletingExitKeys.length === 0)
 		exitRows.push({ keys: [{ keys: quittingExitKeys }], action: "Exit" });
 	const pushToTalk = keybindings.keysFor("app.stt.pushToTalk").length > 0;
-	return [
+	const groups: HotkeyGroup[] = [
 		{
 			title: "Navigation",
 			rows: [
@@ -150,12 +153,14 @@ export function hotkeyGroups(keybindings: KeybindingsManager): HotkeyGroup[] {
 			],
 		},
 	];
+	if (extensions.length > 0) groups.push({ title: "Extensions", rows: extensions });
+	return groups;
 }
 
 /** The hotkey reference as markdown tables, platform- and binding-aware. */
-export function buildHotkeysMarkdown(keybindings: KeybindingsManager): string {
+export function buildHotkeysMarkdown(keybindings: KeybindingsManager, extensions: readonly HotkeyRow[] = []): string {
 	const lines: string[] = [];
-	for (const [index, group] of hotkeyGroups(keybindings).entries()) {
+	for (const [index, group] of hotkeyGroups(keybindings, extensions).entries()) {
 		if (index > 0) lines.push("");
 		lines.push(`**${group.title}**`, "| Key | Action |", "|-----|--------|");
 		for (const row of group.rows) lines.push(`| ${row.keys.map(cell).join("")} | ${row.action} |`);

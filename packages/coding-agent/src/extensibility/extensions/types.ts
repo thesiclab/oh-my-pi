@@ -302,6 +302,12 @@ export interface ExtensionWidgetOptions {
 	placement?: WidgetPlacement;
 }
 
+/** One line at the top right of the screen (see {@link ExtensionUIContext.setCornerCards}). */
+export interface ExtensionCornerCard {
+	readonly text: string;
+	readonly tone?: "info" | "success" | "warning" | "error";
+}
+
 /** An open `ExtensionUIContext.custom()` overlay. */
 export interface ExtensionOverlayHandle {
 	readonly closed: boolean;
@@ -480,6 +486,12 @@ export interface ExtensionUIContext {
 
 	/** Local operator review. Escape or abort leaves the request pending. */
 	reviewRequest?(message: string, actionLabel: string, signal: AbortSignal): Promise<"action" | "deny" | undefined>;
+
+	/**
+	 * Cards at the top right of the screen, first card on top. They never take focus or block typing. `key`
+	 * groups one extension's cards; `undefined` or an empty list takes them down. Interactive mode only.
+	 */
+	setCornerCards?(key: string, cards: readonly ExtensionCornerCard[] | undefined): void;
 
 	/** Show a notification to the user. */
 	notify(message: string, type?: "info" | "warning" | "error"): void;

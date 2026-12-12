@@ -20,8 +20,8 @@ for await (const line of createInterface({input:process.stdin})) {
 for (const shortcut of ["ctrl+alt+w", "ctrl+o"] as const)
 	test.skipIf(process.platform !== "linux")(
 		shortcut === "ctrl+alt+w"
-			? "the trusted TUI hands off approval, requests a window, and browses and edits tiers"
-			: "the trusted TUI hands off approval and preserves a conflicting window shortcut",
+			? "the trusted TUI shows request cards and results, requests a window, turns Sas Mode on and off, and edits tiers"
+			: "the trusted TUI shows request cards and preserves a conflicting window shortcut",
 		async () => {
 			using temp = TempDir.createSync("item17-");
 			const home = temp.path();
@@ -36,9 +36,13 @@ for (const shortcut of ["ctrl+alt+w", "ctrl+o"] as const)
 			let windowRequested = false,
 				windowOpen = false;
 			const socket = path.join(home, "gate.sock");
-			const opened = Promise.withResolvers<string>();
 			const client = path.join(home, "pipe.ts");
-			const opener = path.join(home, "open.ts");
+			const signers = path.join(home, "signers.json");
+			const ask = (asking: { what: string; request: string | null; text: string } | null) =>
+				Bun.write(signers, JSON.stringify({ v: 1, at: Math.floor(Date.now() / 1000), yubikey: "pc", asking }));
+			const granted = new Set<string>();
+			const sasCalls: string[] = [];
+			const sasTouched = Promise.withResolvers<void>();
 			const cert = path.join(home, "server.pem"),
 				key = path.join(home, "server.key");
 			const made = Bun.spawnSync([
@@ -118,6 +122,30 @@ for (const shortcut of ["ctrl+alt+w", "ctrl+o"] as const)
 							link: "https://wrong.fixture.invalid/not-the-request",
 						});
 					}
+					const status = /^\/api\/status\/(q[0-9]{14}-[0-9a-f]{8})$/.exec(route);
+					if (status && req.method === "GET")
+						return Response.json({
+							v: 1,
+							ok: true,
+							request: status[1],
+							state: granted.has(status[1]) ? "granted" : "parked",
+						});
+					if (route.startsWith("/api/sas/") && req.method === "POST" && req.headers.get("origin") === origin) {
+						const body = await req.text();
+						sasCalls.push(`${route} ${body}`);
+						if (route === "/api/sas/keys")
+							return Response.json({
+								v: 1,
+								ok: true,
+								credentials: [{ id: "desk-credential-00001", label: "desk", policy: "desk-touch" }],
+							});
+						if (route === "/api/sas/desk") {
+							await ask({ what: "sas_on", request: null, text: "Sas Mode on" });
+							await sasTouched.promise;
+							await ask(null);
+						}
+						return Response.json({ v: 1, ok: true });
+					}
 					if (
 						!["/api/reviews", "/api/window/begin"].includes(route) ||
 						req.method !== "POST" ||
@@ -145,10 +173,6 @@ for (const shortcut of ["ctrl+alt+w", "ctrl+o"] as const)
 				},
 			});
 			const origin = `https://approval.fixture.invalid:${service.port}`;
-			await Bun.write(
-				opener,
-				`await fetch("http://localhost/test-opener", {unix:process.argv[2],method:"POST",body:process.argv[3]});`,
-			);
 			await Bun.write(client, stdio);
 			await Bun.write(
 				path.join(app, "site.json"),
@@ -156,7 +180,7 @@ for (const shortcut of ["ctrl+alt+w", "ctrl+o"] as const)
 					approvalOrigin: origin,
 					approvalAddress: "127.0.0.1",
 					windowShortcut: shortcut,
-					openPage: [process.execPath, opener, socket],
+					signers,
 					guard: [process.execPath, "-e", "await Bun.stdin.text()"],
 				}),
 			);
@@ -184,10 +208,6 @@ for (const shortcut of ["ctrl+alt+w", "ctrl+o"] as const)
 				unix: socket,
 				async fetch(req): Promise<Response> {
 					const route = new URL(req.url).pathname;
-					if (route === "/test-opener") {
-						opened.resolve(await req.text());
-						return new Response(null, { status: 204 });
-					}
 					if (route !== "/mcp/cloudflare") return new Response(null, { status: 404 });
 					const { method, id } = (await req.json()) as {
 						method: string;
@@ -307,24 +327,30 @@ for (const shortcut of ["ctrl+alt+w", "ctrl+o"] as const)
 					}),
 				});
 				expect(parked.status).toBe(423);
-				await until(() => vt.text().includes("Review sample change") && vt.text().includes("Open approval page"));
+				// The touch service asks the key for this request: the card says so, in the service's words.
+				await ask({ what: "approval", request: rid, text: "Review sample change" });
+				await until(() => vt.text().includes("Review sample change — touch YubiKey"));
+				expect(vt.text()).not.toContain("https://");
 				if (shortcut === "ctrl+o") {
 					// Reserved key: preserve Trailcam's binding. The slash command still works over SSH.
-					tty.write("\t");
-					tty.write("/approvals window");
+					tty.write("/window");
 					tty.write("\r");
 				} else tty.write("\x1b[119;7u"); // Kitty protocol: Ctrl+Alt+W
-				await until(() => vt.text().includes("Open fixture window") && vt.text().includes("phone fingerprint"));
+				await until(() => vt.text().includes("Open fixture window — waiting"));
 				expect(windowRequested).toBe(true);
-				windowOpen = true; // the fixture phone completed its own ceremony
-				await until(() => vt.text().includes("Review sample change") && vt.text().includes("Window open until"));
-				await Bun.sleep(550); // native approval arming interval
-				tty.write("\r");
-				await until(() => !vt.text().includes("Open approval page"));
-				// The configured opener receives only the pinned origin and the gate's request id.
-				expect(await Promise.race([opened.promise, proc.exited])).toBe(`${origin}/r/${rid}#touch`);
-				expect(pending).toBe(true);
+				// The operator touched the key (or approved on the phone): both requests leave the list, granted.
+				granted.add(rid);
+				granted.add(windowId);
+				windowOpen = true;
 				pending = false;
+				await ask(null);
+				await until(
+					() =>
+						vt.text().includes("Review sample change — approved") &&
+						vt.text().includes("Open fixture window — approved") &&
+						vt.text().includes("Window open until"),
+				);
+				expect(vt.text()).not.toContain("touch YubiKey");
 				if (shortcut === "ctrl+alt+w") {
 					const has = (text: string) => vt.text().includes(text);
 					const waitFor = (text: string) => until(() => has(text));
@@ -353,6 +379,19 @@ for (const shortcut of ["ctrl+alt+w", "ctrl+o"] as const)
 					}
 
 					await waitFor("0 waiting");
+					tty.write("/sas on");
+					tty.write(enter);
+					await waitFor("Sas Mode on — touch YubiKey");
+					sasTouched.resolve();
+					await until(() => has("Sas Mode on") && !has("Sas Mode on — touch YubiKey"));
+					tty.write("/sas off");
+					tty.write(enter);
+					await waitFor("Sas Mode off");
+					expect(sasCalls).toEqual([
+						"/api/sas/keys {}",
+						'/api/sas/desk {"credential_id":"desk-credential-00001"}',
+						"/api/sas/off {}",
+					]);
 					await browse();
 					expect(vt.text()).toContain("Browse only");
 					expect(vt.text()).toContain("8h window");

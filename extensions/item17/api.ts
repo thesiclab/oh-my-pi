@@ -15,38 +15,53 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** The terminal can read state or begin a request, never finish a ceremony. */
+/**
+ * What the terminal may ask the approval service: read state, begin a request, turn Sas Mode on with the desk
+ * YubiKey (the service asks the key and checks the touch) or off. It never finishes a ceremony itself.
+ */
+export type Operation =
+  | "reviews"
+  | "window/begin"
+  | "tiers"
+  | "sas/keys"
+  | "sas/off"
+  | { status: string }
+  | { sasDesk: string }
+  | TierChange;
+
 export async function operatorApi(
   origin: string,
-  operation: "reviews" | "window/begin" | "tiers" | TierChange,
+  operation: Operation,
   signal: AbortSignal,
   address?: string,
 ): Promise<unknown> {
   const url = new URL(origin);
   if (url.protocol !== "https:" || url.origin !== origin)
     throw new Error("Invalid approval origin");
-  const get = operation === "tiers";
-  if (
-    typeof operation === "string" &&
-    !get &&
-    operation !== "reviews" &&
-    operation !== "window/begin"
-  ) {
-    throw new Error("Unsupported approval operation");
+  let route: string;
+  let body: string | undefined = "{}";
+  let wait = 5000;
+  if (typeof operation === "string") {
+    if (!["reviews", "window/begin", "tiers", "sas/keys", "sas/off"].includes(operation))
+      throw new Error("Unsupported approval operation");
+    route = operation;
+    if (operation === "tiers") body = undefined;
+  } else if ("status" in operation) {
+    if (!requestIdPattern.test(operation.status)) throw new Error("Unsupported approval operation");
+    route = `status/${operation.status}`;
+    body = undefined;
+  } else if ("sasDesk" in operation) {
+    if (!/^[A-Za-z0-9_-]{16,1023}$/.test(operation.sasDesk)) throw new Error("Unsupported approval operation");
+    route = "sas/desk";
+    body = JSON.stringify({ credential_id: operation.sasDesk });
+    wait = 60000; // the service waits up to 30 s for the touch
+  } else {
+    route = "tier/begin";
+    body = JSON.stringify({ v: 2, row: operation.row, from: operation.from, to: operation.to });
   }
-  const route = typeof operation === "string" ? operation : "tier/begin";
-  const body = get
-    ? undefined
-    : typeof operation === "string"
-      ? "{}"
-      : JSON.stringify({
-          v: 2,
-          row: operation.row,
-          from: operation.from,
-          to: operation.to,
-        });
+  const get = body === undefined;
   const received = Promise.withResolvers<IncomingMessage>();
-  const deadline = AbortSignal.any([signal, AbortSignal.timeout(5000)]);
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(wait)]);
   deadline.throwIfAborted();
   const hostname = url.hostname.replace(/^\[|\]$/g, "");
   const req = httpsRequest(
