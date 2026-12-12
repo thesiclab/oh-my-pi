@@ -31,7 +31,7 @@ Run `./trailcam` to start a session. To work in another project, invoke the chec
 - **Your settings and sessions:** Trailcam defaults to `~/.trailcam`. You can start fresh or [import an existing Oh My Pi home](docs/trailcam/home.md).
 - **Extensions:** Review and [approve executable extensions](docs/trailcam/extension-trust.md) before loading them. Approval controls what loads; it does not sandbox the code afterward.
 - **Network access:** Trailcam uses a bundled model catalog. See the [network defaults](docs/trailcam/network.md) for what it contacts at startup and when you use a provider.
-- **Identity and memory:** Trailcam includes the MIT [Essence adapter](docs/trailcam/essence.md). The npm package installs the AGPL companion as a separate optional dependency. A source checkout can use an existing local Essence install. Set `TRAILCAM_NO_ESSENCE=1` to turn it off.
+- **Identity and memory:** Trailcam includes the MIT [Essence adapter](docs/trailcam/essence.md). The npm package installs the MIT Essence companion as a separate optional dependency. A source checkout can use an existing local Essence install. Set `TRAILCAM_NO_ESSENCE=1` to turn it off.
 
 See the [fork documentation](docs/trailcam/) for Trailcam-specific behavior and the [Oh My Pi manual](https://github.com/can1357/oh-my-pi/blob/v19.4.10/README.md) for shared tools and commands. The upstream installers install Oh My Pi, not Trailcam.
 

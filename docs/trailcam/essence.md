@@ -56,4 +56,4 @@ Open **Changes → Learned changes** to see each proposal’s source range, mode
 
 ## Licenses
 
-Only the OMP adapter (`adapters/omp/essence-hooks.ts`) was relicensed MIT for bundling. See [the adapter's notice](../../packages/coding-agent/ESSENCE-THIRD-PARTY-NOTICES.txt). The starter, hooks and synthesis code remain in the separate AGPL-3.0-or-later Essence package; none are part of Trailcam's MIT tarball.
+Essence is MIT licensed. Trailcam bundles only the OMP adapter (`adapters/omp/essence-hooks.ts`); see [the adapter's notice](../../packages/coding-agent/ESSENCE-THIRD-PARTY-NOTICES.txt). The starter, hooks and synthesis code stay in the separate Essence package; none are part of Trailcam's tarball.
